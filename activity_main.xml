@@ -3,7 +3,8 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/mainRoot"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:background="#04163f">
 
     <!-- الشعار الاول الجديد في موضع الشاشة الاولى نفسه: يظهر وحده عند
          بدء التشغيل، وWebView مخفي حتى تكتمل حركته، ثم يتبادلان الظهور

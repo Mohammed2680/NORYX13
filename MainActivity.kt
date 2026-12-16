@@ -89,6 +89,7 @@ class MainActivity : FragmentActivity() {
     private lateinit var webView: WebView
     private var logoAnimationFinished = false
     private var pendingAppStartAfterLogo = false
+    private var savedStateForInit: Bundle? = null
     private var pendingNotificationPermissionAfterLogo = false
     private var cachingWebViewClient: CachingWebViewClient? = null
 
@@ -925,7 +926,7 @@ class MainActivity : FragmentActivity() {
     ) {
 
         super.onCreate(savedInstanceState)
-        subscribeToDebtixNotifications()
+        savedStateForInit = savedInstanceState
         savedInstanceState?.let { state ->
             pendingUpdateType = state.getInt("debtix_pending_update_type", -1).takeIf { it >= 0 }
             pendingUpdatePriority = state.getInt("debtix_pending_update_priority", 0)
@@ -933,17 +934,15 @@ class MainActivity : FragmentActivity() {
             skipNextUpdateCheckOnResume = state.getBoolean("debtix_skip_update_check_on_resume", false)
         }
         notificationOpenDashboard = intent?.getStringExtra("debtix_notification_route") == "dashboard.html"
-        archiveFirebaseNotificationIntent(intent)
         // Use the same explicit edge-to-edge contract as the QR screen. The
         // existing root listener below remains the single inset consumer.
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        // خلفية نافذة كحلية فورا: لا ومضة بيضاء ولا ايقونة نظام مختلفة
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.parseColor("#04163f")))
 
         // Keep the 12-hour local + Google Drive backup alarm alive. The
         // receiver is also registered for boot/package replacement, so this
         // call only refreshes the schedule when the app is opened.
-        try { AutoBackupReceiver.schedule(applicationContext) }
-        catch (e: Exception) { Log.w("DebtixAutoBackup", "schedule-failed", e) }
-
         setContentView(
             R.layout.activity_main
         )
@@ -959,11 +958,25 @@ class MainActivity : FragmentActivity() {
         webView.setBackgroundColor(getColor(R.color.primary))
 
 
+        // التهيئة الثقيلة تؤجل حتى اكتمال حركة الشعار حتى لا تقطعها
+        // على الخيط الرئيسي؛ تنفذ فورا عند اعادة انشاء الشاشة.
+        if (logoAnimationFinished) initializeAppAfterLogo()
+    }
+
+    private var appInitializedAfterLogo = false
+
+    private fun initializeAppAfterLogo() {
+        if (appInitializedAfterLogo) return
+        appInitializedAfterLogo = true
+        try { AutoBackupReceiver.schedule(applicationContext) }
+        catch (e: Exception) { Log.w("DebtixAutoBackup", "schedule-failed", e) }
+        subscribeToDebtixNotifications()
+        archiveFirebaseNotificationIntent(intent)
         setupWebView()
         forceReloadRestoredWebView = packageWasUpdatedSinceLastOpen()
-        if (savedInstanceState != null) {
+        if (savedStateForInit != null) {
             webViewStateRestored = try {
-                webView.restoreState(savedInstanceState) != null
+                webView.restoreState(savedStateForInit) != null
             } catch (_: Exception) {
                 false
             }
@@ -1013,6 +1026,7 @@ class MainActivity : FragmentActivity() {
         logo.visibility = android.view.View.VISIBLE
         logo.onAnimationFinished = {
             logoAnimationFinished = true
+            initializeAppAfterLogo()
             logo.visibility = android.view.View.GONE
             web.visibility = android.view.View.VISIBLE
             if (pendingNotificationPermissionAfterLogo) {

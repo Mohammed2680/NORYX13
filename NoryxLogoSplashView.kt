@@ -4,48 +4,75 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.RadialGradient
+import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.Shader
+import android.graphics.drawable.GradientDrawable
 import android.util.AttributeSet
 import android.view.Choreographer
+import android.view.Gravity
 import android.view.View
 import android.view.animation.PathInterpolator
+import android.widget.FrameLayout
 import androidx.core.graphics.PathParser
 import kotlin.math.min
 
 /**
- * الشعار الاول في التطبيق نفسه، وليس طبقة فوقه: يحل محل موضع WebView
- * عند بدء التشغيل (واحد منهما فقط مرئي)، وبعد اكتمال الحركة يتبادلان
- * الظهور في الموضع نفسه. لا شعار شبحي: الخلفية وحدها حتى يبدا حرف N،
- * وكل عنصر مخفي تماما قبل دوره.
+ * شعار NORYX الاول، بديل الشعار القديم في موضعه لا طبقة فوق التطبيق.
+ * لا شبحي ولا اسم ولا دائرة: الخلفية وحدها حتى يبدا N، وكل عنصر مخفي
+ * قبل دوره. التوقيت مطابق للمرجع: N 450-1400ms، الاطار مسحة مستمرة
+ * 1450-2600ms، المستطيلات 2550/2750/2950ms لمدة 500ms، الكل 3450ms.
  *
- * التوقيت والمنحنيات مطابقة لملف المرجع:
- * N: تاخير 450ms ومدة 950ms و cubic-bezier(.4,.05,.3,1) وقص من اليسار.
- * الاطار: تاخير 1450ms ومدة 1150ms خطي، مسحة دائرية مستمرة من 210deg.
- * المستطيلات: 2550/2750/2950ms ومدة 500ms و cubic-bezier(.2,.9,.3,1.2)،
- * من -56px وشفافية 0 الى +5px وشفافية كاملة عند 60% ثم 0.
+ * الحجم: المسرح 49% من اصغر بعد، والرسمة المرئية 81.9% منه، فيظهر
+ * الشعار بنحو 40% من عرض الشاشة، ومركزه عند 48% من الارتفاع.
  *
- * السلاسة: Choreographer بمزامنة VSync، تقدم زمني مستمر من
- * frameTimeNanos، تسريع عتادي، والخلفية وكل عنصر مرسومة مسبقا في
- * Bitmap عند تغير الحجم فقط، فلا تحليل مسارات ولا تخصيصات داخل onDraw.
+ * السلاسة: الخلفية متدرجة ثابتة في الحاوية لا يعاد رسمها، وعنصر الرسم
+ * بحجم المسرح فقط (لا الشاشة كاملة) بطبقة عتادية، وChoreographer يعيد
+ * جدولة الاطار التالي قبل الرسم، وN يرسم بمستطيل مصدر دون قص، والاطار
+ * بقص وتدي صغير داخل المسرح فقط، وكل العناصر Bitmap جاهزة بالحجم
+ * النهائي، ولا تخصيصات داخل onDraw.
  */
 class NoryxLogoSplashView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null
-) : View(context, attrs), Choreographer.FrameCallback {
+) : FrameLayout(context, attrs) {
 
     var onAnimationFinished: (() -> Unit)? = null
+        set(value) { field = value; logo.onAnimationFinished = value }
 
-    private val mintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#78F9BA")
-        style = Paint.Style.FILL
+    private val logo = LogoCanvas(context)
+
+    init {
+        background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Color.parseColor("#0a2a6b"), Color.parseColor("#04163f"), Color.parseColor("#020d2b"))
+        ).apply {
+            gradientType = GradientDrawable.RADIAL_GRADIENT
+            setGradientCenter(0.5f, 0.38f)
+            gradientRadius = 900f
+        }
+        isClickable = true
+        isFocusable = true
+        addView(logo, LayoutParams(1, 1, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
     }
-    private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w <= 0 || h <= 0) return
+        val stage = (min(w, h) * 0.49f).toInt().coerceAtLeast(1)
+        val lp = logo.layoutParams as LayoutParams
+        if (lp.width != stage || lp.height != stage) {
+            lp.width = stage
+            lp.height = stage
+            lp.topMargin = (h * 0.48f - stage / 2f).toInt()
+            logo.layoutParams = lp
+        }
+        (background as? GradientDrawable)?.gradientRadius = maxOf(w, h) * 0.70f
+    }
+
+    private inner class LogoCanvas(context: Context) : View(context), Choreographer.FrameCallback {
+        var onAnimationFinished: (() -> Unit)? = null
     private val frameData = listOf(
         "M298,307 L282,328 L279,335 L277,337 L277,339 L273,345 L264,372 L265,374 L264,375 L263,385 L266,386 L272,386 L273,385 L281,385 L282,386 L293,386 L294,385 L296,386 L297,385 L304,385 L305,386 L306,385 L321,385 L322,386 L324,385 L324,381 L326,377 L326,374 L330,367 L332,361 L341,348 L354,335 L373,322 L375,322 L382,318 L384,318 L390,315 L393,315 L402,312 L407,312 L408,311 L416,311 L417,310 L857,310 L858,311 L865,311 L871,313 L876,313 L888,317 L903,324 L915,332 L924,340 L938,358 L944,370 L947,379 L948,388 L949,389 L949,812 L948,813 L948,818 L947,819 L947,822 L944,831 L937,845 L932,851 L930,855 L911,873 L908,874 L898,881 L896,881 L889,885 L878,888 L875,890 L861,891 L860,892 L746,892 L745,891 L742,891 L741,892 L681,892 L680,891 L675,891 L674,892 L529,892 L528,891 L525,892 L473,892 L472,891 L467,891 L466,892 L415,892 L414,891 L403,891 L399,889 L395,889 L391,887 L388,887 L382,884 L379,884 L377,882 L363,875 L354,868 L342,856 L332,841 L326,825 L326,822 L324,817 L324,812 L323,811 L323,755 L322,754 L263,754 L262,755 L262,817 L263,818 L264,830 L265,831 L265,835 L267,839 L267,842 L271,854 L273,857 L273,859 L281,875 L295,895 L303,903 L303,904 L316,916 L328,925 L356,940 L371,945 L382,947 L383,948 L394,949 L395,950 L401,950 L402,951 L867,951 L868,950 L876,950 L877,949 L889,948 L893,946 L900,945 L904,943 L907,943 L910,941 L917,939 L928,933 L930,933 L953,918 L973,899 L982,888 L982,886 L988,879 L988,877 L992,872 L995,866 L995,864 L1002,849 L1002,846 L1004,842 L1005,832 L1006,831 L1006,825 L1007,824 L1007,804 L1008,803 L1007,802 L1007,799 L1008,798 L1008,785 L1007,784 L1008,783 L1008,778 L1007,777 L1008,774 L1008,762 L1007,761 L1007,758 L1008,757 L1007,755 L1007,752 L1008,751 L1008,748 L1007,747 L1007,742 L1008,741 L1008,730 L1007,729 L1007,726 L1008,725 L1008,601 L1007,600 L1008,597 L1008,569 L1007,568 L1008,565 L1007,562 L1008,560 L1007,558 L1008,556 L1008,552 L1007,551 L1008,550 L1008,538 L1007,537 L1007,533 L1008,532 L1007,530 L1008,529 L1008,506 L1007,505 L1007,498 L1008,497 L1008,441 L1007,440 L1007,436 L1008,435 L1007,433 L1008,430 L1008,394 L1007,393 L1007,382 L1006,381 L1006,375 L1005,374 L1004,364 L1003,363 L1003,360 L1001,354 L994,339 L994,337 L992,335 L986,323 L982,319 L980,315 L972,305 L964,297 L945,282 L921,269 L919,269 L916,267 L913,267 L907,264 L901,263 L899,261 L894,261 L885,258 L871,257 L870,256 L404,256 L403,257 L394,257 L393,258 L388,258 L387,259 L379,260 L366,265 L363,265 L355,269 L350,270 L338,276 L322,286 L308,297 L305,301 Z"
     )
@@ -62,90 +89,46 @@ class NoryxLogoSplashView @JvmOverloads constructor(
         "M262,618 L262,658 L263,659 L314,659 L315,658 L316,659 L321,659 L322,657 L322,618 L309,618 L308,617 L295,617 L294,618 L293,617 L292,618 L279,618 L278,617 L272,618 L271,617 L265,617 Z"
     )
 
-    // تحليل المسارات مرة واحدة عند الانشاء، لا اثناء الرسم
     private val framePaths = parse(frameData)
     private val barPaths = parse(barData)
     private val nPaths = parse(nData)
-
+    private val mintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#78F9BA"); style = Paint.Style.FILL
+    }
+    private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val nEase = PathInterpolator(0.4f, 0.05f, 0.3f, 1f)
     private val barEase = PathInterpolator(0.2f, 0.9f, 0.3f, 1.2f)
     private val barDelays = floatArrayOf(2550f, 2750f, 2950f)
-
-    private var bgBitmap: Bitmap? = null
     private var nBitmap: Bitmap? = null
     private var frameBitmap: Bitmap? = null
     private val barBitmaps = arrayOfNulls<Bitmap>(3)
-    private var stageLeft = 0f
-    private var stageTop = 0f
     private var stageSize = 0f
-
+    private val srcRect = Rect()
+    private val dstRect = RectF()
     private val wedge = Path()
     private val wedgeBounds = RectF()
-
     private var startNanos = 0L
     private var running = false
     private var finished = false
     private var elapsedMs = 0f
 
-    init {
-        setLayerType(LAYER_TYPE_HARDWARE, null)
-        isClickable = true
-        isFocusable = true
-    }
+    init { setLayerType(LAYER_TYPE_HARDWARE, null) }
 
     private fun parse(data: List<String>): List<Path> {
         val result = ArrayList<Path>(data.size)
-        for (d in data) {
-            result.add(PathParser.createPathFromPathData(d).apply {
-                fillType = Path.FillType.EVEN_ODD
-            })
-        }
+        for (d in data) result.add(PathParser.createPathFromPathData(d).apply { fillType = Path.FillType.EVEN_ODD })
         return result
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        if (w <= 0 || h <= 0) return
-        renderStaticBitmaps(w, h)
-    }
-
-    private fun renderStaticBitmaps(w: Int, h: Int) {
-        bgBitmap?.recycle(); nBitmap?.recycle(); frameBitmap?.recycle()
+        if (w <= 0 || h <= 0 || w == oldw) return
+        nBitmap?.recycle(); frameBitmap?.recycle()
         for (i in barBitmaps.indices) { barBitmaps[i]?.recycle(); barBitmaps[i] = null }
-
-        val bg = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val bgCanvas = Canvas(bg)
-        val vmax = maxOf(w, h).toFloat()
-        bgPaint.shader = RadialGradient(
-            w * 0.5f, h * 0.38f, vmax * 0.70f,
-            intArrayOf(Color.parseColor("#0a2a6b"), Color.parseColor("#04163f"), Color.parseColor("#020d2b")),
-            floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
-        )
-        bgCanvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bgPaint)
-        // خط الضوء النعناعي المائل: linear-gradient(100deg, transparent 44%, rgba(120,249,186,.06) 50%, transparent 56%)
-        bgPaint.shader = LinearGradient(
-            0f, h.toFloat(), w.toFloat(), 0f,
-            intArrayOf(Color.TRANSPARENT, Color.argb(15, 120, 249, 186), Color.TRANSPARENT),
-            floatArrayOf(0.44f, 0.50f, 0.56f), Shader.TileMode.CLAMP
-        )
-        bgCanvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bgPaint)
-        bgPaint.shader = null
-        bgBitmap = bg
-
-        // الحجم والموضع مقاسان من لقطة شاشة البداية السابقة:
-        // الشعار المرئي 19.8% من عرض الشاشة، مركزه افقيا 50.1%
-        // وعموديا 45.8% من الارتفاع. رسمة الشعار المرئية تشغل
-        // 81.9% من عرض مسرح 512 (بقية المسرح حشوة)، لذلك
-        // حجم المسرح = 19.8 / 81.9 = 24.2% من اصغر بعد،
-        // وزيد قليلا بطلب المستخدم الى 28.1% فيصير الشعار المرئي
-        // نحو 23% من عرض الشاشة، اكبر قليلا من الايقونة السابقة.
-        stageSize = min(w, h) * 0.281f
-        stageLeft = w * 0.501f - stageSize * 0.499f
-        stageTop = h * 0.458f - stageSize * 0.500f
-        val size = stageSize.toInt().coerceAtLeast(1)
-        nBitmap = renderElement(nPaths, size)
-        frameBitmap = renderElement(framePaths, size)
-        for (i in barPaths.indices) barBitmaps[i] = renderElement(listOf(barPaths[i]), size)
+        stageSize = w.toFloat()
+        nBitmap = renderElement(nPaths, w)
+        frameBitmap = renderElement(framePaths, w)
+        for (i in barPaths.indices) barBitmaps[i] = renderElement(listOf(barPaths[i]), w)
     }
 
     private fun renderElement(paths: List<Path>, size: Int): Bitmap {
@@ -153,7 +136,6 @@ class NoryxLogoSplashView @JvmOverloads constructor(
         val canvas = Canvas(bitmap)
         val scale = size / 512f
         canvas.scale(scale, scale)
-        // تحويل مجموعة الشعار الرسمي نفسه: translate ثم scale
         canvas.translate(-56.540074f, -56.799014f)
         canvas.scale(0.517879162f, 0.517879162f)
         for (path in paths) canvas.drawPath(path, mintPaint)
@@ -163,8 +145,7 @@ class NoryxLogoSplashView @JvmOverloads constructor(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         if (!finished && !running) {
-            running = true
-            startNanos = 0L
+            running = true; startNanos = 0L
             Choreographer.getInstance().postFrameCallback(this)
         }
     }
@@ -179,15 +160,14 @@ class NoryxLogoSplashView @JvmOverloads constructor(
         if (!running) return
         if (startNanos == 0L) startNanos = frameTimeNanos
         elapsedMs = (frameTimeNanos - startNanos) / 1_000_000f
-        invalidate()
         if (elapsedMs >= TOTAL_MS) {
             running = false
-            if (!finished) {
-                finished = true
-                onAnimationFinished?.invoke()
-            }
+            invalidate()
+            if (!finished) { finished = true; onAnimationFinished?.invoke() }
         } else {
+            // جدولة الاطار التالي اولا حتى لا يفوت تحديث الشاشة
             Choreographer.getInstance().postFrameCallback(this)
+            invalidate()
         }
     }
 
@@ -195,64 +175,54 @@ class NoryxLogoSplashView @JvmOverloads constructor(
         ((elapsedMs - startMs) / durationMs).coerceIn(0f, 1f)
 
     override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val bg = bgBitmap ?: return
-        canvas.drawBitmap(bg, 0f, 0f, bitmapPaint)
         if (stageSize <= 0f) return
-        // 1) حرف N يمتلئ بمسحة من اليسار، ولا شيء قبله الا الخلفية
+        // 1) N يمتلئ من اليسار بمستطيل مصدر، دون قص
         val nBmp = nBitmap
         if (nBmp != null && elapsedMs >= 450f) {
             val p = nEase.getInterpolation(phase(450f, 950f))
-            val clipRight = stageLeft + (-0.02f + 1.04f * p) * stageSize
-            canvas.save()
-            canvas.clipRect(stageLeft, stageTop, clipRight, stageTop + stageSize)
-            canvas.drawBitmap(nBmp, stageLeft, stageTop, bitmapPaint)
-            canvas.restore()
+            val clipW = ((-0.02f + 1.04f * p) * stageSize).toInt().coerceIn(0, stageSize.toInt())
+            if (clipW > 0) {
+                srcRect.set(0, 0, clipW, stageSize.toInt())
+                dstRect.set(0f, 0f, clipW.toFloat(), stageSize)
+                canvas.drawBitmap(nBmp, srcRect, dstRect, bitmapPaint)
+            }
         }
-
-        // 2) الاطار يمشي بمسحة دائرية مستمرة دون توقف من 210deg
+        // 2) الاطار مسحة دائرية مستمرة من 210deg، قص صغير داخل المسرح فقط
         val frameBmp = frameBitmap
         if (frameBmp != null && elapsedMs >= 1450f) {
             val sweep = 360f * phase(1450f, 1150f)
-            val cx = stageLeft + stageSize / 2f
-            val cy = stageTop + stageSize / 2f
-            val radius = stageSize
-            wedge.reset()
-            wedge.moveTo(cx, cy)
-            wedgeBounds.set(cx - radius, cy - radius, cx + radius, cy + radius)
-            // 210deg في CSS تعادل 120deg في Canvas، والدوران مع عقارب الساعة
-            wedge.arcTo(wedgeBounds, 120f, sweep, false)
-            wedge.close()
-            canvas.save()
-            canvas.clipPath(wedge)
-            canvas.drawBitmap(frameBmp, stageLeft, stageTop, bitmapPaint)
-            canvas.restore()
+            if (sweep >= 360f) {
+                canvas.drawBitmap(frameBmp, 0f, 0f, bitmapPaint)
+            } else if (sweep > 0f) {
+                val c = stageSize / 2f
+                wedge.reset(); wedge.moveTo(c, c)
+                wedgeBounds.set(c - stageSize, c - stageSize, c + stageSize, c + stageSize)
+                wedge.arcTo(wedgeBounds, 120f, sweep, false); wedge.close()
+                canvas.save(); canvas.clipPath(wedge)
+                canvas.drawBitmap(frameBmp, 0f, 0f, bitmapPaint)
+                canvas.restore()
+            }
         }
-
-        // 3) المستطيلات الثلاثة تدخل من اليسار بالتتابع
+        // 3) المستطيلات تدخل من اليسار بالتتابع، ازاحة متناسبة مع المسرح
         for (i in barBitmaps.indices) {
             val bmp = barBitmaps[i] ?: continue
             val start = barDelays[i]
             if (elapsedMs < start) continue
             val raw = phase(start, 500f)
-            val txCss: Float
-            val alpha: Int
+            val txCss: Float; val alpha: Int
             if (raw < 0.6f) {
                 val e = barEase.getInterpolation(raw / 0.6f)
-                txCss = -56f + 61f * e
-                alpha = (255f * e).toInt().coerceIn(0, 255)
+                txCss = -56f + 61f * e; alpha = (255f * e).toInt().coerceIn(0, 255)
             } else {
                 val e = barEase.getInterpolation((raw - 0.6f) / 0.4f)
-                txCss = 5f - 5f * e
-                alpha = 255
+                txCss = 5f - 5f * e; alpha = 255
             }
             bitmapPaint.alpha = alpha
-            canvas.drawBitmap(bmp, stageLeft + txCss * stageSize / 223f, stageTop, bitmapPaint)
+            canvas.drawBitmap(bmp, txCss * stageSize / 512f, 0f, bitmapPaint)
             bitmapPaint.alpha = 255
         }
     }
-
-    companion object {
-        private const val TOTAL_MS = 3450f
     }
+
+    companion object { private const val TOTAL_MS = 3450f }
 }
