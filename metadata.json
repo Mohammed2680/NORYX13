@@ -1,0 +1,6 @@
+{
+  "name": "VideoMix",
+  "description": "Arabic & English local video and audio editing studio with trim, split, merge, compress, audio extraction, mute, replace audio, and a multi-clip editor.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

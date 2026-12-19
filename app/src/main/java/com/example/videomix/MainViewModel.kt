@@ -1,0 +1,92 @@
+package com.example.videomix
+
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import com.example.videomix.data.MediaEngine
+import com.example.videomix.data.PreferencesRepository
+import com.example.videomix.domain.AppSettings
+import com.example.videomix.domain.AppThemePreference
+import com.example.videomix.domain.MediaProject
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+    val prefs = PreferencesRepository(application)
+    val mediaEngine = MediaEngine(application)
+
+    private val _settings = MutableStateFlow(prefs.loadSettings())
+    val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
+    private val _projects = MutableStateFlow(prefs.loadProjects())
+    val projects: StateFlow<List<MediaProject>> = _projects.asStateFlow()
+
+    fun setLanguage(lang: String) {
+        val next = _settings.value.copy(language = if (lang == "en") "en" else "ar")
+        _settings.value = next
+        prefs.saveSettings(next)
+    }
+
+    fun setThemePreference(pref: AppThemePreference) {
+        val next = _settings.value.copy(themePreference = pref)
+        _settings.value = next
+        prefs.saveSettings(next)
+    }
+
+    fun setDefaultBitrate(bitrate: Int) {
+        val next = _settings.value.copy(defaultBitrate = bitrate.coerceIn(64, 320))
+        _settings.value = next
+        prefs.saveSettings(next)
+    }
+
+    fun addProject(project: MediaProject) {
+        val key = project.contentUri ?: project.path
+        val updated = listOf(project) + _projects.value.filterNot {
+            (it.contentUri ?: it.path) == key
+        }
+        _projects.value = updated
+        prefs.saveProjects(updated)
+    }
+
+    fun renameProject(project: MediaProject, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        val key = project.contentUri ?: project.path
+        val updated = _projects.value.map {
+            if ((it.contentUri ?: it.path) == key) it.copy(name = trimmed) else it
+        }
+        _projects.value = updated
+        prefs.saveProjects(updated)
+    }
+
+    fun removeProject(project: MediaProject) {
+        val key = project.contentUri ?: project.path
+        val updated = _projects.value.filterNot { (it.contentUri ?: it.path) == key }
+        _projects.value = updated
+        prefs.saveProjects(updated)
+    }
+
+    fun shareMedia(uriString: String?, mimeType: String, title: String) {
+        if (uriString.isNullOrBlank()) return
+        val ctx = getApplication<Application>()
+        val uri = Uri.parse(uriString)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = mimeType
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_TITLE, title)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(intent, title).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { ctx.startActivity(chooser) }
+    }
+
+    override fun onCleared() {
+        mediaEngine.cancelActive()
+        mediaEngine.clearThumbCache()
+        super.onCleared()
+    }
+}

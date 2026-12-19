@@ -1,0 +1,174 @@
+package com.example.videomix.ui.designsystem
+
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.BlurOn
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CallSplit
+import androidx.compose.material.icons.rounded.Cancel
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Compress
+import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Landscape
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.MergeType
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MovieCreation
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.OpenWith
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.ViewWeek
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.example.videomix.domain.EditorPanel
+import com.example.videomix.domain.ToolKind
+
+/**
+ * Unified Icon System for VideoMix using Material Rounded / AutoMirrored Rounded exclusively.
+ * Prevents mixing unrelated icon styles or invalid Lucide icon names across screens.
+ */
+object VmIcons {
+    // Navigation & Direction
+    val Back: ImageVector = Icons.AutoMirrored.Rounded.ArrowBack
+    val Forward: ImageVector = Icons.AutoMirrored.Rounded.ArrowForward
+    val ChevronEnd: ImageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight
+    val Undo: ImageVector = Icons.AutoMirrored.Rounded.Undo
+    val Redo: ImageVector = Icons.AutoMirrored.Rounded.Redo
+    val MoveUp: ImageVector = Icons.Rounded.ArrowUpward
+    val MoveDown: ImageVector = Icons.Rounded.ArrowDownward
+    val Drag: ImageVector = Icons.Rounded.OpenWith
+
+    // Actions
+    val Add: ImageVector = Icons.Rounded.Add
+    val AddCircle: ImageVector = Icons.Rounded.AddCircleOutline
+    val Close: ImageVector = Icons.Rounded.Close
+    val Cancel: ImageVector = Icons.Rounded.Cancel
+    val Check: ImageVector = Icons.Rounded.Check
+    val Block: ImageVector = Icons.Rounded.Block
+    val Edit: ImageVector = Icons.Rounded.Edit
+    val Delete: ImageVector = Icons.Rounded.DeleteOutline
+    val Save: ImageVector = Icons.Rounded.Save
+    val Export: ImageVector = Icons.Rounded.Download
+    val Upload: ImageVector = Icons.Rounded.FileUpload
+    val Share: ImageVector = Icons.Rounded.Share
+    val More: ImageVector = Icons.Rounded.MoreVert
+    val Customize: ImageVector = Icons.Rounded.Tune
+    val Swap: ImageVector = Icons.Rounded.SwapHoriz
+    val Split: ImageVector = Icons.Rounded.CallSplit
+    val Replay: ImageVector = Icons.Rounded.Replay
+    val History: ImageVector = Icons.Rounded.History
+
+    // Playback & Media
+    val Play: ImageVector = Icons.Rounded.PlayArrow
+    val PlayCircle: ImageVector = Icons.Rounded.PlayCircle
+    val Pause: ImageVector = Icons.Rounded.Pause
+    val Speed: ImageVector = Icons.Rounded.Speed
+    val Movie: ImageVector = Icons.Rounded.Movie
+    val Studio: ImageVector = Icons.Rounded.MovieCreation
+    val VideoLibrary: ImageVector = Icons.Rounded.VideoLibrary
+    val AudioWave: ImageVector = Icons.Rounded.GraphicEq
+    val AudioFile: ImageVector = Icons.Rounded.AudioFile
+    val MusicNote: ImageVector = Icons.Rounded.MusicNote
+    val VolumeOn: ImageVector = Icons.AutoMirrored.Rounded.VolumeUp
+    val VolumeOff: ImageVector = Icons.AutoMirrored.Rounded.VolumeOff
+    val Folder: ImageVector = Icons.Rounded.FolderOpen
+    val Layers: ImageVector = Icons.Rounded.Layers
+
+    // Status & Feedback
+    val Info: ImageVector = Icons.Rounded.Info
+    val Success: ImageVector = Icons.Rounded.CheckCircle
+    val Warning: ImageVector = Icons.Rounded.WarningAmber
+    val Error: ImageVector = Icons.Rounded.ErrorOutline
+    val Privacy: ImageVector = Icons.Rounded.VerifiedUser
+
+    // Settings & Theme
+    val Language: ImageVector = Icons.Rounded.Language
+    val ThemeSystem: ImageVector = Icons.Rounded.Smartphone
+    val ThemeLight: ImageVector = Icons.Rounded.LightMode
+    val ThemeDark: ImageVector = Icons.Rounded.DarkMode
+
+    // Stickers & Previews
+    val Star: ImageVector = Icons.Rounded.Star
+    val Heart: ImageVector = Icons.Rounded.Favorite
+    val Sparkle: ImageVector = Icons.Rounded.AutoAwesome
+    val Bolt: ImageVector = Icons.Rounded.Bolt
+    val Sun: ImageVector = Icons.Rounded.WbSunny
+    val Landscape: ImageVector = Icons.Rounded.Landscape
+    val Palette: ImageVector = Icons.Rounded.Palette
+    val Blur: ImageVector = Icons.Rounded.BlurOn
+    val Text: ImageVector = Icons.Rounded.TextFields
+
+    fun forTool(kind: ToolKind): ImageVector = when (kind) {
+        ToolKind.TRIM -> Icons.Rounded.ContentCut
+        ToolKind.SPLIT -> Icons.Rounded.ViewWeek
+        ToolKind.MERGE -> Icons.Rounded.MergeType
+        ToolKind.MP3 -> Icons.Rounded.GraphicEq
+        ToolKind.MUTE -> Icons.AutoMirrored.Rounded.VolumeOff
+        ToolKind.REPLACE_AUDIO -> Icons.Rounded.LibraryMusic
+        ToolKind.COMPRESS -> Icons.Rounded.Compress
+    }
+
+    fun forPanel(panel: EditorPanel): ImageVector = when (panel) {
+        EditorPanel.CLIPS -> Icons.Rounded.Movie
+        EditorPanel.COLOR -> Icons.Rounded.Palette
+        EditorPanel.BLUR -> Icons.Rounded.BlurOn
+        EditorPanel.EFFECTS -> Icons.Rounded.AutoAwesome
+        EditorPanel.TRANSITIONS -> Icons.Rounded.SwapHoriz
+        EditorPanel.AUDIO -> Icons.Rounded.GraphicEq
+        EditorPanel.OVERLAYS -> Icons.Rounded.TextFields
+        EditorPanel.EXPORT -> Icons.Rounded.Tune
+    }
+
+    fun forSticker(key: String): ImageVector = when (key) {
+        "star" -> Star
+        "heart" -> Heart
+        "sparkle" -> Sparkle
+        "bolt" -> Bolt
+        else -> Close
+    }
+}

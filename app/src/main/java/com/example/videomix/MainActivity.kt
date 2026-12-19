@@ -1,0 +1,187 @@
+package com.example.videomix
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
+import com.example.videomix.domain.AppThemePreference
+import com.example.videomix.domain.MediaProject
+import com.example.videomix.domain.ToolKind
+import com.example.videomix.ui.designsystem.VmMotion
+import com.example.videomix.ui.l10n.LocalIsArabic
+import com.example.videomix.ui.screens.FullEditorScreen
+import com.example.videomix.ui.screens.HomeScreen
+import com.example.videomix.ui.screens.MediaPreviewScreen
+import com.example.videomix.ui.screens.ToolEditorScreen
+import com.example.videomix.ui.theme.VideoMixTheme
+import kotlinx.serialization.Serializable
+
+@Serializable
+data object HomeRoute
+
+@Serializable
+data object FullEditorRoute
+
+@Serializable
+data class ToolRoute(val routeKey: String)
+
+@Serializable
+data class PreviewRoute(
+    val path: String,
+    val contentUri: String?,
+    val name: String,
+    val createdAtEpochMs: Long,
+    val isAudio: Boolean,
+    val durationMs: Long,
+    val sizeBytes: Long
+)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        setContent {
+            val vm: MainViewModel = viewModel()
+            val settings by vm.settings.collectAsStateWithLifecycle()
+            val projects by vm.projects.collectAsStateWithLifecycle()
+
+            val isArabic = settings.language == "ar"
+            val darkTheme = when (settings.themePreference) {
+                AppThemePreference.SYSTEM -> isSystemInDarkTheme()
+                AppThemePreference.LIGHT -> false
+                AppThemePreference.DARK -> true
+            }
+            val layoutDirection = if (isArabic) LayoutDirection.Rtl else LayoutDirection.Ltr
+
+            CompositionLocalProvider(
+                LocalIsArabic provides isArabic,
+                LocalLayoutDirection provides layoutDirection
+            ) {
+                VideoMixTheme(darkTheme = darkTheme) {
+                    val navController = rememberNavController()
+                    val dirMultiplier = if (isArabic) -1 else 1
+
+                    NavHost(
+                        navController = navController,
+                        startDestination = HomeRoute,
+                        enterTransition = {
+                            fadeIn(VmMotion.standardTween()) + slideInHorizontally(
+                                animationSpec = VmMotion.standardTween(),
+                                initialOffsetX = { (it * 0.08f * dirMultiplier).toInt() }
+                            )
+                        },
+                        exitTransition = {
+                            fadeOut(VmMotion.fastTween())
+                        },
+                        popEnterTransition = {
+                            fadeIn(VmMotion.standardTween())
+                        },
+                        popExitTransition = {
+                            fadeOut(VmMotion.fastTween()) + slideOutHorizontally(
+                                animationSpec = VmMotion.standardTween(),
+                                targetOffsetX = { (it * 0.08f * dirMultiplier).toInt() }
+                            )
+                        }
+                    ) {
+                        composable<HomeRoute> {
+                            HomeScreen(
+                                settings = settings,
+                                projects = projects,
+                                onOpenFullEditor = { navController.navigate(FullEditorRoute) },
+                                onOpenTool = { kind -> navController.navigate(ToolRoute(kind.routeKey)) },
+                                onOpenProject = { project ->
+                                    navController.navigate(
+                                        PreviewRoute(
+                                            path = project.path,
+                                            contentUri = project.contentUri,
+                                            name = project.name,
+                                            createdAtEpochMs = project.createdAtEpochMs,
+                                            isAudio = project.isAudio,
+                                            durationMs = project.durationMs,
+                                            sizeBytes = project.sizeBytes
+                                        )
+                                    )
+                                },
+                                onShareProject = { project ->
+                                    val mime = if (project.isAudio) "audio/*" else "video/*"
+                                    vm.shareMedia(project.contentUri, mime, project.name)
+                                },
+                                onRenameProject = vm::renameProject,
+                                onDeleteProject = vm::removeProject,
+                                onChangeLanguage = vm::setLanguage,
+                                onChangeTheme = vm::setThemePreference
+                            )
+                        }
+
+                        composable<FullEditorRoute> {
+                            FullEditorScreen(
+                                defaultBitrate = settings.defaultBitrate,
+                                mediaEngine = vm.mediaEngine,
+                                prefs = vm.prefs,
+                                onBack = { navController.popBackStack() },
+                                onExported = vm::addProject,
+                                onShare = { media ->
+                                    val mime = if (media.isAudio) "audio/*" else "video/*"
+                                    vm.shareMedia(media.contentUri.toString(), mime, media.displayName)
+                                }
+                            )
+                        }
+
+                        composable<ToolRoute> { backStackEntry ->
+                            val route = backStackEntry.toRoute<ToolRoute>()
+                            val kind = ToolKind.fromRouteKey(route.routeKey)
+                            ToolEditorScreen(
+                                kind = kind,
+                                defaultBitrate = settings.defaultBitrate,
+                                mediaEngine = vm.mediaEngine,
+                                onBack = { navController.popBackStack() },
+                                onExported = vm::addProject,
+                                onShare = { media ->
+                                    val mime = if (media.isAudio) "audio/*" else "video/*"
+                                    vm.shareMedia(media.contentUri.toString(), mime, media.displayName)
+                                }
+                            )
+                        }
+
+                        composable<PreviewRoute> { backStackEntry ->
+                            val route = backStackEntry.toRoute<PreviewRoute>()
+                            val project = MediaProject(
+                                path = route.path,
+                                contentUri = route.contentUri,
+                                name = route.name,
+                                createdAtEpochMs = route.createdAtEpochMs,
+                                isAudio = route.isAudio,
+                                durationMs = route.durationMs,
+                                sizeBytes = route.sizeBytes
+                            )
+                            MediaPreviewScreen(
+                                project = project,
+                                onBack = { navController.popBackStack() },
+                                onShare = { item ->
+                                    val mime = if (item.isAudio) "audio/*" else "video/*"
+                                    vm.shareMedia(item.contentUri, mime, item.name)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
