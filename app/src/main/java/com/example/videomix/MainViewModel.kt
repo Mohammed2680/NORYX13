@@ -8,6 +8,8 @@ import com.example.videomix.data.MediaEngine
 import com.example.videomix.data.PreferencesRepository
 import com.example.videomix.domain.AppSettings
 import com.example.videomix.domain.AppThemePreference
+import com.example.videomix.domain.ArchivedDraft
+import com.example.videomix.domain.EditorDraft
 import com.example.videomix.domain.MediaProject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,6 +24,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _projects = MutableStateFlow(prefs.loadProjects())
     val projects: StateFlow<List<MediaProject>> = _projects.asStateFlow()
+
+    private val _activeDraft = MutableStateFlow(prefs.loadActiveDraft())
+    val activeDraft: StateFlow<EditorDraft?> = _activeDraft.asStateFlow()
+
+    private val _draftHistory = MutableStateFlow(prefs.loadDraftHistory())
+    val draftHistory: StateFlow<List<ArchivedDraft>> = _draftHistory.asStateFlow()
+
+    var pendingOpenDraft: EditorDraft? = null
+        private set
+
+    fun stageDraftToOpen(draft: EditorDraft?) {
+        pendingOpenDraft = draft
+    }
+
+    fun consumePendingDraft(): EditorDraft? {
+        val next = pendingOpenDraft
+        pendingOpenDraft = null
+        return next
+    }
+
+    fun refreshDrafts() {
+        _activeDraft.value = prefs.loadActiveDraft()
+        _draftHistory.value = prefs.loadDraftHistory()
+    }
+
+    fun duplicateDraft(draft: EditorDraft) {
+        prefs.duplicateDraft(draft)
+        refreshDrafts()
+    }
+
+    fun deleteArchivedDraft(draftId: String) {
+        prefs.removeArchivedDraft(draftId)
+        refreshDrafts()
+    }
+
+    fun clearActiveDraft() {
+        prefs.clearActiveDraft()
+        refreshDrafts()
+    }
 
     fun setLanguage(lang: String) {
         val next = _settings.value.copy(language = if (lang == "en") "en" else "ar")

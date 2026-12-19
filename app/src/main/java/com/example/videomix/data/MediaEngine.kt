@@ -14,6 +14,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Presentation
+import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
@@ -24,15 +25,18 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
+import com.example.videomix.domain.CanvasRatio
 import com.example.videomix.domain.CompressionLevel
 import com.example.videomix.domain.EditorClip
 import com.example.videomix.domain.EditorDraft
+import com.example.videomix.domain.ExportCodec
 import com.example.videomix.domain.ToolKind
-import kotlinx.coroutines.CancellationException
+import com.example.videomix.domain.VoiceEffect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import java.util.Locale
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -103,6 +107,19 @@ class MediaEngine(private val context: Context) {
         }
     }
 
+    suspend fun probeAudioDurationMs(uri: Uri): Long = withContext(Dispatchers.IO) {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context, uri)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+        } catch (_: Exception) {
+            0L
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
     suspend fun queryDisplayNameAndSize(uri: Uri): Pair<String, Long> = withContext(Dispatchers.IO) {
         var name = uri.lastPathSegment?.substringAfterLast('/') ?: "VideoMix"
         var size = 0L
@@ -161,6 +178,33 @@ class MediaEngine(private val context: Context) {
             }
         }
 
+    suspend fun captureFreezeFrame(uriString: String, timeMs: Long): File =
+        withContext(Dispatchers.IO) {
+            val dir = File(context.cacheDir, "freeze_frames").apply { mkdirs() }
+            val out = File(dir, "freeze_${System.currentTimeMillis()}.png")
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, Uri.parse(uriString))
+                val frame = retriever.getFrameAtTime(
+                    timeMs.coerceAtLeast(0L) * 1000L,
+                    MediaMetadataRetriever.OPTION_CLOSEST
+                ) ?: retriever.getFrameAtTime(
+                    timeMs.coerceAtLeast(0L) * 1000L,
+                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                ) ?: error("Unable to extract frame from video.")
+                try {
+                    FileOutputStream(out).use { fos ->
+                        frame.compress(Bitmap.CompressFormat.PNG, 95, fos)
+                    }
+                } finally {
+                    frame.recycle()
+                }
+                out
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }
+
     suspend fun runSingleTool(
         kind: ToolKind,
         videoUris: List<Uri>,
@@ -173,6 +217,14 @@ class MediaEngine(private val context: Context) {
         outputName: String,
         replacementAudioUri: Uri?,
         compressionLevel: CompressionLevel,
+        speedFactor: Double = 1.0,
+        rotationDegrees: Int = 0,
+        flipHorizontal: Boolean = false,
+        flipVertical: Boolean = false,
+        cropRatio: CanvasRatio = CanvasRatio.ORIGINAL,
+        voiceEffect: VoiceEffect = VoiceEffect.NONE,
+        fadeInSec: Double = 0.0,
+        fadeOutSec: Double = 0.0,
         onProgress: (Float) -> Unit
     ): MediaEngineResult {
         require(videoUris.isNotEmpty()) { "Please select a video file first." }
@@ -247,6 +299,84 @@ class MediaEngine(private val context: Context) {
                     stagedFiles.add(out)
                 }
 
+                ToolKind.SPEED -> {
+                    val safeSpeed = speedFactor.coerceIn(0.25, 4.0)
+                    val audioProcessors = MediaEffectsFactory.buildAudioProcessors(
+                        speed = safeSpeed,
+                        volume = audioGain,
+                        totalDurationMs = (durationMs / safeSpeed).roundToLong(),
+                        fadeInSec = fadeInSec,
+                        fadeOutSec = fadeOutSec
+                    )
+                    val item = EditedMediaItem.Builder(MediaItem.fromUri(videoUris.first()))
+                        .setEffects(Effects(audioProcessors, emptyList()))
+                        .build()
+                    val out = File(stagingDir, "VideoMix_speed_$stamp.mp4")
+                    encoderLabel = "Speed ${String.format(Locale.US, "%.2f", safeSpeed)}× · Media3"
+                    runTransformer(
+                        composition = Composition.Builder(EditedMediaItemSequence.Builder(item).build()).build(),
+                        outputFile = out,
+                        onProgress = onProgress
+                    )
+                    stagedFiles.add(out)
+                }
+
+                ToolKind.CROP_ROTATE -> {
+                    val meta = probeVideo(videoUris.first())
+                    val normalizedRot = ((rotationDegrees % 360) + 360) % 360
+                    val baseW = if (normalizedRot == 90 || normalizedRot == 270) meta.height else meta.width
+                    val baseH = if (normalizedRot == 90 || normalizedRot == 270) meta.width else meta.height
+                    val tempDraft = EditorDraft(canvasRatio = cropRatio, outputHeight = even(baseH.coerceIn(480, 2160)))
+                    val (targetW, targetH) = tempDraft.targetCanvasSize(baseW, baseH)
+                    val videoEffects = mutableListOf<Effect>()
+                    if (normalizedRot != 0 || flipHorizontal || flipVertical) {
+                        videoEffects.add(
+                            ScaleAndRotateTransformation.Builder()
+                                .setRotationDegrees((-normalizedRot).toFloat())
+                                .setScale(if (flipHorizontal) -1f else 1f, if (flipVertical) -1f else 1f)
+                                .build()
+                        )
+                    }
+                    videoEffects.add(
+                        Presentation.createForWidthAndHeight(
+                            targetW, targetH, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
+                        )
+                    )
+                    val item = EditedMediaItem.Builder(MediaItem.fromUri(videoUris.first()))
+                        .setEffects(Effects(emptyList(), videoEffects))
+                        .build()
+                    val out = File(stagingDir, "VideoMix_crop_$stamp.mp4")
+                    encoderLabel = "H.264 ${targetW}×${targetH} · Media3"
+                    runTransformer(
+                        composition = Composition.Builder(EditedMediaItemSequence.Builder(item).build()).build(),
+                        outputFile = out,
+                        onProgress = onProgress
+                    )
+                    stagedFiles.add(out)
+                }
+
+                ToolKind.VOICE_CHANGER -> {
+                    val audioProcessors = MediaEffectsFactory.buildAudioProcessors(
+                        speed = 1.0,
+                        volume = audioGain,
+                        voiceEffect = voiceEffect,
+                        totalDurationMs = durationMs,
+                        fadeInSec = fadeInSec,
+                        fadeOutSec = fadeOutSec
+                    )
+                    val item = EditedMediaItem.Builder(MediaItem.fromUri(videoUris.first()))
+                        .setEffects(Effects(audioProcessors, emptyList()))
+                        .build()
+                    val out = File(stagingDir, "VideoMix_voice_$stamp.mp4")
+                    encoderLabel = "Voice FX (${voiceEffect.name}) · Media3"
+                    runTransformer(
+                        composition = Composition.Builder(EditedMediaItemSequence.Builder(item).build()).build(),
+                        outputFile = out,
+                        onProgress = onProgress
+                    )
+                    stagedFiles.add(out)
+                }
+
                 ToolKind.MUTE -> {
                     val item = EditedMediaItem.Builder(MediaItem.fromUri(videoUris.first()))
                         .setRemoveAudio(true)
@@ -263,8 +393,16 @@ class MediaEngine(private val context: Context) {
                 ToolKind.MP3 -> {
                     val safeName = safeFileName(outputName).ifEmpty { "VideoMix" }
                     val out = File(stagingDir, "${safeName}_$stamp.m4a")
+                    val audioProcessors = MediaEffectsFactory.buildAudioProcessors(
+                        speed = 1.0,
+                        volume = audioGain,
+                        totalDurationMs = durationMs,
+                        fadeInSec = fadeInSec,
+                        fadeOutSec = fadeOutSec
+                    )
                     val item = EditedMediaItem.Builder(MediaItem.fromUri(videoUris.first()))
                         .setRemoveVideo(true)
+                        .setEffects(Effects(audioProcessors, emptyList()))
                         .build()
                     encoderLabel = "AAC · ${audioBitrateKbps} kbps target · Media3"
                     runTransformer(
@@ -285,7 +423,13 @@ class MediaEngine(private val context: Context) {
                         .setRemoveVideo(true)
                         .setEffects(
                             Effects(
-                                MediaEffectsFactory.buildAudioProcessors(1.0, audioGain),
+                                MediaEffectsFactory.buildAudioProcessors(
+                                    speed = 1.0,
+                                    volume = audioGain,
+                                    totalDurationMs = videoMeta.durationMs,
+                                    fadeInSec = fadeInSec,
+                                    fadeOutSec = fadeOutSec
+                                ),
                                 emptyList()
                             )
                         )
@@ -362,22 +506,27 @@ class MediaEngine(private val context: Context) {
         try {
             val firstClip = draft.clips.first()
             val (canvasW, canvasH) = draft.targetCanvasSize(firstClip.width, firstClip.height)
-            val videoBitrateBps = (canvasW * canvasH * draft.fps * draft.quality.bitsPerPixel)
-                .roundToInt()
-                .coerceIn(600_000, 20_000_000)
+            val videoBitrateBps = draft.computedVideoBitrateBps(canvasW, canvasH)
+            val caps = CodecCapabilities.get()
+            val useHevc = draft.exportCodec == ExportCodec.H265 && caps.supportsHevcEncoder
+            val codecMime = if (useHevc) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264
+            val activeCodecDetail = if (useHevc) caps.h265 else caps.h264
+            val hwTag = if (activeCodecDetail?.isHardwareAccelerated == true) "HW" else "SW"
 
             val composition = buildDraftComposition(draft, forceHeight = null)
             runTransformer(
                 composition = composition,
                 outputFile = out,
                 videoBitrateBps = videoBitrateBps,
+                videoMimeType = codecMime,
                 onProgress = onProgress
             )
             val published = MediaOutputPublisher.publishAll(context, listOf(out))
             onProgress(1f)
+            val codecLabel = if (useHevc) "H.265" else "H.264"
             return MediaEngineResult(
                 outputs = published,
-                encoderLabel = "H.264 ${canvasW}×${canvasH} · ${draft.fps}fps",
+                encoderLabel = "$codecLabel ($hwTag) ${canvasW}×${canvasH} · ${draft.fps}fps",
                 elapsedMs = System.currentTimeMillis() - started
             )
         } catch (error: Exception) {
@@ -391,8 +540,16 @@ class MediaEngine(private val context: Context) {
         onProgress: (Float) -> Unit
     ): File {
         val clip = draft.selectedClip ?: throw IllegalArgumentException("Select a clip first.")
-        val previewEnd = (clip.safeTrimStartMs + 2500L).coerceAtMost(clip.safeTrimEndMs)
-        val previewClip = clip.copy(trimEndMs = previewEnd)
+        val previewEnd = if (clip.isStillImage) {
+            clip.safeDurationMs.coerceAtMost(2500L)
+        } else {
+            (clip.safeTrimStartMs + 2500L).coerceAtMost(clip.safeTrimEndMs)
+        }
+        val previewClip = if (clip.isStillImage) {
+            clip.copy(durationMs = previewEnd)
+        } else {
+            clip.copy(trimEndMs = previewEnd)
+        }
         val previewDraft = draft.copy(
             clips = listOf(previewClip),
             selectedClipIndex = 0,
@@ -423,13 +580,18 @@ class MediaEngine(private val context: Context) {
         require(boundaryIndex in 0 until draft.clips.lastIndex) { "Invalid transition boundary." }
         val leftSrc = draft.clips[boundaryIndex]
         val rightSrc = draft.clips[boundaryIndex + 1]
-        val leftStart = (leftSrc.safeTrimEndMs - 1400L).coerceAtLeast(leftSrc.safeTrimStartMs)
-        val rightEnd = (rightSrc.safeTrimStartMs + 1400L).coerceAtMost(rightSrc.safeTrimEndMs)
+        val leftClip = if (leftSrc.isStillImage) {
+            leftSrc.copy(durationMs = leftSrc.safeDurationMs.coerceAtMost(1400L))
+        } else {
+            leftSrc.copy(trimStartMs = (leftSrc.safeTrimEndMs - 1400L).coerceAtLeast(leftSrc.safeTrimStartMs))
+        }
+        val rightClip = if (rightSrc.isStillImage) {
+            rightSrc.copy(durationMs = rightSrc.safeDurationMs.coerceAtMost(1400L))
+        } else {
+            rightSrc.copy(trimEndMs = (rightSrc.safeTrimStartMs + 1400L).coerceAtMost(rightSrc.safeTrimEndMs))
+        }
         val previewDraft = draft.copy(
-            clips = listOf(
-                leftSrc.copy(trimStartMs = leftStart),
-                rightSrc.copy(trimEndMs = rightEnd)
-            ),
+            clips = listOf(leftClip, rightClip),
             selectedClipIndex = 0,
             outputHeight = 540,
             fps = 24
@@ -454,6 +616,7 @@ class MediaEngine(private val context: Context) {
         bitrateKbps: Int,
         onProgress: (Float) -> Unit
     ): MediaEngineResult {
+        require(!clip.isStillImage) { "Freeze frames do not contain audio." }
         val started = System.currentTimeMillis()
         val stagingDir = File(context.cacheDir, "videomix_staging").apply { mkdirs() }
         val safeName = safeFileName(clip.name).ifEmpty { "VideoMix_audio" }
@@ -490,43 +653,96 @@ class MediaEngine(private val context: Context) {
     }
 
     private fun buildDraftComposition(draft: EditorDraft, forceHeight: Int?): Composition {
+        var cumulativeMs = 0L
         val videoItems = draft.clips.map { clip ->
+            val offsetForClip = cumulativeMs
+            cumulativeMs += clip.outputDurationMs
+
             val videoEffects: List<Effect> = MediaEffectsFactory.buildVideoEffects(
                 context = context,
                 draft = draft,
+                clip = clip,
                 sourceWidth = clip.width,
                 sourceHeight = clip.height,
-                forceHeight = forceHeight
+                forceHeight = forceHeight,
+                clipOffsetMs = offsetForClip
             )
-            val audioProcessors = MediaEffectsFactory.buildAudioProcessors(
-                speed = clip.safeSpeed,
-                volume = if (draft.muteOriginal) 0.0 else draft.originalVolume
-            )
-            EditedMediaItem.Builder(
+            val mediaItem = if (clip.isStillImage) {
+                MediaItem.Builder()
+                    .setUri(Uri.parse(clip.uriString))
+                    .setImageDurationMs(clip.safeDurationMs.coerceIn(500L, 15_000L))
+                    .build()
+            } else {
                 clippedMediaItem(Uri.parse(clip.uriString), clip.safeTrimStartMs, clip.safeTrimEndMs)
-            )
-                .setRemoveAudio(draft.muteOriginal || !clip.hasAudio || draft.originalVolume <= 0.01)
+            }
+            val removeAudio = clip.isStillImage || draft.muteOriginal || !clip.hasAudio || draft.originalVolume <= 0.01
+            val effectiveClipSpeed = (clip.safeSpeed * clip.speedRamp.averageFactor()).coerceIn(0.25, 4.0)
+            val audioProcessors = if (removeAudio) {
+                emptyList()
+            } else {
+                MediaEffectsFactory.buildAudioProcessors(
+                    speed = effectiveClipSpeed,
+                    volume = draft.originalVolume,
+                    voiceEffect = draft.voiceEffect,
+                    totalDurationMs = clip.outputDurationMs,
+                    fadeInSec = draft.audioFadeInSec,
+                    fadeOutSec = draft.audioFadeOutSec,
+                    eq = draft.audioEq,
+                    noiseReduction = draft.noiseReduction
+                )
+            }
+            EditedMediaItem.Builder(mediaItem)
+                .setRemoveAudio(removeAudio)
                 .setEffects(Effects(audioProcessors, videoEffects))
                 .build()
         }
 
         val sequences = mutableListOf(EditedMediaItemSequence.Builder(videoItems).build())
+        val totalMs = draft.outputDurationMs.coerceAtLeast(1000L)
+        val activeTracks = draft.effectiveAudioTracks.filter { !it.muted && it.volume > 0.01f }
 
-        if (!draft.musicUri.isNullOrBlank() && draft.musicVolume > 0.01) {
-            val totalMs = draft.outputDurationMs.coerceAtLeast(1000L)
-            val musicItem = EditedMediaItem.Builder(
-                clippedMediaItem(Uri.parse(draft.musicUri), 0L, (totalMs * draft.musicSpeed).roundToLong())
+        // Compute voiceover windows for automatic audio ducking on background music tracks
+        val duckWindows: List<Pair<Long, Long>> = if (draft.audioDucking) {
+            activeTracks.filter { it.isVoiceover }.map { track ->
+                val dur = if (track.durationMs > 0L) track.durationMs else totalMs
+                track.offsetMs.coerceAtLeast(0L) to (track.offsetMs.coerceAtLeast(0L) + dur).coerceAtMost(totalMs)
+            }
+        } else {
+            emptyList()
+        }
+
+        for (track in activeTracks) {
+            val remainingMs = (totalMs - track.offsetMs.coerceAtLeast(0L)).coerceAtLeast(500L)
+            val rawEndMs = if (track.durationMs > 0L) {
+                minOf(track.durationMs, (remainingMs * track.speed).roundToLong())
+            } else {
+                (remainingMs * track.speed).roundToLong()
+            }.coerceAtLeast(250L)
+
+            val trackItem = EditedMediaItem.Builder(
+                clippedMediaItem(Uri.parse(track.uriString), 0L, rawEndMs)
             )
                 .setRemoveVideo(true)
                 .setEffects(
                     Effects(
-                        MediaEffectsFactory.buildAudioProcessors(draft.musicSpeed, draft.musicVolume),
+                        MediaEffectsFactory.buildAudioProcessors(
+                            speed = track.speed.toDouble(),
+                            volume = track.volume.toDouble(),
+                            voiceEffect = if (track.isVoiceover) track.voiceEffect else VoiceEffect.NONE,
+                            totalDurationMs = remainingMs,
+                            fadeInSec = track.fadeInSec.toDouble(),
+                            fadeOutSec = track.fadeOutSec.toDouble(),
+                            eq = if (track.isVoiceover) draft.audioEq else com.example.videomix.domain.AudioEqSettings(),
+                            noiseReduction = track.isVoiceover && draft.noiseReduction,
+                            duckWindowsMs = if (!track.isVoiceover) duckWindows else emptyList()
+                        ),
                         emptyList()
                     )
                 )
                 .build()
-            sequences.add(EditedMediaItemSequence.Builder(musicItem).build())
+            sequences.add(EditedMediaItemSequence.Builder(trackItem).build())
         }
+
         return Composition.Builder(sequences).build()
     }
 
@@ -535,6 +751,7 @@ class MediaEngine(private val context: Context) {
         outputFile: File,
         audioOnly: Boolean = false,
         videoBitrateBps: Int? = null,
+        videoMimeType: String = MimeTypes.VIDEO_H264,
         onProgress: (Float) -> Unit
     ) = suspendCancellableCoroutine<Unit> { continuation ->
         mainHandler.post {
@@ -544,7 +761,7 @@ class MediaEngine(private val context: Context) {
                 if (audioOnly) {
                     builder.setAudioMimeType(MimeTypes.AUDIO_AAC)
                 } else {
-                    builder.setVideoMimeType(MimeTypes.VIDEO_H264)
+                    builder.setVideoMimeType(videoMimeType)
                     builder.setAudioMimeType(MimeTypes.AUDIO_AAC)
                 }
                 if (videoBitrateBps != null) {

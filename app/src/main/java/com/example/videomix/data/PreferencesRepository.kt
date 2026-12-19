@@ -24,7 +24,8 @@ class PreferencesRepository(context: Context) {
         val theme = when (rawTheme) {
             AppThemePreference.LIGHT.name -> AppThemePreference.LIGHT
             AppThemePreference.DARK.name -> AppThemePreference.DARK
-            else -> AppThemePreference.SYSTEM
+            AppThemePreference.SYSTEM.name -> AppThemePreference.SYSTEM
+            else -> AppThemePreference.DARK
         }
         return AppSettings(
             language = prefs.getString(KEY_LANGUAGE, "ar") ?: "ar",
@@ -81,9 +82,9 @@ class PreferencesRepository(context: Context) {
     fun archiveDraft(draft: EditorDraft) {
         if (draft.clips.isEmpty()) return
         val timestamp = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).format(Date())
-        val current = loadDraftHistory().toMutableList()
+        val current = loadDraftHistory().filterNot { it.draft.id == draft.id }.toMutableList()
         current.add(0, ArchivedDraft(savedAtIso = timestamp, draft = draft))
-        val trimmed = current.take(5)
+        val trimmed = current.take(12)
         prefs.edit()
             .putString(KEY_DRAFT_HISTORY, json.encodeToString(trimmed))
             .remove(KEY_ACTIVE_DRAFT)
@@ -92,8 +93,25 @@ class PreferencesRepository(context: Context) {
 
     fun replaceDraftHistory(history: List<ArchivedDraft>) {
         prefs.edit()
-            .putString(KEY_DRAFT_HISTORY, json.encodeToString(history.take(5)))
+            .putString(KEY_DRAFT_HISTORY, json.encodeToString(history.take(12)))
             .apply()
+    }
+
+    fun removeArchivedDraft(draftId: String) {
+        val updated = loadDraftHistory().filterNot { it.draft.id == draftId }
+        replaceDraftHistory(updated)
+    }
+
+    fun duplicateDraft(source: EditorDraft): ArchivedDraft {
+        val timestamp = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).format(Date())
+        val copy = source.copy(
+            id = "proj-${java.util.UUID.randomUUID().toString().take(8)}",
+            name = "${source.name} (Copy)"
+        )
+        val entry = ArchivedDraft(savedAtIso = timestamp, draft = copy)
+        val updated = listOf(entry) + loadDraftHistory()
+        replaceDraftHistory(updated)
+        return entry
     }
 
     companion object {

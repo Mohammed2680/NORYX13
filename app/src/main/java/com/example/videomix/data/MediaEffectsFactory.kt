@@ -1,6 +1,8 @@
 package com.example.videomix.data
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Matrix as AndroidMatrix
 import android.opengl.Matrix
 import androidx.annotation.OptIn
 import androidx.media3.common.Effect
@@ -11,21 +13,28 @@ import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.FrameDropEffect
+import androidx.media3.effect.MatrixTransformation
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.RgbMatrix
 import androidx.media3.effect.ScaleAndRotateTransformation
+import androidx.media3.effect.TextureOverlay
+import com.example.videomix.domain.AudioEqSettings
 import com.example.videomix.domain.BlurMode
+import com.example.videomix.domain.CaptionAnimation
+import com.example.videomix.domain.CaptionItem
 import com.example.videomix.domain.ColorAdjustments
+import com.example.videomix.domain.EditorClip
 import com.example.videomix.domain.EditorDraft
 import com.example.videomix.domain.EditorEffect
+import com.example.videomix.domain.VoiceEffect
+import com.example.videomix.domain.sampleKeyframes
 import com.google.common.collect.ImmutableList
+import kotlin.math.abs
 
 /**
- * Builds high-compatibility Media3 video/audio effects from an EditorDraft.
- * Uses built-in RgbMatrix, Presentation, FrameDropEffect, ScaleAndRotateTransformation,
- * BitmapOverlay, SonicAudioProcessor, and ChannelMixingAudioProcessor so rendering works
- * reliably across Android hardware encoders and software emulators.
+ * Builds high-compatibility Media3 video/audio effects from an EditorDraft and per-clip transforms,
+ * including GPU keyframe animations, 3-band EQ, noise gate, audio ducking, and animated captions.
  */
 @OptIn(UnstableApi::class)
 object MediaEffectsFactory {
@@ -33,9 +42,11 @@ object MediaEffectsFactory {
     fun buildVideoEffects(
         context: Context,
         draft: EditorDraft,
+        clip: EditorClip?,
         sourceWidth: Int,
         sourceHeight: Int,
-        forceHeight: Int? = null
+        forceHeight: Int? = null,
+        clipOffsetMs: Long = 0L
     ): List<Effect> {
         val effects = mutableListOf<Effect>()
         val targetDraft = if (forceHeight != null) draft.copy(outputHeight = forceHeight) else draft
@@ -46,7 +57,52 @@ object MediaEffectsFactory {
             effects.add(FrameDropEffect.createDefaultFrameDropEffect(targetDraft.fps.toFloat()))
         }
 
-        // Canvas aspect ratio framing (fit cleanly inside canvas when using blurred canvas mode)
+        // Per-clip rotation, flip, and crop zoom combined with global mirror/zoom/shake effects
+        val rotation = clip?.safeRotation ?: 0
+        val clipFlipH = clip?.flipHorizontal ?: false
+        val clipFlipV = clip?.flipVertical ?: false
+        val clipZoom = clip?.safeCropZoom ?: 1.0f
+
+        val mirror = targetDraft.effects.contains(EditorEffect.MIRROR)
+        val zoom = targetDraft.effects.contains(EditorEffect.ZOOM)
+        val shake = targetDraft.effects.contains(EditorEffect.SHAKE)
+        val intensity = targetDraft.effectIntensity.toFloat().coerceIn(0f, 1f)
+        val effectZoom = when {
+            zoom -> 1.05f + intensity * 0.22f
+            shake -> 1.04f + intensity * 0.08f
+            else -> 1f
+        }
+        val totalZoom = (clipZoom * effectZoom).coerceIn(1f, 3.5f)
+        val finalFlipH = clipFlipH xor mirror
+        val scaleX = if (finalFlipH) -totalZoom else totalZoom
+        val scaleY = if (clipFlipV) -totalZoom else totalZoom
+
+        if (rotation != 0 || abs(scaleX - 1f) > 0.01f || abs(scaleY - 1f) > 0.01f) {
+            effects.add(
+                ScaleAndRotateTransformation.Builder()
+                    .setRotationDegrees((-rotation).toFloat())
+                    .setScale(scaleX, scaleY)
+                    .build()
+            )
+        }
+
+        // GPU-accelerated keyframe animation for position, scale, and rotation
+        if (clip != null && clip.keyframes.isNotEmpty()) {
+            val kfs = clip.keyframes
+            effects.add(
+                MatrixTransformation { presentationTimeUs ->
+                    val timeMs = (presentationTimeUs / 1000L).coerceAtLeast(0L)
+                    val sample = sampleKeyframes(kfs, timeMs)
+                    AndroidMatrix().apply {
+                        postScale(sample.scale.coerceIn(0.4f, 3f), sample.scale.coerceIn(0.4f, 3f))
+                        postRotate(sample.rotation)
+                        postTranslate(sample.offsetX * 2f, -sample.offsetY * 2f)
+                    }
+                }
+            )
+        }
+
+        // Canvas aspect ratio framing
         val layoutMode = if (targetDraft.blurMode == BlurMode.BLURRED_CANVAS) {
             Presentation.LAYOUT_SCALE_TO_FIT
         } else {
@@ -66,29 +122,18 @@ object MediaEffectsFactory {
             it == EditorEffect.VHS || it == EditorEffect.RGB_SPLIT || it == EditorEffect.GLITCH
         }
         if (hasColor || hasMatrixEffect) {
-            effects.add(createColorRgbMatrix(targetDraft.color, targetDraft.effects, targetDraft.effectIntensity.toFloat()))
-        }
-
-        // Geometric transforms (Mirror, Zoom, Shake micro-zoom)
-        val mirror = targetDraft.effects.contains(EditorEffect.MIRROR)
-        val zoom = targetDraft.effects.contains(EditorEffect.ZOOM)
-        val shake = targetDraft.effects.contains(EditorEffect.SHAKE)
-        if (mirror || zoom || shake) {
-            val intensity = targetDraft.effectIntensity.toFloat().coerceIn(0f, 1f)
-            val zoomFactor = when {
-                zoom -> 1.05f + intensity * 0.22f
-                shake -> 1.04f + intensity * 0.08f
-                else -> 1f
-            }
-            val scaleX = if (mirror) -zoomFactor else zoomFactor
             effects.add(
-                ScaleAndRotateTransformation.Builder()
-                    .setScale(scaleX, zoomFactor)
-                    .build()
+                createColorRgbMatrix(
+                    color = targetDraft.color,
+                    activeEffects = targetDraft.effects,
+                    intensity = intensity
+                )
             )
         }
 
-        // Text, vector stickers, vignette, fade, grain, glow, VHS scanlines, blur veil/region
+        val overlays = mutableListOf<TextureOverlay>()
+
+        // Static composite overlay: text, sticker, PIP image, vignette, fade, grain, glow, VHS, blur
         val overlayBitmap = OverlayRenderer.createCompositeOverlay(
             context = context,
             draft = targetDraft,
@@ -96,26 +141,77 @@ object MediaEffectsFactory {
             height = targetH
         )
         if (overlayBitmap != null) {
-            val bitmapOverlay: androidx.media3.effect.TextureOverlay =
-                BitmapOverlay.createStaticBitmapOverlay(overlayBitmap)
-            effects.add(OverlayEffect(ImmutableList.of(bitmapOverlay)))
+            overlays.add(BitmapOverlay.createStaticBitmapOverlay(overlayBitmap))
+        }
+
+        // Timed animated captions overlay mapped to exact timeline presentation timestamps
+        val activeCaptions = targetDraft.captions.filter { it.text.isNotBlank() && it.endMs > it.startMs }
+        if (activeCaptions.isNotEmpty()) {
+            overlays.add(
+                TimedCaptionOverlay(
+                    context = context,
+                    captions = activeCaptions,
+                    clipOffsetMs = clipOffsetMs,
+                    draft = targetDraft,
+                    width = targetW,
+                    height = targetH
+                )
+            )
+        }
+
+        if (overlays.isNotEmpty()) {
+            effects.add(OverlayEffect(ImmutableList.copyOf(overlays)))
         }
 
         return effects
     }
 
-    fun buildAudioProcessors(speed: Double, volume: Double): List<AudioProcessor> {
+    fun buildAudioProcessors(
+        speed: Double,
+        volume: Double,
+        voiceEffect: VoiceEffect = VoiceEffect.NONE,
+        totalDurationMs: Long = 0L,
+        fadeInSec: Double = 0.0,
+        fadeOutSec: Double = 0.0,
+        eq: AudioEqSettings = AudioEqSettings(),
+        noiseReduction: Boolean = false,
+        duckWindowsMs: List<Pair<Long, Long>> = emptyList()
+    ): List<AudioProcessor> {
         val processors = mutableListOf<AudioProcessor>()
-        val safeSpeed = speed.toFloat().coerceIn(0.5f, 2.0f)
-        if (kotlin.math.abs(safeSpeed - 1.0f) > 0.01f) {
+        val safeSpeed = (speed.toFloat() * voiceEffect.speedFactor).coerceIn(0.25f, 4.0f)
+        val safePitch = voiceEffect.pitchFactor.coerceIn(0.5f, 2.0f)
+        if (abs(safeSpeed - 1.0f) > 0.01f || abs(safePitch - 1.0f) > 0.01f) {
             val sonic = SonicAudioProcessor().apply {
                 setSpeed(safeSpeed)
-                setPitch(1.0f)
+                setPitch(safePitch)
             }
             processors.add(sonic)
         }
+
+        if (noiseReduction) {
+            processors.add(SoftNoiseGateAudioProcessor(enabled = true))
+        }
+
+        if (!eq.isNeutral) {
+            processors.add(ThreeBandEqAudioProcessor(eq))
+        }
+
+        if (duckWindowsMs.isNotEmpty()) {
+            processors.add(AudioDuckingProcessor(duckWindowsMs = duckWindowsMs))
+        }
+
+        if (fadeInSec > 0.05 || fadeOutSec > 0.05) {
+            processors.add(
+                FadeAudioProcessor(
+                    totalDurationMs = totalDurationMs,
+                    fadeInSec = fadeInSec.toFloat(),
+                    fadeOutSec = fadeOutSec.toFloat()
+                )
+            )
+        }
+
         val safeVolume = volume.toFloat().coerceIn(0f, 2.0f)
-        if (kotlin.math.abs(safeVolume - 1.0f) > 0.01f) {
+        if (abs(safeVolume - 1.0f) > 0.01f) {
             val mixer = ChannelMixingAudioProcessor()
             mixer.putChannelMixingMatrix(
                 ChannelMixingMatrix.create(1, 1).scaleBy(safeVolume)
@@ -157,7 +253,6 @@ object MediaEffectsFactory {
         val gLum = 0.715f * (1f - sat)
         val bLum = 0.072f * (1f - sat)
 
-        // OpenGL column-major 4x4 matrix
         val m = FloatArray(16)
         Matrix.setIdentityM(m, 0)
 
@@ -173,12 +268,52 @@ object MediaEffectsFactory {
         m[6] = gLum * con
         m[10] = (bLum + sat) * con * (1f - temp * 0.14f - rgbBoost * 0.5f)
 
-        // Translate (brightness offset)
         val offset = bright * 0.5f + 0.5f * (1f - con)
         m[12] = (offset + temp * 0.05f).coerceIn(-1f, 1f)
         m[13] = (offset + tint * 0.04f).coerceIn(-1f, 1f)
         m[14] = (offset - temp * 0.05f).coerceIn(-1f, 1f)
 
         return RgbMatrix { _, _ -> m }
+    }
+
+    private class TimedCaptionOverlay(
+        private val context: Context,
+        private val captions: List<CaptionItem>,
+        private val clipOffsetMs: Long,
+        private val draft: EditorDraft,
+        private val width: Int,
+        private val height: Int
+    ) : BitmapOverlay() {
+
+        private var lastKey: String = "__INIT__"
+        private var cachedBitmap: Bitmap? = null
+
+        override fun getBitmap(presentationTimeUs: Long): Bitmap {
+            val timelineMs = clipOffsetMs + (presentationTimeUs / 1000L)
+            val active = captions.firstOrNull { timelineMs in it.startMs..it.endMs }
+            val step = if (active == null || active.animation == CaptionAnimation.NONE) {
+                10
+            } else {
+                val elapsed = (timelineMs - active.startMs).coerceAtLeast(0L)
+                ((elapsed / 35L).toInt()).coerceIn(0, 10)
+            }
+            val key = "${active?.id ?: "none"}#$step"
+            if (key == lastKey && cachedBitmap != null) {
+                return cachedBitmap!!
+            }
+            lastKey = key
+            val bitmap = OverlayRenderer.createCaptionBitmap(
+                context = context,
+                caption = active,
+                font = draft.overlayFont,
+                textColorHex = draft.overlayTextColorHex,
+                style = draft.overlayTextStyle,
+                width = width,
+                height = height,
+                animProgress = step / 10f
+            )
+            cachedBitmap = bitmap
+            return bitmap
+        }
     }
 }

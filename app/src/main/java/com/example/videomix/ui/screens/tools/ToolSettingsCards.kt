@@ -307,3 +307,173 @@ fun ReplaceAudioSettingsCard(
         }
     }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SpeedSettingsCard(
+    speedFactor: Float,
+    fadeInSec: Float,
+    fadeOutSec: Float,
+    onSpeedChange: (Float) -> Unit,
+    onFadeInChange: (Float) -> Unit,
+    onFadeOutChange: (Float) -> Unit
+) {
+    VmCard {
+        Column(verticalArrangement = Arrangement.spacedBy(VmSpacing.sm)) {
+            VmSectionHeader(
+                title = tr("التحكم في السرعة", "Speed control"),
+                countBadge = String.format(java.util.Locale.US, "%.2f×", speedFactor)
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
+                verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+            ) {
+                listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f).forEach { sp ->
+                    VmChip(
+                        label = "${sp}×",
+                        selected = kotlin.math.abs(speedFactor - sp) < 0.03f,
+                        onClick = { onSpeedChange(sp) }
+                    )
+                }
+            }
+            VmValueSlider(
+                label = tr("سرعة مخصصة", "Custom speed"),
+                value = speedFactor,
+                valueRange = 0.25f..4.0f,
+                valueText = String.format(java.util.Locale.US, "%.2f×", speedFactor),
+                onValueChange = onSpeedChange
+            )
+            VmValueSlider(
+                label = tr("تلاشي الدخول (ث)", "Fade-in (s)"),
+                value = fadeInSec,
+                valueRange = 0f..5f,
+                valueText = String.format(java.util.Locale.US, "%.1fs", fadeInSec),
+                onValueChange = onFadeInChange
+            )
+            VmValueSlider(
+                label = tr("تلاشي الخروج (ث)", "Fade-out (s)"),
+                value = fadeOutSec,
+                valueRange = 0f..5f,
+                valueText = String.format(java.util.Locale.US, "%.1fs", fadeOutSec),
+                onValueChange = onFadeOutChange
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun CropRotateSettingsCard(
+    rotationDegrees: Int,
+    flipHorizontal: Boolean,
+    flipVertical: Boolean,
+    cropRatio: com.example.videomix.domain.CanvasRatio,
+    onRotate90: () -> Unit,
+    onToggleFlipH: () -> Unit,
+    onToggleFlipV: () -> Unit,
+    onRatioChange: (com.example.videomix.domain.CanvasRatio) -> Unit
+) {
+    val isArabic = LocalIsArabic.current
+    VmCard {
+        Column(verticalArrangement = Arrangement.spacedBy(VmSpacing.sm)) {
+            VmSectionHeader(
+                title = tr("القص والتدوير والقلب", "Crop, rotate & flip"),
+                countBadge = "${rotationDegrees}°"
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
+                verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+            ) {
+                VmButton(
+                    label = tr("تدوير 90°", "Rotate 90°"),
+                    icon = VmIcons.Rotate,
+                    variant = VmButtonVariant.Secondary,
+                    compact = true,
+                    onClick = onRotate90
+                )
+                VmButton(
+                    label = tr("قلب أفقي", "Flip H"),
+                    icon = VmIcons.Flip,
+                    variant = if (flipHorizontal) VmButtonVariant.Tonal else VmButtonVariant.Secondary,
+                    compact = true,
+                    onClick = onToggleFlipH
+                )
+                VmButton(
+                    label = tr("قلب رأسي", "Flip V"),
+                    icon = VmIcons.Flip,
+                    variant = if (flipVertical) VmButtonVariant.Tonal else VmButtonVariant.Secondary,
+                    compact = true,
+                    onClick = onToggleFlipV
+                )
+            }
+            Text(tr("نسبة الأبعاد", "Aspect ratio"), style = MaterialTheme.typography.titleSmall)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
+                verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+            ) {
+                com.example.videomix.domain.CanvasRatio.entries.forEach { ratio ->
+                    VmChip(
+                        label = ratio.localizedLabel(isArabic),
+                        selected = cropRatio == ratio,
+                        onClick = { onRatioChange(ratio) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun VoiceChangerSettingsCard(
+    voiceEffect: com.example.videomix.domain.VoiceEffect,
+    audioGain: Float,
+    fadeInSec: Float,
+    fadeOutSec: Float,
+    onVoiceEffectChange: (com.example.videomix.domain.VoiceEffect) -> Unit,
+    onGainChange: (Float) -> Unit,
+    onFadeInChange: (Float) -> Unit,
+    onFadeOutChange: (Float) -> Unit
+) {
+    val isArabic = LocalIsArabic.current
+    VmCard {
+        Column(verticalArrangement = Arrangement.spacedBy(VmSpacing.sm)) {
+            VmSectionHeader(title = tr("تأثير الصوت", "Voice effect"))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
+                verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+            ) {
+                com.example.videomix.domain.VoiceEffect.entries.forEach { fx ->
+                    VmChip(
+                        label = fx.localizedLabel(isArabic),
+                        selected = voiceEffect == fx,
+                        onClick = { onVoiceEffectChange(fx) }
+                    )
+                }
+            }
+            VmValueSlider(
+                label = tr("مستوى الصوت", "Volume"),
+                value = audioGain,
+                valueRange = 0f..2f,
+                valueText = "${(audioGain * 100).toInt()}%",
+                onValueChange = onGainChange
+            )
+            VmValueSlider(
+                label = tr("تلاشي الدخول (ث)", "Fade-in (s)"),
+                value = fadeInSec,
+                valueRange = 0f..5f,
+                valueText = String.format(java.util.Locale.US, "%.1fs", fadeInSec),
+                onValueChange = onFadeInChange
+            )
+            VmValueSlider(
+                label = tr("تلاشي الخروج (ث)", "Fade-out (s)"),
+                value = fadeOutSec,
+                valueRange = 0f..5f,
+                valueText = String.format(java.util.Locale.US, "%.1fs", fadeOutSec),
+                onValueChange = onFadeOutChange
+            )
+            VmAudioWaveform(height = 34.dp, color = VideoMixTheme.colors.accentPrimary)
+        }
+    }
+}
+

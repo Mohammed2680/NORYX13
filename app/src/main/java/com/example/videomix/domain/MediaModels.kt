@@ -9,10 +9,13 @@ enum class ToolKind(val routeKey: String) {
     TRIM("trim"),
     SPLIT("split"),
     MERGE("merge"),
+    SPEED("speed"),
+    CROP_ROTATE("crop-rotate"),
+    COMPRESS("compress"),
     MP3("mp3"),
     MUTE("mute"),
     REPLACE_AUDIO("replace-audio"),
-    COMPRESS("compress");
+    VOICE_CHANGER("voice-changer");
 
     val isMultiSelect: Boolean get() = this == MERGE
 
@@ -25,8 +28,19 @@ enum class ToolKind(val routeKey: String) {
 @Serializable
 enum class CompressionLevel(val targetBitrateFactor: Double, val qualityScale: Float) {
     HIGH_QUALITY(0.84, 0.85f),
-    BALANCED(0.68, 0.68f),
-    SMALLER_FILE(0.48, 0.48f)
+    BALANCED(0.62, 0.68f),
+    SMALLER_FILE(0.42, 0.48f)
+}
+
+@Serializable
+enum class VoiceEffect(val speedFactor: Float, val pitchFactor: Float) {
+    NONE(1.0f, 1.0f),
+    CHIPMUNK(1.12f, 1.55f),
+    HELIUM(1.02f, 1.38f),
+    DEEP(0.95f, 0.72f),
+    SLOW_DEEP(0.80f, 0.68f),
+    ROBOT(1.0f, 0.82f),
+    BRIGHT(1.0f, 1.18f)
 }
 
 @Serializable
@@ -37,7 +51,7 @@ enum class AppThemePreference {
 @Serializable
 data class AppSettings(
     val language: String = "ar",
-    val themePreference: AppThemePreference = AppThemePreference.SYSTEM,
+    val themePreference: AppThemePreference = AppThemePreference.DARK,
     val defaultBitrate: Int = 192
 )
 
@@ -62,6 +76,14 @@ fun formatDuration(ms: Long): String {
     val seconds = totalSeconds % 60L
     val centiseconds = (safeMs % 1000L) / 10L
     return String.format(Locale.US, "%d:%02d.%02d", minutes, seconds, centiseconds)
+}
+
+fun formatDurationCompact(ms: Long): String {
+    val safeMs = ms.coerceAtLeast(0L)
+    val totalSeconds = safeMs / 1000L
+    val minutes = totalSeconds / 60L
+    val seconds = totalSeconds % 60L
+    return String.format(Locale.US, "%d:%02d", minutes, seconds)
 }
 
 fun readableSize(bytes: Long): String {

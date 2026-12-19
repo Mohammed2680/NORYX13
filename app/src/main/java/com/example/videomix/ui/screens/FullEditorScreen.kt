@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,7 +16,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -65,7 +65,10 @@ import androidx.media3.exoplayer.ExoPlayer
 import com.example.videomix.data.MediaEngine
 import com.example.videomix.data.PreferencesRepository
 import com.example.videomix.data.PublishedMedia
+import com.example.videomix.data.SrtParser
+import com.example.videomix.data.VoiceRecorder
 import com.example.videomix.domain.ArchivedDraft
+import com.example.videomix.domain.AudioTrackItem
 import com.example.videomix.domain.EditorClip
 import com.example.videomix.domain.EditorDraft
 import com.example.videomix.domain.EditorPanel
@@ -87,9 +90,11 @@ import com.example.videomix.ui.l10n.tr
 import com.example.videomix.ui.l10n.trSync
 import com.example.videomix.ui.theme.VideoMixTheme
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
@@ -98,6 +103,7 @@ fun FullEditorScreen(
     defaultBitrate: Int,
     mediaEngine: MediaEngine,
     prefs: PreferencesRepository,
+    initialDraft: EditorDraft? = null,
     onBack: () -> Unit,
     onExported: (MediaProject) -> Unit,
     onShare: (PublishedMedia) -> Unit
@@ -108,7 +114,7 @@ fun FullEditorScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
 
-    var draft by remember { mutableStateOf(EditorDraft()) }
+    var draft by remember { mutableStateOf(initialDraft ?: EditorDraft()) }
     val undoStack = remember { mutableStateListOf<EditorDraft>() }
     val redoStack = remember { mutableStateListOf<EditorDraft>() }
 
@@ -125,7 +131,10 @@ fun FullEditorScreen(
     var progress by remember { mutableFloatStateOf(0f) }
     var activeJob by remember { mutableStateOf<Job?>(null) }
     var exportSuccess by remember { mutableStateOf<Triple<PublishedMedia, String, Long>?>(null) }
-    var pendingExportAfterPerm by remember { mutableStateOf(false) }
+
+    val voiceRecorder = remember { VoiceRecorder(context) }
+    var isRecordingVoiceover by remember { mutableStateOf(false) }
+    var voiceoverElapsedMs by remember { mutableLongStateOf(0L) }
 
     val player = remember {
         ExoPlayer.Builder(context).build().apply {
@@ -153,6 +162,7 @@ fun FullEditorScreen(
         onDispose {
             player.removeListener(listener)
             player.release()
+            voiceRecorder.cancel()
             enginePreviewFile?.let { runCatching { it.delete() } }
         }
     }
@@ -162,21 +172,33 @@ fun FullEditorScreen(
             positionMs = player.currentPosition.coerceAtLeast(0L)
             val d = player.duration
             if (d > 0) durationMs = d
-            delay(160L)
+            delay(120L)
+        }
+    }
+
+    LaunchedEffect(isRecordingVoiceover) {
+        while (isRecordingVoiceover) {
+            voiceoverElapsedMs = voiceRecorder.elapsedMs
+            delay(200L)
         }
     }
 
     LaunchedEffect(Unit) {
-        val saved = prefs.loadActiveDraft()
-        if (saved != null && saved.clips.isNotEmpty()) {
-            showRestoreDialog = saved
+        if (initialDraft == null) {
+            val saved = prefs.loadActiveDraft()
+            if (saved != null && saved.clips.isNotEmpty()) {
+                showRestoreDialog = saved
+            }
         }
     }
 
+    val activeClip = draft.selectedClip
     val activeUriString = if (enginePreviewActive && enginePreviewFile != null) {
         Uri.fromFile(enginePreviewFile).toString()
+    } else if (activeClip != null && !activeClip.isStillImage) {
+        activeClip.uriString
     } else {
-        draft.selectedClip?.uriString
+        null
     }
 
     LaunchedEffect(activeUriString) {
@@ -188,6 +210,16 @@ fun FullEditorScreen(
         } else {
             player.stop()
             player.clearMediaItems()
+            positionMs = 0L
+            durationMs = activeClip?.safeDurationMs ?: 0L
+        }
+    }
+
+    LaunchedEffect(activeClip?.safeSpeed, enginePreviewActive) {
+        if (!enginePreviewActive && activeClip != null && !activeClip.isStillImage) {
+            runCatching { player.setPlaybackSpeed(activeClip.safeSpeed.toFloat().coerceIn(0.25f, 4f)) }
+        } else {
+            runCatching { player.setPlaybackSpeed(1f) }
         }
     }
 
@@ -220,35 +252,83 @@ fun FullEditorScreen(
         }
     }
 
+    val clipTimelineOffsetMs = remember(draft.clips, draft.selectedClipIndex) {
+        var acc = 0L
+        for (i in 0 until draft.selectedClipIndex.coerceIn(0, draft.clips.size)) {
+            acc += draft.clips[i].outputDurationMs
+        }
+        acc
+    }
+    val currentClipOffsetMs = (positionMs - (activeClip?.safeTrimStartMs ?: 0L)).coerceAtLeast(0L)
+    val currentTimelineMs = clipTimelineOffsetMs + currentClipOffsetMs
+
+    val seekToTimelineMs: (Long) -> Unit = { targetGlobalMs ->
+        val safeGlobal = targetGlobalMs.coerceIn(0L, draft.outputDurationMs.coerceAtLeast(0L))
+        var cursor = 0L
+        var foundIdx = draft.selectedClipIndex
+        var localOffset = 0L
+        for (i in draft.clips.indices) {
+            val dur = draft.clips[i].outputDurationMs
+            if (safeGlobal < cursor + dur || i == draft.clips.lastIndex) {
+                foundIdx = i
+                localOffset = (safeGlobal - cursor).coerceAtLeast(0L)
+                break
+            }
+            cursor += dur
+        }
+        val targetClip = draft.clips.getOrNull(foundIdx)
+        if (targetClip != null) {
+            val rawPos = if (targetClip.isStillImage) {
+                0L
+            } else {
+                val effSpeed = (targetClip.safeSpeed * targetClip.speedRamp.averageFactor()).coerceIn(0.25, 4.0)
+                (targetClip.safeTrimStartMs + (localOffset * effSpeed).toLong())
+                    .coerceIn(targetClip.safeTrimStartMs, targetClip.safeTrimEndMs)
+            }
+            if (foundIdx != draft.selectedClipIndex) {
+                draft = draft.copy(selectedClipIndex = foundIdx)
+                invalidatePreview()
+            }
+            positionMs = rawPos
+            runCatching { player.seekTo(rawPos) }
+        }
+    }
+
+    val seekToClipOffsetMs: (Long) -> Unit = { offsetMs ->
+        val clip = draft.selectedClip
+        if (clip != null && !clip.isStillImage) {
+            val target = (clip.safeTrimStartMs + offsetMs).coerceIn(clip.safeTrimStartMs, clip.safeTrimEndMs)
+            positionMs = target
+            runCatching { player.seekTo(target) }
+        }
+    }
+
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch {
             val nextClips = draft.clips.toMutableList()
-            val maxNew = (8 - nextClips.size).coerceAtLeast(0)
+            val maxNew = (12 - nextClips.size).coerceAtLeast(0)
             if (maxNew == 0) {
-                notify(trSync(isArabic, "وصلت إلى الحد الأقصى: 8 مقاطع.", "The maximum of 8 clips has been reached."))
+                notify(trSync(isArabic, "وصلت إلى الحد الأقصى: 12 مقطعًا.", "The maximum of 12 clips has been reached."))
                 return@launch
             }
-            val existing = nextClips.map { it.uriString }.toSet()
             uris.take(maxNew).forEach { uri ->
-                if (!existing.contains(uri.toString())) {
-                    runCatching {
-                        context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    runCatching {
-                        val meta = mediaEngine.probeVideo(uri)
-                        nextClips.add(
-                            EditorClip(
-                                id = "clip-${UUID.randomUUID().toString().take(8)}",
-                                uriString = uri.toString(),
-                                name = meta.displayName,
-                                durationMs = meta.durationMs.coerceAtLeast(500L),
-                                width = meta.width,
-                                height = meta.height,
-                                hasAudio = meta.hasAudio
-                            )
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                runCatching {
+                    val meta = mediaEngine.probeVideo(uri)
+                    nextClips.add(
+                        EditorClip(
+                            id = "clip-${UUID.randomUUID().toString().take(8)}",
+                            uriString = uri.toString(),
+                            name = meta.displayName,
+                            durationMs = meta.durationMs.coerceAtLeast(500L),
+                            width = meta.width,
+                            height = meta.height,
+                            hasAudio = meta.hasAudio
                         )
-                    }
+                    )
                 }
             }
             if (nextClips.size > draft.clips.size) {
@@ -268,8 +348,155 @@ fun FullEditorScreen(
                 context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             val (name, _) = mediaEngine.queryDisplayNameAndSize(uri)
-            commitDraft(draft.copy(musicUri = uri.toString(), musicName = name), true)
-            notify(trSync(isArabic, "أُضيف مسار الموسيقى إلى المشروع.", "Music track added to the project."))
+            val audioDur = mediaEngine.probeAudioDurationMs(uri)
+            val newTrack = AudioTrackItem(
+                uriString = uri.toString(),
+                name = name,
+                isVoiceover = false,
+                volume = 0.75f,
+                speed = 1.0f,
+                offsetMs = currentTimelineMs.coerceAtLeast(0L),
+                durationMs = audioDur
+            )
+            val nextTracks = draft.effectiveAudioTracks + newTrack
+            commitDraft(
+                draft.copy(
+                    audioTracks = nextTracks,
+                    musicUri = null,
+                    musicName = null,
+                    voiceoverUri = null,
+                    voiceoverName = null
+                ),
+                true
+            )
+            notify(trSync(isArabic, "أُضيف مسار صوتي جديد إلى الخط الزمني.", "Audio track added to the timeline."))
+        }
+    }
+
+    val srtImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                val raw = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                }
+                SrtParser.parse(raw, draft.captionAnimation)
+            }.onSuccess { imported ->
+                if (imported.isEmpty()) {
+                    notify(trSync(isArabic, "ملف SRT فارغ أو غير صالح.", "SRT file was empty or invalid."))
+                } else {
+                    val merged = (draft.captions + imported).sortedBy { it.startMs }
+                    commitDraft(draft.copy(captions = merged), true)
+                    notify(
+                        trSync(
+                            isArabic,
+                            "تم استيراد ${imported.size} ترجمة من ملف SRT.",
+                            "Imported ${imported.size} captions from SRT."
+                        )
+                    )
+                }
+            }.onFailure {
+                notify(trSync(isArabic, "تعذر قراءة ملف الترجمة.", "Failed to read subtitle file."))
+            }
+        }
+    }
+
+    val srtExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/x-subrip")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val content = SrtParser.format(draft.captions)
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(content.toByteArray(Charsets.UTF_8))
+                    } ?: error("Cannot open output stream")
+                }
+            }.onSuccess {
+                notify(trSync(isArabic, "تم تصدير ملف SRT بنجاح.", "SRT file exported successfully."))
+            }.onFailure {
+                notify(trSync(isArabic, "تعذر حفظ ملف SRT.", "Failed to save SRT file."))
+            }
+        }
+    }
+
+    // Zero-permission Photo Picker for PIP / logo image overlays (Google Play policy compliant)
+    val imageOverlayPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val (name, _) = mediaEngine.queryDisplayNameAndSize(uri)
+            commitDraft(draft.copy(overlayImageUri = uri.toString(), overlayImageName = name), true)
+            notify(trSync(isArabic, "أُضيفت صورة الطبقة (PIP).", "Overlay image added."))
+        }
+    }
+
+    val startVoiceoverRecording: () -> Unit = {
+        val result = voiceRecorder.start()
+        if (result.isSuccess) {
+            voiceoverElapsedMs = 0L
+            isRecordingVoiceover = true
+            notify(trSync(isArabic, "بدأ تسجيل التعليق الصوتي…", "Voiceover recording started…"))
+        } else {
+            notify(trSync(isArabic, "تعذر بدء التسجيل من الميكروفون.", "Could not start microphone recording."))
+        }
+    }
+
+    val micPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startVoiceoverRecording()
+        } else {
+            notify(trSync(isArabic, "يرجى منح إذن الميكروفون لتسجيل التعليق الصوتي.", "Allow microphone permission to record voiceovers."))
+        }
+    }
+
+    val toggleVoiceoverRecording: () -> Unit = {
+        if (isRecordingVoiceover) {
+            val savedFile = voiceRecorder.stop()
+            isRecordingVoiceover = false
+            voiceoverElapsedMs = 0L
+            if (savedFile != null) {
+                val voOffset = currentTimelineMs.coerceAtLeast(0L)
+                scope.launch {
+                    val voDur = mediaEngine.probeAudioDurationMs(Uri.fromFile(savedFile))
+                    val voTrack = AudioTrackItem(
+                        uriString = Uri.fromFile(savedFile).toString(),
+                        name = savedFile.name,
+                        isVoiceover = true,
+                        volume = 1.0f,
+                        speed = 1.0f,
+                        offsetMs = voOffset,
+                        durationMs = voDur,
+                        voiceEffect = draft.voiceEffect
+                    )
+                    val nextTracks = draft.effectiveAudioTracks + voTrack
+                    commitDraft(
+                        draft.copy(
+                            audioTracks = nextTracks,
+                            musicUri = null,
+                            musicName = null,
+                            voiceoverUri = null,
+                            voiceoverName = null
+                        ),
+                        true
+                    )
+                    notify(trSync(isArabic, "حُفظ التعليق الصوتي في المسار.", "Voiceover saved to timeline."))
+                }
+            } else {
+                notify(trSync(isArabic, "التسجيل قصير جدًا أو فارغ.", "Recording was too short or empty."))
+            }
+        } else {
+            val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+            if (hasMic) {
+                startVoiceoverRecording()
+            } else {
+                micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
         }
     }
 
@@ -308,7 +535,6 @@ fun FullEditorScreen(
     }
 
     val legacyStoragePerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        pendingExportAfterPerm = false
         if (granted) runExportInternal()
         else notify(trSync(isArabic, "يرجى السماح بإذن التخزين لحفظ الفيديو.", "Please allow storage permission to save exports."))
     }
@@ -318,7 +544,6 @@ fun FullEditorScreen(
             ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
             PackageManager.PERMISSION_GRANTED
         ) {
-            pendingExportAfterPerm = true
             legacyStoragePerm.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         } else {
             runExportInternal()
@@ -351,7 +576,7 @@ fun FullEditorScreen(
 
     val startExtractAudio: () -> Unit = {
         val clip = draft.selectedClip
-        if (clip != null && !exporting && !previewBusy) {
+        if (clip != null && !clip.isStillImage && !exporting && !previewBusy) {
             exporting = true
             progress = 0f
             busyLabel = trSync(isArabic, "يُستخرج الصوت…", "Extracting audio…")
@@ -383,8 +608,44 @@ fun FullEditorScreen(
         }
     }
 
-    BackHandler(enabled = exporting || previewBusy) {
-        notify(trSync(isArabic, "يرجى إلغاء المعالجة أولًا قبل الرجوع.", "Please cancel processing before going back."))
+    val handleFreezeFrame: () -> Unit = {
+        val clip = draft.selectedClip
+        if (clip != null && !clip.isStillImage && draft.clips.size < 12) {
+            scope.launch {
+                val t = positionMs.coerceIn(clip.safeTrimStartMs, clip.safeTrimEndMs)
+                runCatching {
+                    mediaEngine.captureFreezeFrame(clip.uriString, t)
+                }.onSuccess { png ->
+                    val freezeClip = EditorClip(
+                        id = "freeze-${UUID.randomUUID().toString().take(8)}",
+                        uriString = Uri.fromFile(png).toString(),
+                        name = trSync(isArabic, "إطار مجمد", "Freeze"),
+                        durationMs = 2500L,
+                        width = clip.width,
+                        height = clip.height,
+                        hasAudio = false,
+                        isStillImage = true
+                    )
+                    val nextClips = draft.clips.toMutableList()
+                    val insertIdx = (draft.selectedClipIndex + 1).coerceAtMost(nextClips.size)
+                    nextClips.add(insertIdx, freezeClip)
+                    commitDraft(draft.copy(clips = nextClips, selectedClipIndex = insertIdx), true)
+                    notify(trSync(isArabic, "أُضيف إطار مجمد لمدة 2.5 ثانية.", "Added a 2.5s freeze frame."))
+                }.onFailure { err ->
+                    notify(err.localizedMessage ?: trSync(isArabic, "تعذر التقاط الإطار.", "Failed to capture frame."))
+                }
+            }
+        }
+    }
+
+    BackHandler(enabled = exporting || previewBusy || isRecordingVoiceover) {
+        if (isRecordingVoiceover) {
+            voiceRecorder.cancel()
+            isRecordingVoiceover = false
+            notify(trSync(isArabic, "أُلغي تسجيل الصوت.", "Voiceover recording cancelled."))
+        } else {
+            notify(trSync(isArabic, "يرجى إلغاء المعالجة أولًا قبل الرجوع.", "Please cancel processing before going back."))
+        }
     }
 
     Scaffold(
@@ -477,14 +738,14 @@ fun FullEditorScreen(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = tr("محرر الفيديو", "Video editor"),
+                            text = draft.name.ifBlank { tr("محرر الفيديو", "Video editor") },
                             style = MaterialTheme.typography.titleLarge,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = if (draft.clips.isEmpty()) {
-                                tr("استوديو التحرير متعدد المقاطع", "Multi-clip editing studio")
+                                tr("استوديو التحرير متعدد المسارات", "Multi-track editing studio")
                             } else {
                                 "${draft.clips.size} ${tr("مقاطع", "clips")} · ${formatDuration(draft.outputDurationMs)}"
                             },
@@ -578,6 +839,17 @@ fun FullEditorScreen(
                             previewBusy = previewBusy,
                             enginePreviewActive = enginePreviewActive,
                             onTogglePlay = { if (player.isPlaying) player.pause() else player.play() },
+                            onSeekTo = { targetMs ->
+                                positionMs = targetMs.coerceIn(0L, durationMs.coerceAtLeast(0L))
+                                player.seekTo(positionMs)
+                            },
+                            onStepMs = { delta ->
+                                player.pause()
+                                val nextPos = (player.currentPosition + delta)
+                                    .coerceIn(0L, durationMs.coerceAtLeast(0L))
+                                positionMs = nextPos
+                                player.seekTo(nextPos)
+                            },
                             onRenderPreview = startRenderPreview,
                             onRegionMoved = { l, t -> commitDraft(draft.copy(regionLeft = l, regionTop = t), false) }
                         )
@@ -586,17 +858,50 @@ fun FullEditorScreen(
                     item {
                         EditorTimeline(
                             draft = draft,
+                            playheadMs = positionMs,
                             mediaEngine = mediaEngine,
                             onSelectClip = { idx ->
                                 draft = draft.copy(selectedClipIndex = idx)
                                 invalidatePreview()
                             },
+                            onSeekTimeline = seekToTimelineMs,
                             onTrimChanged = { start, end ->
                                 val clip = draft.selectedClip ?: return@EditorTimeline
                                 val updated = draft.clips.toMutableList()
                                 val idx = draft.selectedClipIndex.coerceIn(0, updated.lastIndex)
                                 updated[idx] = clip.copy(trimStartMs = start, trimEndMs = end)
                                 commitDraft(draft.copy(clips = updated), false)
+                            },
+                            onZoomChanged = { z -> draft = draft.copy(timelineZoom = z) },
+                            onAudioTrackOffsetChange = { trackId, offsetMs ->
+                                val migrated = draft.effectiveAudioTracks.map {
+                                    if (it.id == trackId) it.copy(offsetMs = offsetMs.coerceAtLeast(0L)) else it
+                                }
+                                commitDraft(
+                                    draft.copy(
+                                        audioTracks = migrated,
+                                        musicUri = null,
+                                        musicName = null,
+                                        voiceoverUri = null,
+                                        voiceoverName = null
+                                    ),
+                                    false
+                                )
+                            },
+                            onToggleAudioTrackMute = { trackId ->
+                                val migrated = draft.effectiveAudioTracks.map {
+                                    if (it.id == trackId) it.copy(muted = !it.muted) else it
+                                }
+                                commitDraft(
+                                    draft.copy(
+                                        audioTracks = migrated,
+                                        musicUri = null,
+                                        musicName = null,
+                                        voiceoverUri = null,
+                                        voiceoverName = null
+                                    ),
+                                    true
+                                )
                             },
                             onAddVideo = { videoPicker.launch(arrayOf("video/*")) },
                             onEditTransition = { boundary -> transitionBoundaryIndex = boundary }
@@ -606,7 +911,13 @@ fun FullEditorScreen(
                     item {
                         EditorSettingsPanel(
                             draft = draft,
+                            currentTimelineMs = currentTimelineMs,
+                            currentClipOffsetMs = currentClipOffsetMs,
+                            isRecordingVoiceover = isRecordingVoiceover,
+                            voiceoverElapsedMs = voiceoverElapsedMs,
                             onDraftChange = { commitDraft(it, true) },
+                            onSeekTimeline = seekToTimelineMs,
+                            onSeekToClipMs = seekToClipOffsetMs,
                             onPickVideo = { videoPicker.launch(arrayOf("video/*")) },
                             onMoveClip = { delta ->
                                 val idx = draft.selectedClipIndex
@@ -625,7 +936,7 @@ fun FullEditorScreen(
                             },
                             onSplitClip = {
                                 val clip = draft.selectedClip ?: return@EditorSettingsPanel
-                                if (clip.selectedDurationMs < 500L || draft.clips.size >= 8) {
+                                if (clip.selectedDurationMs < 500L || draft.clips.size >= 12) {
                                     notify(
                                         trSync(
                                             isArabic,
@@ -634,11 +945,13 @@ fun FullEditorScreen(
                                         )
                                     )
                                 } else {
-                                    val mid = clip.safeTrimStartMs + clip.selectedDurationMs / 2L
-                                    val left = clip.copy(trimEndMs = mid)
+                                    val playheadSplit = positionMs
+                                        .takeIf { it in (clip.safeTrimStartMs + 250L)..(clip.safeTrimEndMs - 250L) }
+                                    val splitPoint = playheadSplit ?: (clip.safeTrimStartMs + clip.selectedDurationMs / 2L)
+                                    val left = clip.copy(trimEndMs = splitPoint)
                                     val right = clip.copy(
                                         id = "clip-${UUID.randomUUID().toString().take(8)}",
-                                        trimStartMs = mid
+                                        trimStartMs = splitPoint
                                     )
                                     val nextId = draft.clips.getOrNull(draft.selectedClipIndex + 1)?.id
                                     val nextClips = draft.clips.toMutableList()
@@ -656,6 +969,19 @@ fun FullEditorScreen(
                                     )
                                 }
                             },
+                            onDuplicateClip = {
+                                val clip = draft.selectedClip ?: return@EditorSettingsPanel
+                                if (draft.clips.size >= 12) {
+                                    notify(trSync(isArabic, "وصلت إلى الحد الأقصى: 12 مقطعًا.", "Maximum 12 clips reached."))
+                                } else {
+                                    val copy = clip.copy(id = "clip-${UUID.randomUUID().toString().take(8)}")
+                                    val nextClips = draft.clips.toMutableList()
+                                    val insertIdx = (draft.selectedClipIndex + 1).coerceAtMost(nextClips.size)
+                                    nextClips.add(insertIdx, copy)
+                                    commitDraft(draft.copy(clips = nextClips, selectedClipIndex = insertIdx), true)
+                                }
+                            },
+                            onFreezeFrame = handleFreezeFrame,
                             onRemoveClip = {
                                 if (draft.clips.isNotEmpty()) {
                                     val next = draft.clips.toMutableList().apply {
@@ -673,6 +999,17 @@ fun FullEditorScreen(
                                 }
                             },
                             onPickMusic = { musicPicker.launch(arrayOf("audio/*")) },
+                            onPickOverlayImage = {
+                                imageOverlayPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            onImportSrt = { srtImportLauncher.launch(arrayOf("*/*")) },
+                            onExportSrt = {
+                                val base = draft.name.ifBlank { "videomix" }.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+                                srtExportLauncher.launch("${base}_subtitles.srt")
+                            },
+                            onToggleVoiceoverRecording = toggleVoiceoverRecording,
                             onExtractAudio = startExtractAudio,
                             onRefreshPreview = startRenderPreview
                         )

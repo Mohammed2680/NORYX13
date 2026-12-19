@@ -60,6 +60,8 @@ class MainActivity : ComponentActivity() {
             val vm: MainViewModel = viewModel()
             val settings by vm.settings.collectAsStateWithLifecycle()
             val projects by vm.projects.collectAsStateWithLifecycle()
+            val activeDraft by vm.activeDraft.collectAsStateWithLifecycle()
+            val draftHistory by vm.draftHistory.collectAsStateWithLifecycle()
 
             val isArabic = settings.language == "ar"
             val darkTheme = when (settings.themePreference) {
@@ -100,10 +102,25 @@ class MainActivity : ComponentActivity() {
                         }
                     ) {
                         composable<HomeRoute> {
+                            androidx.compose.runtime.LaunchedEffect(Unit) {
+                                vm.refreshDrafts()
+                            }
                             HomeScreen(
                                 settings = settings,
                                 projects = projects,
-                                onOpenFullEditor = { navController.navigate(FullEditorRoute) },
+                                activeDraft = activeDraft,
+                                draftHistory = draftHistory,
+                                onOpenFullEditor = {
+                                    vm.stageDraftToOpen(null)
+                                    navController.navigate(FullEditorRoute)
+                                },
+                                onResumeDraft = { draft ->
+                                    vm.stageDraftToOpen(draft)
+                                    navController.navigate(FullEditorRoute)
+                                },
+                                onDiscardActiveDraft = vm::clearActiveDraft,
+                                onDuplicateDraft = vm::duplicateDraft,
+                                onDeleteDraft = vm::deleteArchivedDraft,
                                 onOpenTool = { kind -> navController.navigate(ToolRoute(kind.routeKey)) },
                                 onOpenProject = { project ->
                                     navController.navigate(
@@ -130,11 +147,16 @@ class MainActivity : ComponentActivity() {
                         }
 
                         composable<FullEditorRoute> {
+                            val initialDraft = androidx.compose.runtime.remember { vm.consumePendingDraft() }
                             FullEditorScreen(
                                 defaultBitrate = settings.defaultBitrate,
                                 mediaEngine = vm.mediaEngine,
                                 prefs = vm.prefs,
-                                onBack = { navController.popBackStack() },
+                                initialDraft = initialDraft,
+                                onBack = {
+                                    vm.refreshDrafts()
+                                    navController.popBackStack()
+                                },
                                 onExported = vm::addProject,
                                 onShare = { media ->
                                     val mime = if (media.isAudio) "audio/*" else "video/*"

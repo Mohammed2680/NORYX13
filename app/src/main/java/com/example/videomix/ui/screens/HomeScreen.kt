@@ -35,6 +35,8 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -45,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +67,8 @@ import androidx.compose.ui.unit.sp
 import com.example.videomix.R
 import com.example.videomix.domain.AppSettings
 import com.example.videomix.domain.AppThemePreference
+import com.example.videomix.domain.ArchivedDraft
+import com.example.videomix.domain.EditorDraft
 import com.example.videomix.domain.MediaProject
 import com.example.videomix.domain.ToolKind
 import com.example.videomix.domain.formatDuration
@@ -92,6 +97,8 @@ import com.example.videomix.ui.l10n.localizedTitle
 import com.example.videomix.ui.l10n.tr
 import com.example.videomix.ui.theme.VideoMixTheme
 
+private enum class HomeTab { STUDIO, TOOLS, PROJECTS }
+
 private data class HomeToolItem(
     val kind: ToolKind,
     val icon: ImageVector,
@@ -103,7 +110,13 @@ private data class HomeToolItem(
 fun HomeScreen(
     settings: AppSettings,
     projects: List<MediaProject>,
+    activeDraft: EditorDraft?,
+    draftHistory: List<ArchivedDraft>,
     onOpenFullEditor: () -> Unit,
+    onResumeDraft: (EditorDraft) -> Unit,
+    onDiscardActiveDraft: () -> Unit,
+    onDuplicateDraft: (EditorDraft) -> Unit,
+    onDeleteDraft: (String) -> Unit,
     onOpenTool: (ToolKind) -> Unit,
     onOpenProject: (MediaProject) -> Unit,
     onShareProject: (MediaProject) -> Unit,
@@ -115,17 +128,21 @@ fun HomeScreen(
     val isArabic = LocalIsArabic.current
     val vmColors = VideoMixTheme.colors
 
+    var currentTab by rememberSaveable { mutableStateOf(HomeTab.STUDIO) }
     var showPrefsSheet by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<MediaProject?>(null) }
     var renameInput by remember { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<MediaProject?>(null) }
+    var deleteDraftTarget by remember { mutableStateOf<ArchivedDraft?>(null) }
 
     val videoTools = remember(vmColors) {
         listOf(
             HomeToolItem(ToolKind.TRIM, VmIcons.forTool(ToolKind.TRIM), vmColors.accentPrimary),
             HomeToolItem(ToolKind.SPLIT, VmIcons.forTool(ToolKind.SPLIT), vmColors.accentAmber),
-            HomeToolItem(ToolKind.COMPRESS, VmIcons.forTool(ToolKind.COMPRESS), vmColors.accentPrimary),
-            HomeToolItem(ToolKind.MERGE, VmIcons.forTool(ToolKind.MERGE), vmColors.accentTeal)
+            HomeToolItem(ToolKind.MERGE, VmIcons.forTool(ToolKind.MERGE), vmColors.accentTeal),
+            HomeToolItem(ToolKind.SPEED, VmIcons.forTool(ToolKind.SPEED), vmColors.accentPrimary),
+            HomeToolItem(ToolKind.CROP_ROTATE, VmIcons.forTool(ToolKind.CROP_ROTATE), vmColors.accentAmber),
+            HomeToolItem(ToolKind.COMPRESS, VmIcons.forTool(ToolKind.COMPRESS), vmColors.accentPrimary)
         )
     }
 
@@ -133,13 +150,43 @@ fun HomeScreen(
         listOf(
             HomeToolItem(ToolKind.MP3, VmIcons.forTool(ToolKind.MP3), vmColors.accentTeal, wave = true),
             HomeToolItem(ToolKind.MUTE, VmIcons.forTool(ToolKind.MUTE), vmColors.accentRose, wave = true),
-            HomeToolItem(ToolKind.REPLACE_AUDIO, VmIcons.forTool(ToolKind.REPLACE_AUDIO), vmColors.accentPrimary, wave = true)
+            HomeToolItem(ToolKind.REPLACE_AUDIO, VmIcons.forTool(ToolKind.REPLACE_AUDIO), vmColors.accentPrimary, wave = true),
+            HomeToolItem(ToolKind.VOICE_CHANGER, VmIcons.forTool(ToolKind.VOICE_CHANGER), vmColors.accentAmber, wave = true)
         )
+    }
+
+    val quickStudioTools = remember(videoTools, audioTools) {
+        listOf(videoTools[0], videoTools[2], videoTools[3], videoTools[5], audioTools[0], audioTools[3])
     }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets.safeDrawing
+        contentWindowInsets = WindowInsets.safeDrawing,
+        bottomBar = {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                NavigationBarItem(
+                    selected = currentTab == HomeTab.STUDIO,
+                    onClick = { currentTab = HomeTab.STUDIO },
+                    icon = { Icon(VmIcons.Studio, contentDescription = null) },
+                    label = { Text(tr("الاستوديو", "Studio")) },
+                    modifier = Modifier.testTag("tab_studio")
+                )
+                NavigationBarItem(
+                    selected = currentTab == HomeTab.TOOLS,
+                    onClick = { currentTab = HomeTab.TOOLS },
+                    icon = { Icon(VmIcons.Tools, contentDescription = null) },
+                    label = { Text(tr("الأدوات", "Tools")) },
+                    modifier = Modifier.testTag("tab_tools")
+                )
+                NavigationBarItem(
+                    selected = currentTab == HomeTab.PROJECTS,
+                    onClick = { currentTab = HomeTab.PROJECTS },
+                    icon = { Icon(VmIcons.Folder, contentDescription = null) },
+                    label = { Text(tr("المشاريع", "Projects")) },
+                    modifier = Modifier.testTag("tab_projects")
+                )
+            }
+        }
     ) { innerPadding ->
         VmCenteredContainer(
             modifier = Modifier
@@ -166,81 +213,196 @@ fun HomeScreen(
                         HomeHeaderBar(onOpenPreferences = { showPrefsSheet = true })
                     }
 
-                    item {
-                        Spacer(modifier = Modifier.height(VmSpacing.xxs))
-                        HeroEditorCard(onClick = onOpenFullEditor)
-                    }
+                    when (currentTab) {
+                        HomeTab.STUDIO -> {
+                            item {
+                                Spacer(modifier = Modifier.height(VmSpacing.xxs))
+                                HeroEditorCard(onClick = onOpenFullEditor)
+                            }
 
-                    item {
-                        Spacer(modifier = Modifier.height(VmSpacing.xs))
-                        VmSectionHeader(
-                            title = tr("أدوات الفيديو", "Video tools"),
-                            subtitle = tr("قص، دمج، تقسيم، وضغط بجودة عالية", "Trim, merge, split, and compress")
-                        )
-                    }
-
-                    item {
-                        ToolGrid(
-                            items = videoTools,
-                            columns = columns,
-                            isArabic = isArabic,
-                            onOpenTool = onOpenTool
-                        )
-                    }
-
-                    item {
-                        Spacer(modifier = Modifier.height(VmSpacing.xs))
-                        VmSectionHeader(
-                            title = tr("أدوات الصوت", "Audio tools"),
-                            subtitle = tr("استخراج، كتم، واستبدال المسارات الصوتية", "Extract, mute, and replace tracks")
-                        )
-                    }
-
-                    item {
-                        ToolGrid(
-                            items = audioTools,
-                            columns = columns,
-                            isArabic = isArabic,
-                            onOpenTool = onOpenTool
-                        )
-                    }
-
-                    item {
-                        Spacer(modifier = Modifier.height(VmSpacing.xs))
-                        VmSectionHeader(
-                            title = tr("أعمالك الأخيرة", "Recent work"),
-                            countBadge = if (projects.isNotEmpty()) projects.size.toString() else null
-                        )
-                    }
-
-                    if (projects.isEmpty()) {
-                        item {
-                            VmCard(variant = VmCardVariant.Sunken, padding = PaddingValues(VmSpacing.sm)) {
-                                VmEmptyState(
-                                    icon = VmIcons.Folder,
-                                    title = tr("مساحة عملك جاهزة", "Your workspace is ready"),
-                                    message = tr(
-                                        "ستظهر هنا أحدث مقاطعك بعد التصدير للوصول السريع والمشاركة.",
-                                        "Your latest exports will appear here for quick playback and sharing."
+                            if (activeDraft != null && activeDraft.clips.isNotEmpty()) {
+                                item {
+                                    ActiveDraftResumeCard(
+                                        draft = activeDraft,
+                                        onResume = { onResumeDraft(activeDraft) },
+                                        onDiscard = onDiscardActiveDraft
                                     )
+                                }
+                            }
+
+                            item {
+                                Spacer(modifier = Modifier.height(VmSpacing.xs))
+                                VmSectionHeader(
+                                    title = tr("أدوات سريعة", "Quick tools"),
+                                    actionLabel = tr("الكل", "All"),
+                                    onAction = { currentTab = HomeTab.TOOLS }
+                                )
+                            }
+
+                            item {
+                                ToolGrid(
+                                    items = quickStudioTools,
+                                    columns = columns,
+                                    isArabic = isArabic,
+                                    onOpenTool = onOpenTool
+                                )
+                            }
+
+                            item {
+                                Spacer(modifier = Modifier.height(VmSpacing.xs))
+                                VmSectionHeader(
+                                    title = tr("أحدث التصدير", "Recent exports"),
+                                    countBadge = if (projects.isNotEmpty()) projects.size.toString() else null,
+                                    actionLabel = if (projects.size > 3) tr("المشاريع", "View all") else null,
+                                    onAction = { currentTab = HomeTab.PROJECTS }
+                                )
+                            }
+
+                            if (projects.isEmpty()) {
+                                item {
+                                    VmCard(variant = VmCardVariant.Sunken, padding = PaddingValues(VmSpacing.sm)) {
+                                        VmEmptyState(
+                                            icon = VmIcons.Folder,
+                                            title = tr("مساحة عملك جاهزة", "Your workspace is ready"),
+                                            message = tr(
+                                                "ستظهر هنا أحدث مقاطعك بعد التصدير للوصول السريع والمشاركة.",
+                                                "Your latest exports will appear here for quick playback and sharing."
+                                            )
+                                        )
+                                    }
+                                }
+                            } else {
+                                items(
+                                    items = projects.take(4),
+                                    key = { "studio_${it.contentUri ?: it.path}" }
+                                ) { project ->
+                                    RecentProjectCard(
+                                        project = project,
+                                        onOpen = { onOpenProject(project) },
+                                        onShare = { onShareProject(project) },
+                                        onRename = {
+                                            renameTarget = project
+                                            renameInput = project.name
+                                        },
+                                        onDelete = { deleteTarget = project }
+                                    )
+                                }
+                            }
+                        }
+
+                        HomeTab.TOOLS -> {
+                            item {
+                                VmSectionHeader(
+                                    title = tr("أدوات الفيديو", "Video tools"),
+                                    subtitle = tr("قص، تقسيم، دمج، سرعة، تدوير، وضغط", "Trim, split, merge, speed, crop & compress")
+                                )
+                            }
+                            item {
+                                ToolGrid(
+                                    items = videoTools,
+                                    columns = columns,
+                                    isArabic = isArabic,
+                                    onOpenTool = onOpenTool
+                                )
+                            }
+                            item {
+                                Spacer(modifier = Modifier.height(VmSpacing.xs))
+                                VmSectionHeader(
+                                    title = tr("أدوات الصوت", "Audio tools"),
+                                    subtitle = tr("استخراج، كتم، استبدال، ومغيّر الصوت", "Extract, mute, replace & voice changer")
+                                )
+                            }
+                            item {
+                                ToolGrid(
+                                    items = audioTools,
+                                    columns = columns,
+                                    isArabic = isArabic,
+                                    onOpenTool = onOpenTool
                                 )
                             }
                         }
-                    } else {
-                        items(
-                            items = projects.take(8),
-                            key = { it.contentUri ?: it.path }
-                        ) { project ->
-                            RecentProjectCard(
-                                project = project,
-                                onOpen = { onOpenProject(project) },
-                                onShare = { onShareProject(project) },
-                                onRename = {
-                                    renameTarget = project
-                                    renameInput = project.name
-                                },
-                                onDelete = { deleteTarget = project }
-                            )
+
+                        HomeTab.PROJECTS -> {
+                            item {
+                                VmButton(
+                                    label = tr("مشروع جديد في المحرر", "New project in editor"),
+                                    icon = VmIcons.Add,
+                                    onClick = onOpenFullEditor,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+
+                            if (activeDraft != null && activeDraft.clips.isNotEmpty()) {
+                                item {
+                                    VmSectionHeader(title = tr("المسودة النشطة", "Active draft"))
+                                }
+                                item {
+                                    ActiveDraftResumeCard(
+                                        draft = activeDraft,
+                                        onResume = { onResumeDraft(activeDraft) },
+                                        onDiscard = onDiscardActiveDraft
+                                    )
+                                }
+                            }
+
+                            if (draftHistory.isNotEmpty()) {
+                                item {
+                                    VmSectionHeader(
+                                        title = tr("مسودات محفوظة", "Saved drafts"),
+                                        countBadge = draftHistory.size.toString()
+                                    )
+                                }
+                                items(
+                                    items = draftHistory,
+                                    key = { "draft_${it.draft.id}_${it.savedAtIso}" }
+                                ) { entry ->
+                                    ArchivedDraftCard(
+                                        entry = entry,
+                                        onOpen = { onResumeDraft(entry.draft) },
+                                        onDuplicate = { onDuplicateDraft(entry.draft) },
+                                        onDelete = { deleteDraftTarget = entry }
+                                    )
+                                }
+                            }
+
+                            item {
+                                Spacer(modifier = Modifier.height(VmSpacing.xs))
+                                VmSectionHeader(
+                                    title = tr("التصديرات المحفوظة", "Exported media"),
+                                    countBadge = if (projects.isNotEmpty()) projects.size.toString() else null
+                                )
+                            }
+
+                            if (projects.isEmpty()) {
+                                item {
+                                    VmCard(variant = VmCardVariant.Sunken, padding = PaddingValues(VmSpacing.sm)) {
+                                        VmEmptyState(
+                                            icon = VmIcons.Movie,
+                                            title = tr("لا توجد تصديرات بعد", "No exports yet"),
+                                            message = tr(
+                                                "ابدأ مشروعًا جديدًا أو استخدم إحدى الأدوات لتصدير أول فيديو.",
+                                                "Start a project or run a tool to save your first export."
+                                            )
+                                        )
+                                    }
+                                }
+                            } else {
+                                items(
+                                    items = projects,
+                                    key = { "proj_${it.contentUri ?: it.path}" }
+                                ) { project ->
+                                    RecentProjectCard(
+                                        project = project,
+                                        onOpen = { onOpenProject(project) },
+                                        onShare = { onShareProject(project) },
+                                        onRename = {
+                                            renameTarget = project
+                                            renameInput = project.name
+                                        },
+                                        onDelete = { deleteTarget = project }
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -268,7 +430,7 @@ fun HomeScreen(
                                 )
                             }
                             Text(
-                                text = "VideoMix Studio · v1.1.5",
+                                text = "VideoMix Studio · v2.0",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                                 textAlign = TextAlign.Center
@@ -330,8 +492,8 @@ fun HomeScreen(
         VmConfirmDialog(
             title = tr("حذف من السجل؟", "Remove from history?"),
             message = tr(
-                "سيُزال «${currentDelete.name}» من قائمة الأعمال الأخيرة فقط، ويبقى الملف محفوظًا على جهازك.",
-                "\"${currentDelete.name}\" will be removed from Recent Work only. The file stays saved on your device."
+                "سيُزال «${currentDelete.name}» من قائمة الأعمال فقط، ويبقى الملف محفوظًا على جهازك.",
+                "\"${currentDelete.name}\" will be removed from the list only. The file stays saved on your device."
             ),
             confirmLabel = tr("حذف", "Remove"),
             dismissLabel = tr("إلغاء", "Cancel"),
@@ -342,6 +504,26 @@ fun HomeScreen(
                 deleteTarget = null
             },
             onDismiss = { deleteTarget = null }
+        )
+    }
+
+    val currentDeleteDraft = deleteDraftTarget
+    if (currentDeleteDraft != null) {
+        VmConfirmDialog(
+            title = tr("حذف المسودة؟", "Delete draft?"),
+            message = tr(
+                "سيُحذف مشروع «${currentDeleteDraft.draft.name}» نهائيًا من المسودات المحفوظة.",
+                "\"${currentDeleteDraft.draft.name}\" will be permanently removed from saved drafts."
+            ),
+            confirmLabel = tr("حذف", "Delete"),
+            dismissLabel = tr("إلغاء", "Cancel"),
+            icon = VmIcons.Delete,
+            destructive = true,
+            onConfirm = {
+                onDeleteDraft(currentDeleteDraft.draft.id)
+                deleteDraftTarget = null
+            },
+            onDismiss = { deleteDraftTarget = null }
         )
     }
 }
@@ -369,7 +551,7 @@ private fun HomeHeaderBar(onOpenPreferences: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = tr("استوديو الفيديو والصوت", "Video & audio studio"),
+                text = tr("استوديو المونتاج الاحترافي", "Pro video & audio studio"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -402,14 +584,10 @@ private fun HeroEditorCard(onClick: () -> Unit) {
             .clickable(onClick = onClick)
             .testTag("hero_editor_card")
     ) {
-        // Subtle atmospheric radial highlight on Canvas for studio depth
         Canvas(modifier = Modifier.matchParentSize()) {
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(
-                        vmColors.heroAccentGlow.copy(alpha = 0.28f),
-                        Color.Transparent
-                    ),
+                    colors = listOf(vmColors.heroAccentGlow.copy(alpha = 0.28f), Color.Transparent),
                     center = Offset(size.width * 0.85f, size.height * 0.12f),
                     radius = size.width * 0.55f
                 ),
@@ -418,10 +596,7 @@ private fun HeroEditorCard(onClick: () -> Unit) {
             )
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(
-                        vmColors.accentTeal.copy(alpha = 0.18f),
-                        Color.Transparent
-                    ),
+                    colors = listOf(vmColors.accentTeal.copy(alpha = 0.18f), Color.Transparent),
                     center = Offset(size.width * 0.12f, size.height * 0.92f),
                     radius = size.width * 0.42f
                 ),
@@ -443,7 +618,7 @@ private fun HeroEditorCard(onClick: () -> Unit) {
                         .padding(horizontal = VmSpacing.sm, vertical = 5.dp)
                 ) {
                     Text(
-                        text = tr("مساحة إبداعك", "CREATIVE STUDIO"),
+                        text = tr("استوديو إبداعي", "PRO STUDIO"),
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
@@ -467,23 +642,23 @@ private fun HeroEditorCard(onClick: () -> Unit) {
                 }
             }
 
-            Spacer(modifier = Modifier.height(VmSpacing.lg))
+            Spacer(modifier = Modifier.height(VmSpacing.md))
             Text(
-                text = tr("حرر الفيديو باحتراف", "Edit your video"),
+                text = tr("مشروع جديد", "New project"),
                 style = MaterialTheme.typography.headlineLarge,
                 color = Color.White
             )
-            Spacer(modifier = Modifier.height(VmSpacing.xs))
+            Spacer(modifier = Modifier.height(VmSpacing.xxs))
             Text(
                 text = tr(
-                    "الألوان، الفلاتر، التأثيرات، الانتقالات، النصوص، والموسيقى في محرر متكامل.",
-                    "Colors, filters, effects, transitions, titles, and music in one smooth timeline."
+                    "مسارات متعددة، تعليق صوتي، ترجمات مؤقتة، PIP، تجميد إطار وتصدير حتى 4K.",
+                    "Multi-track timeline, voiceover, timed captions, PIP, freeze frame & up to 4K export."
                 ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color.White.copy(alpha = 0.90f)
             )
 
-            Spacer(modifier = Modifier.height(VmSpacing.lg))
+            Spacer(modifier = Modifier.height(VmSpacing.md))
             Button(
                 onClick = onClick,
                 colors = ButtonDefaults.buttonColors(
@@ -550,7 +725,7 @@ private fun ToolCard(
 ) {
     VmCard(
         modifier = modifier
-            .height(130.dp)
+            .height(126.dp)
             .testTag("tool_${item.kind.routeKey}"),
         padding = PaddingValues(VmSpacing.sm),
         borderColor = item.accent.copy(alpha = 0.22f),
@@ -577,15 +752,15 @@ private fun ToolCard(
                 }
                 Spacer(modifier = Modifier.weight(1f))
                 if (item.wave) {
-                    Box(modifier = Modifier.width(46.dp)) {
-                        VmAudioWaveform(color = item.accent, height = 20.dp)
+                    Box(modifier = Modifier.width(42.dp)) {
+                        VmAudioWaveform(color = item.accent, height = 18.dp)
                     }
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                         repeat(3) { idx ->
                             Box(
                                 modifier = Modifier
-                                    .size(width = 10.dp, height = 16.dp)
+                                    .size(width = 9.dp, height = 15.dp)
                                     .clip(RoundedCornerShape(3.dp))
                                     .background(item.accent.copy(alpha = 0.16f + idx * 0.16f))
                             )

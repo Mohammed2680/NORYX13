@@ -2,6 +2,7 @@ package com.example.videomix.data
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -11,6 +12,7 @@ import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.net.Uri
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextDirectionHeuristics
@@ -18,17 +20,21 @@ import android.text.TextPaint
 import androidx.core.content.res.ResourcesCompat
 import com.example.videomix.R
 import com.example.videomix.domain.BlurMode
+import com.example.videomix.domain.CaptionItem
 import com.example.videomix.domain.EditorDraft
 import com.example.videomix.domain.EditorEffect
 import com.example.videomix.domain.OverlayFont
+import com.example.videomix.domain.OverlayTextStyle
 import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * Renders text (supporting Arabic RTL & English LTR automatically), vector stickers,
- * vignette, fade, grain, and region blur guide/veil onto an ARGB_8888 Bitmap for Media3 OverlayEffect.
+ * Renders text (RTL/LTR aware) with multiple pro styles, vector stickers, custom image/PIP
+ * overlays, timed captions, vignette, fade, grain, glow, VHS scanlines, and blur region/veil
+ * onto an ARGB_8888 Bitmap for Media3 OverlayEffect.
  */
 object OverlayRenderer {
 
@@ -40,6 +46,7 @@ object OverlayRenderer {
     ): Bitmap? {
         val hasText = draft.overlayText.isNotBlank()
         val hasSticker = draft.stickerKey.isNotBlank()
+        val hasImage = !draft.overlayImageUri.isNullOrBlank()
         val hasVignette = draft.effects.contains(EditorEffect.VIGNETTE)
         val hasFade = draft.effects.contains(EditorEffect.FADE)
         val hasGrain = draft.effects.contains(EditorEffect.FILM_GRAIN)
@@ -48,7 +55,9 @@ object OverlayRenderer {
         val hasBlurRegion = draft.blurMode == BlurMode.SELECTED_REGION
         val hasFullBlur = draft.blurMode == BlurMode.FULL_FRAME
 
-        if (!hasText && !hasSticker && !hasVignette && !hasFade && !hasGrain && !hasGlow && !hasVhs && !hasBlurRegion && !hasFullBlur) {
+        if (!hasText && !hasSticker && !hasImage && !hasVignette && !hasFade &&
+            !hasGrain && !hasGlow && !hasVhs && !hasBlurRegion && !hasFullBlur
+        ) {
             return null
         }
 
@@ -154,65 +163,279 @@ object OverlayRenderer {
             }
         }
 
+        // Custom image / logo overlay (PIP)
+        if (hasImage) {
+            drawCustomImageOverlay(
+                context = context,
+                canvas = canvas,
+                uriString = draft.overlayImageUri!!,
+                corner = draft.overlayImageCorner,
+                scaleFraction = draft.overlayImageScale.toFloat().coerceIn(0.08f, 0.65f),
+                opacity = draft.overlayImageOpacity.toFloat().coerceIn(0.15f, 1.0f),
+                canvasW = w,
+                canvasH = h
+            )
+        }
+
         val scale = draft.overlayScale.toFloat().coerceIn(0.5f, 2f)
         val anchorX = w * draft.overlayX.toFloat().coerceIn(0.05f, 0.95f)
         val anchorY = h * draft.overlayY.toFloat().coerceIn(0.08f, 0.92f)
 
-        // Draw crisp vector sticker (fixes broken Lucide font glyph dependency from original app)
+        // Draw crisp vector sticker
         if (hasSticker) {
             val stickerSize = (min(w, h) * 0.14f * scale).coerceIn(28f, min(w, h) * 0.45f)
             val yOffset = if (hasText) stickerSize * 0.95f else 0f
             drawSticker(canvas, draft.stickerKey, anchorX, anchorY - yOffset, stickerSize)
         }
 
-        // Draw text respecting script direction (RTL for Arabic, LTR for English)
+        // Draw styled text respecting script direction
         if (hasText) {
-            val fontRes = when (draft.overlayFont) {
-                OverlayFont.TAJAWAL -> R.font.tajawal_extrabold
-                OverlayFont.CAIRO -> R.font.cairo_regular
-                OverlayFont.AMIRI -> R.font.amiri_bold
-            }
-            val typeface = runCatching { ResourcesCompat.getFont(context, fontRes) }.getOrNull()
-                ?: Typeface.DEFAULT_BOLD
-
-            val textSize = (min(w, h) * 0.058f * scale).coerceIn(20f, 96f)
-            val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.WHITE
-                this.textSize = textSize
-                this.typeface = typeface
-                setShadowLayer(6f, 0f, 2f, Color.argb(210, 0, 0, 0))
-            }
-
-            val maxTextWidth = (w * 0.84f).toInt().coerceAtLeast(100)
-            val layout = StaticLayout.Builder
-                .obtain(draft.overlayText, 0, draft.overlayText.length, textPaint, maxTextWidth)
-                .setAlignment(Layout.Alignment.ALIGN_CENTER)
-                .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_LTR)
-                .setMaxLines(3)
-                .build()
-
-            val padX = textSize * 0.55f
-            val padY = textSize * 0.32f
-            val boxW = (0 until layout.lineCount).maxOfOrNull { layout.getLineWidth(it) } ?: maxTextWidth.toFloat()
-            val bgRect = RectF(
-                anchorX - boxW / 2f - padX,
-                anchorY - layout.height / 2f - padY,
-                anchorX + boxW / 2f + padX,
-                anchorY + layout.height / 2f + padY
+            drawStyledText(
+                context = context,
+                canvas = canvas,
+                text = draft.overlayText,
+                font = draft.overlayFont,
+                style = draft.overlayTextStyle,
+                colorHex = draft.overlayTextColorHex,
+                anchorX = anchorX,
+                anchorY = anchorY,
+                scale = scale,
+                canvasW = w,
+                canvasH = h
             )
-            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(175, 12, 14, 24)
-            }
-            canvas.drawRoundRect(bgRect, textSize * 0.38f, textSize * 0.38f, bgPaint)
-
-            canvas.save()
-            canvas.translate(anchorX - layout.width / 2f, anchorY - layout.height / 2f)
-            layout.draw(canvas)
-            canvas.restore()
         }
 
         return bitmap
     }
+
+    fun createCaptionBitmap(
+        context: Context,
+        caption: CaptionItem?,
+        font: OverlayFont,
+        textColorHex: Long,
+        style: OverlayTextStyle,
+        width: Int,
+        height: Int,
+        animProgress: Float = 1f
+    ): Bitmap {
+        val w = width.coerceIn(64, 1920)
+        val h = height.coerceIn(64, 1920)
+        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        if (caption == null || caption.text.isBlank()) return bitmap
+        val canvas = Canvas(bitmap)
+        val p = animProgress.coerceIn(0f, 1f)
+        val (alphaFactor, offsetY, scaleFactor) = when (caption.animation) {
+            com.example.videomix.domain.CaptionAnimation.NONE -> Triple(1f, 0f, 1f)
+            com.example.videomix.domain.CaptionAnimation.FADE_IN -> Triple(p, 0f, 1f)
+            com.example.videomix.domain.CaptionAnimation.SLIDE_UP -> Triple(p, (1f - p) * h * 0.055f, 1f)
+            com.example.videomix.domain.CaptionAnimation.POP -> Triple(
+                p.coerceIn(0.2f, 1f),
+                0f,
+                0.76f + p * 0.24f
+            )
+        }
+        val baseColor = textColorHex.toInt()
+        val animatedColor = Color.argb(
+            (Color.alpha(baseColor) * alphaFactor).roundToInt().coerceIn(0, 255),
+            Color.red(baseColor),
+            Color.green(baseColor),
+            Color.blue(baseColor)
+        )
+        drawStyledText(
+            context = context,
+            canvas = canvas,
+            text = caption.text,
+            font = font,
+            style = style,
+            colorHex = animatedColor.toLong(),
+            anchorX = w * 0.5f,
+            anchorY = h * 0.85f + offsetY,
+            scale = 0.92f * scaleFactor,
+            canvasW = w,
+            canvasH = h
+        )
+        return bitmap
+    }
+
+    private fun drawStyledText(
+        context: Context,
+        canvas: Canvas,
+        text: String,
+        font: OverlayFont,
+        style: OverlayTextStyle,
+        colorHex: Long,
+        anchorX: Float,
+        anchorY: Float,
+        scale: Float,
+        canvasW: Int,
+        canvasH: Int
+    ) {
+        val fontRes = when (font) {
+            OverlayFont.TAJAWAL -> R.font.tajawal_extrabold
+            OverlayFont.CAIRO -> R.font.cairo_regular
+            OverlayFont.AMIRI -> R.font.amiri_bold
+        }
+        val typeface = runCatching { ResourcesCompat.getFont(context, fontRes) }.getOrNull()
+            ?: Typeface.DEFAULT_BOLD
+        val textColor = colorHex.toInt()
+        val textSize = (min(canvasW, canvasH) * 0.056f * scale).coerceIn(20f, 96f)
+        val maxTextWidth = (canvasW * 0.86f).toInt().coerceAtLeast(100)
+
+        val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = textColor
+            this.textSize = textSize
+            this.typeface = typeface
+            if (style == OverlayTextStyle.MINIMAL || style == OverlayTextStyle.OUTLINE) {
+                setShadowLayer(8f, 0f, 3f, Color.argb(230, 0, 0, 0))
+            }
+        }
+
+        val alignment = if (style == OverlayTextStyle.LOWER_THIRD) {
+            Layout.Alignment.ALIGN_NORMAL
+        } else {
+            Layout.Alignment.ALIGN_CENTER
+        }
+
+        val layout = StaticLayout.Builder
+            .obtain(text, 0, text.length, textPaint, maxTextWidth)
+            .setAlignment(alignment)
+            .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_LTR)
+            .setMaxLines(3)
+            .build()
+
+        val padX = textSize * 0.55f
+        val padY = textSize * 0.30f
+        val boxW = (0 until layout.lineCount).maxOfOrNull { layout.getLineWidth(it) } ?: maxTextWidth.toFloat()
+
+        when (style) {
+            OverlayTextStyle.PILL -> {
+                val bgRect = RectF(
+                    anchorX - boxW / 2f - padX,
+                    anchorY - layout.height / 2f - padY,
+                    anchorX + boxW / 2f + padX,
+                    anchorY + layout.height / 2f + padY
+                )
+                val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(185, 12, 14, 24)
+                }
+                canvas.drawRoundRect(bgRect, textSize * 0.42f, textSize * 0.42f, bgPaint)
+                canvas.save()
+                canvas.translate(anchorX - layout.width / 2f, anchorY - layout.height / 2f)
+                layout.draw(canvas)
+                canvas.restore()
+            }
+
+            OverlayTextStyle.LOWER_THIRD -> {
+                val left = (canvasW * 0.06f)
+                val top = anchorY - layout.height / 2f - padY
+                val bgRect = RectF(
+                    left,
+                    top,
+                    (left + boxW + padX * 2.2f).coerceAtMost(canvasW * 0.94f),
+                    anchorY + layout.height / 2f + padY
+                )
+                val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(215, 14, 18, 30)
+                }
+                val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.parseColor("#8B5CF6")
+                }
+                canvas.drawRoundRect(bgRect, textSize * 0.25f, textSize * 0.25f, bgPaint)
+                val bar = RectF(bgRect.left, bgRect.top, bgRect.left + textSize * 0.2f, bgRect.bottom)
+                canvas.drawRoundRect(bar, textSize * 0.1f, textSize * 0.1f, accentPaint)
+                canvas.save()
+                canvas.translate(bgRect.left + textSize * 0.52f, anchorY - layout.height / 2f)
+                layout.draw(canvas)
+                canvas.restore()
+            }
+
+            OverlayTextStyle.OUTLINE -> {
+                val strokePaint = TextPaint(textPaint).apply {
+                    this.style = Paint.Style.STROKE
+                    strokeWidth = (textSize * 0.14f).coerceAtLeast(3f)
+                    strokeJoin = Paint.Join.ROUND
+                    color = Color.BLACK
+                }
+                val strokeLayout = StaticLayout.Builder
+                    .obtain(text, 0, text.length, strokePaint, maxTextWidth)
+                    .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                    .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_LTR)
+                    .setMaxLines(3)
+                    .build()
+                canvas.save()
+                canvas.translate(anchorX - layout.width / 2f, anchorY - layout.height / 2f)
+                strokeLayout.draw(canvas)
+                layout.draw(canvas)
+                canvas.restore()
+            }
+
+            OverlayTextStyle.MINIMAL -> {
+                canvas.save()
+                canvas.translate(anchorX - layout.width / 2f, anchorY - layout.height / 2f)
+                layout.draw(canvas)
+                canvas.restore()
+            }
+        }
+    }
+
+    private fun drawCustomImageOverlay(
+        context: Context,
+        canvas: Canvas,
+        uriString: String,
+        corner: Int,
+        scaleFraction: Float,
+        opacity: Float,
+        canvasW: Int,
+        canvasH: Int
+    ) {
+        val targetMax = (min(canvasW, canvasH) * scaleFraction).roundToInt().coerceIn(32, 960)
+        val bitmap = decodeScaledBitmap(context, Uri.parse(uriString), targetMax) ?: return
+        try {
+            val aspect = if (bitmap.height > 0) bitmap.width.toFloat() / bitmap.height else 1f
+            val drawW: Float
+            val drawH: Float
+            if (aspect >= 1f) {
+                drawW = targetMax.toFloat()
+                drawH = (targetMax / aspect).coerceAtLeast(16f)
+            } else {
+                drawH = targetMax.toFloat()
+                drawW = (targetMax * aspect).coerceAtLeast(16f)
+            }
+            val margin = min(canvasW, canvasH) * 0.04f
+            val left = when (corner) {
+                0, 2 -> margin
+                1, 3 -> canvasW - drawW - margin
+                else -> (canvasW - drawW) / 2f
+            }
+            val top = when (corner) {
+                0, 1 -> margin
+                2, 3 -> canvasH - drawH - margin
+                else -> (canvasH - drawH) / 2f
+            }
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                alpha = (opacity * 255f).roundToInt().coerceIn(30, 255)
+            }
+            canvas.drawBitmap(bitmap, null, RectF(left, top, left + drawW, top + drawH), paint)
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    fun decodeScaledBitmap(context: Context, uri: Uri, maxDim: Int): Bitmap? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, bounds)
+        }
+        val rawMax = maxOf(bounds.outWidth, bounds.outHeight)
+        var sample = 1
+        while (rawMax / sample > maxDim * 2) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, opts)
+        }
+    }.getOrNull()
 
     private fun drawSticker(canvas: Canvas, key: String, cx: Float, cy: Float, size: Float) {
         val r = size / 2f

@@ -1,12 +1,13 @@
 package com.example.videomix.domain
 
 import kotlinx.serialization.Serializable
+import java.util.UUID
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 @Serializable
 enum class EditorPanel {
-    CLIPS, COLOR, BLUR, EFFECTS, TRANSITIONS, AUDIO, OVERLAYS, EXPORT
+    CLIPS, TRANSFORM, KEYFRAMES, COLOR, BLUR, EFFECTS, TRANSITIONS, AUDIO, OVERLAYS, CAPTIONS, EXPORT
 }
 
 @Serializable
@@ -49,7 +50,7 @@ data class EditorTransitionOverride(
 
 @Serializable
 enum class CanvasRatio {
-    ORIGINAL, LANDSCAPE, PORTRAIT, SQUARE, PORTRAIT_FOUR_FIVE
+    ORIGINAL, LANDSCAPE, PORTRAIT, SQUARE, PORTRAIT_FOUR_FIVE, CINEMA, CLASSIC
 }
 
 @Serializable
@@ -60,11 +61,157 @@ enum class OverlayFont(val familyName: String) {
 }
 
 @Serializable
+enum class OverlayTextStyle {
+    PILL, OUTLINE, LOWER_THIRD, MINIMAL
+}
+
+@Serializable
+enum class CaptionAnimation {
+    NONE, FADE_IN, SLIDE_UP, POP
+}
+
+@Serializable
+enum class SpeedRampPreset {
+    UNIFORM, MONTAGE, HERO_SLOWMO, BULLET, JUMP_CUT;
+
+    /**
+     * Normalized speed multiplier at normalized clip progress [0f..1f].
+     */
+    fun speedAt(progress: Float, baseSpeed: Float = 1.0f): Float {
+        val p = progress.coerceIn(0f, 1f)
+        val ramp = when (this) {
+            UNIFORM -> 1.0f
+            MONTAGE -> when {
+                p < 0.25f -> 1.8f
+                p < 0.55f -> 0.5f
+                p < 0.8f -> 1.6f
+                else -> 0.85f
+            }
+            HERO_SLOWMO -> when {
+                p < 0.3f -> 1.4f
+                p < 0.7f -> 0.38f
+                else -> 1.5f
+            }
+            BULLET -> when {
+                p < 0.2f -> 2.4f
+                p < 0.5f -> 0.45f
+                p < 0.75f -> 0.45f
+                else -> 2.2f
+            }
+            JUMP_CUT -> when {
+                p < 0.35f -> 2.0f
+                p < 0.65f -> 1.0f
+                else -> 2.5f
+            }
+        }
+        return (ramp * baseSpeed).coerceIn(0.25f, 4.0f)
+    }
+
+    fun averageFactor(): Float = when (this) {
+        UNIFORM -> 1.0f
+        MONTAGE -> 1.08f
+        HERO_SLOWMO -> 0.86f
+        BULLET -> 1.12f
+        JUMP_CUT -> 1.68f
+    }
+}
+
+@Serializable
+data class Keyframe(
+    val id: String = "kf-${UUID.randomUUID().toString().take(8)}",
+    val timeMs: Long,
+    val offsetX: Float = 0f, // normalized [-0.5..0.5]
+    val offsetY: Float = 0f, // normalized [-0.5..0.5]
+    val scale: Float = 1.0f, // [0.5..2.5]
+    val rotation: Float = 0f // degrees [-180..180]
+)
+
+data class SampledTransform(
+    val offsetX: Float = 0f,
+    val offsetY: Float = 0f,
+    val scale: Float = 1.0f,
+    val rotation: Float = 0f
+)
+
+fun sampleKeyframes(keyframes: List<Keyframe>, timeMs: Long): SampledTransform {
+    if (keyframes.isEmpty()) return SampledTransform()
+    val sorted = keyframes.sortedBy { it.timeMs }
+    if (timeMs <= sorted.first().timeMs) {
+        val k = sorted.first()
+        return SampledTransform(k.offsetX, k.offsetY, k.scale, k.rotation)
+    }
+    if (timeMs >= sorted.last().timeMs) {
+        val k = sorted.last()
+        return SampledTransform(k.offsetX, k.offsetY, k.scale, k.rotation)
+    }
+    for (i in 0 until sorted.lastIndex) {
+        val a = sorted[i]
+        val b = sorted[i + 1]
+        if (timeMs in a.timeMs..b.timeMs) {
+            val span = (b.timeMs - a.timeMs).coerceAtLeast(1L).toFloat()
+            val t = ((timeMs - a.timeMs).toFloat() / span).coerceIn(0f, 1f)
+            // Smoothstep easing for cinematic motion
+            val e = t * t * (3f - 2f * t)
+            return SampledTransform(
+                offsetX = a.offsetX + (b.offsetX - a.offsetX) * e,
+                offsetY = a.offsetY + (b.offsetY - a.offsetY) * e,
+                scale = a.scale + (b.scale - a.scale) * e,
+                rotation = a.rotation + (b.rotation - a.rotation) * e
+            )
+        }
+    }
+    return SampledTransform()
+}
+
+@Serializable
+data class AudioEqSettings(
+    val lowGainDb: Float = 0f,  // -12..+12 dB (120 Hz shelf)
+    val midGainDb: Float = 0f,  // -12..+12 dB (1000 Hz peak)
+    val highGainDb: Float = 0f  // -12..+12 dB (8000 Hz shelf)
+) {
+    val isNeutral: Boolean
+        get() = kotlin.math.abs(lowGainDb) < 0.25f &&
+            kotlin.math.abs(midGainDb) < 0.25f &&
+            kotlin.math.abs(highGainDb) < 0.25f
+}
+
+@Serializable
+data class AudioTrackItem(
+    val id: String = "atrk-${UUID.randomUUID().toString().take(8)}",
+    val uriString: String,
+    val name: String,
+    val isVoiceover: Boolean = false,
+    val volume: Float = 0.85f,
+    val speed: Float = 1.0f,
+    val offsetMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val muted: Boolean = false,
+    val fadeInSec: Float = 0f,
+    val fadeOutSec: Float = 0f,
+    val voiceEffect: VoiceEffect = VoiceEffect.NONE
+)
+
+@Serializable
+enum class ExportCodec {
+    H264, H265
+}
+
+@Serializable
 enum class ExportQuality(val bitsPerPixel: Double) {
+    MASTER(0.18),
     HIGH(0.12),
     BALANCED(0.075),
     COMPACT(0.045)
 }
+
+@Serializable
+data class CaptionItem(
+    val id: String = "cap-${UUID.randomUUID().toString().take(8)}",
+    val text: String,
+    val startMs: Long,
+    val endMs: Long,
+    val animation: CaptionAnimation = CaptionAnimation.FADE_IN
+)
 
 @Serializable
 data class EditorClip(
@@ -77,14 +224,29 @@ data class EditorClip(
     val speed: Double = 1.0,
     val width: Int = 1280,
     val height: Int = 720,
-    val hasAudio: Boolean = true
+    val hasAudio: Boolean = true,
+    val rotationDegrees: Int = 0,
+    val flipHorizontal: Boolean = false,
+    val flipVertical: Boolean = false,
+    val cropZoom: Float = 1.0f,
+    val isStillImage: Boolean = false,
+    val speedRamp: SpeedRampPreset = SpeedRampPreset.UNIFORM,
+    val keyframes: List<Keyframe> = emptyList()
 ) {
     val safeDurationMs: Long get() = durationMs.coerceAtLeast(1L)
     val safeTrimStartMs: Long get() = trimStartMs.coerceIn(0L, safeDurationMs - 1L)
     val safeTrimEndMs: Long get() = trimEndMs.coerceIn(safeTrimStartMs + 1L, safeDurationMs)
     val selectedDurationMs: Long get() = (safeTrimEndMs - safeTrimStartMs).coerceAtLeast(1L)
-    val safeSpeed: Double get() = speed.coerceIn(0.5, 2.0)
-    val outputDurationMs: Long get() = (selectedDurationMs / safeSpeed).roundToLong().coerceAtLeast(1L)
+    val safeSpeed: Double get() = speed.coerceIn(0.25, 4.0)
+    val safeRotation: Int get() = ((rotationDegrees % 360) + 360) % 360
+    val safeCropZoom: Float get() = cropZoom.coerceIn(1.0f, 3.0f)
+    val outputDurationMs: Long
+        get() = if (isStillImage) {
+            safeDurationMs
+        } else {
+            val effective = (safeSpeed * speedRamp.averageFactor()).coerceIn(0.25, 4.0)
+            (selectedDurationMs / effective).roundToLong().coerceAtLeast(1L)
+        }
 }
 
 @Serializable
@@ -100,6 +262,7 @@ data class ColorAdjustments(
 
 @Serializable
 data class EditorDraft(
+    val id: String = "proj-${UUID.randomUUID().toString().take(8)}",
     val name: String = "مشروع جديد",
     val clips: List<EditorClip> = emptyList(),
     val selectedClipIndex: Int = 0,
@@ -117,24 +280,87 @@ data class EditorDraft(
     val transitionSeconds: Double = 0.6,
     val transitionOverrides: List<EditorTransitionOverride> = emptyList(),
     val canvasRatio: CanvasRatio = CanvasRatio.ORIGINAL,
+    val backgroundColorHex: Long = 0xFF0E1018,
     val outputHeight: Int = 1080,
     val fps: Int = 30,
     val quality: ExportQuality = ExportQuality.HIGH,
+    val exportCodec: ExportCodec = ExportCodec.H264,
+    val customBitrateMbps: Float? = null,
     val muteOriginal: Boolean = false,
     val originalVolume: Double = 1.0,
+    val audioFadeInSec: Double = 0.0,
+    val audioFadeOutSec: Double = 0.0,
+    val voiceEffect: VoiceEffect = VoiceEffect.NONE,
+    val audioEq: AudioEqSettings = AudioEqSettings(),
+    val noiseReduction: Boolean = false,
+    val audioDucking: Boolean = false,
     val musicVolume: Double = 0.7,
     val musicSpeed: Double = 1.0,
     val musicUri: String? = null,
     val musicName: String? = null,
+    val voiceoverUri: String? = null,
+    val voiceoverName: String? = null,
+    val voiceoverVolume: Double = 1.0,
+    val audioTracks: List<AudioTrackItem> = emptyList(),
     val overlayText: String = "",
     val overlayFont: OverlayFont = OverlayFont.TAJAWAL,
+    val overlayTextColorHex: Long = 0xFFFFFFFF,
+    val overlayTextStyle: OverlayTextStyle = OverlayTextStyle.PILL,
     val stickerKey: String = "",
+    val stickerAnimated: Boolean = false,
     val overlayX: Double = 0.5,
     val overlayY: Double = 0.78,
-    val overlayScale: Double = 1.0
+    val overlayScale: Double = 1.0,
+    val overlayImageUri: String? = null,
+    val overlayImageName: String? = null,
+    val overlayImageCorner: Int = 1, // 0 TL, 1 TR, 2 BL, 3 BR, 4 Center
+    val overlayImageScale: Double = 0.24,
+    val overlayImageOpacity: Double = 0.92,
+    val overlayImageStartMs: Long = 0L,
+    val overlayImageEndMs: Long = 0L, // 0 = full video
+    val captions: List<CaptionItem> = emptyList(),
+    val captionAnimation: CaptionAnimation = CaptionAnimation.FADE_IN,
+    val timelineZoom: Float = 1.0f
 ) {
     val selectedClip: EditorClip?
         get() = if (clips.isEmpty()) null else clips[selectedClipIndex.coerceIn(0, clips.lastIndex)]
+
+    /**
+     * Unified view of all independent audio tracks (modern audioTracks list plus legacy music/voiceover).
+     */
+    val effectiveAudioTracks: List<AudioTrackItem>
+        get() {
+            if (audioTracks.isNotEmpty()) return audioTracks
+            val legacy = mutableListOf<AudioTrackItem>()
+            if (!musicUri.isNullOrBlank()) {
+                legacy.add(
+                    AudioTrackItem(
+                        id = "legacy-music",
+                        uriString = musicUri,
+                        name = musicName ?: "Music",
+                        isVoiceover = false,
+                        volume = musicVolume.toFloat(),
+                        speed = musicSpeed.toFloat(),
+                        fadeInSec = audioFadeInSec.toFloat(),
+                        fadeOutSec = audioFadeOutSec.toFloat()
+                    )
+                )
+            }
+            if (!voiceoverUri.isNullOrBlank()) {
+                legacy.add(
+                    AudioTrackItem(
+                        id = "legacy-voiceover",
+                        uriString = voiceoverUri,
+                        name = voiceoverName ?: "Voiceover",
+                        isVoiceover = true,
+                        volume = voiceoverVolume.toFloat(),
+                        speed = 1.0f,
+                        voiceEffect = voiceEffect
+                    )
+                )
+            }
+            return legacy
+        }
 
     val defaultTransition: EditorTransitionSettings
         get() = EditorTransitionSettings(
@@ -142,10 +368,6 @@ data class EditorDraft(
             durationSeconds = transitionSeconds.coerceIn(0.0, 2.0)
         )
 
-    /**
-     * Computes total output duration safely clamped so overlapping transitions
-     * can never produce a negative or zero duration (fixes bug in original Dart model).
-     */
     val outputDurationMs: Long
         get() {
             if (clips.isEmpty()) return 0L
@@ -204,7 +426,7 @@ data class EditorDraft(
     }
 
     fun targetCanvasSize(sourceWidth: Int, sourceHeight: Int): Pair<Int, Int> {
-        val safeH = evenDimension(outputHeight.coerceIn(540, 1080))
+        val safeH = evenDimension(outputHeight.coerceIn(480, 2160))
         val safeSrcW = if (sourceWidth > 0) sourceWidth else 16
         val safeSrcH = if (sourceHeight > 0) sourceHeight else 9
         val rawW = when (canvasRatio) {
@@ -213,8 +435,27 @@ data class EditorDraft(
             CanvasRatio.PORTRAIT -> safeH.toDouble() * 9.0 / 16.0
             CanvasRatio.SQUARE -> safeH.toDouble()
             CanvasRatio.PORTRAIT_FOUR_FIVE -> safeH.toDouble() * 4.0 / 5.0
+            CanvasRatio.CINEMA -> safeH.toDouble() * 21.0 / 9.0
+            CanvasRatio.CLASSIC -> safeH.toDouble() * 4.0 / 3.0
         }
         return evenDimension(rawW.roundToInt().coerceAtLeast(2)) to safeH
+    }
+
+    fun computedVideoBitrateBps(canvasW: Int, canvasH: Int): Int {
+        val overrideBps = customBitrateMbps?.let { (it * 1_000_000f).roundToInt() }
+        if (overrideBps != null) return overrideBps.coerceIn(500_000, 60_000_000)
+        return (canvasW.toLong() * canvasH.toLong() * fps * quality.bitsPerPixel)
+            .roundToInt()
+            .coerceIn(500_000, 50_000_000)
+    }
+
+    fun estimatedExportSizeBytes(): Long {
+        val first = clips.firstOrNull() ?: return 0L
+        val (w, h) = targetCanvasSize(first.width, first.height)
+        val videoBps = computedVideoBitrateBps(w, h).toLong()
+        val audioBps = 192_000L
+        val sec = (outputDurationMs / 1000.0).coerceAtLeast(0.5)
+        return (((videoBps + audioBps) / 8.0) * sec).roundToLong()
     }
 
     companion object {

@@ -1,8 +1,11 @@
 package com.example.videomix.ui.screens
 
+import android.graphics.Bitmap
+import android.net.Uri
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -22,18 +25,30 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -44,11 +59,14 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import com.example.videomix.data.OverlayRenderer
 import com.example.videomix.domain.BlurMode
 import com.example.videomix.domain.EditorDraft
 import com.example.videomix.domain.EditorEffect
 import com.example.videomix.domain.OverlayFont
+import com.example.videomix.domain.OverlayTextStyle
 import com.example.videomix.domain.formatDuration
+import com.example.videomix.ui.designsystem.VmBadge
 import com.example.videomix.ui.designsystem.VmIcons
 import com.example.videomix.ui.designsystem.VmRadius
 import com.example.videomix.ui.designsystem.VmSizes
@@ -58,8 +76,12 @@ import com.example.videomix.ui.theme.AmiriFontFamily
 import com.example.videomix.ui.theme.CairoFontFamily
 import com.example.videomix.ui.theme.TajawalFontFamily
 import com.example.videomix.ui.theme.VideoMixTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 @Composable
 fun EditorPreviewCard(
@@ -72,11 +94,68 @@ fun EditorPreviewCard(
     previewBusy: Boolean,
     enginePreviewActive: Boolean,
     onTogglePlay: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onStepMs: (Long) -> Unit,
     onRenderPreview: () -> Unit,
     onRegionMoved: (left: Double, top: Double) -> Unit
 ) {
+    val context = LocalContext.current
     val density = LocalDensity.current
     val vmColors = VideoMixTheme.colors
+    val selectedClip = draft.selectedClip
+    val canvasBg = remember(draft.backgroundColorHex) { Color(draft.backgroundColorHex) }
+
+    var pipBitmap by remember(draft.overlayImageUri) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(draft.overlayImageUri) {
+        val uri = draft.overlayImageUri
+        pipBitmap = if (!uri.isNullOrBlank()) {
+            withContext(Dispatchers.IO) {
+                OverlayRenderer.decodeScaledBitmap(context, Uri.parse(uri), 420)
+            }
+        } else {
+            null
+        }
+    }
+
+    var stillBitmap by remember(selectedClip?.uriString, selectedClip?.isStillImage) {
+        mutableStateOf<Bitmap?>(null)
+    }
+    LaunchedEffect(selectedClip?.uriString, selectedClip?.isStillImage) {
+        stillBitmap = if (selectedClip != null && selectedClip.isStillImage) {
+            withContext(Dispatchers.IO) {
+                OverlayRenderer.decodeScaledBitmap(context, Uri.parse(selectedClip.uriString), 1080)
+            }
+        } else {
+            null
+        }
+    }
+
+    // Approximate timeline timestamp for live caption preview
+    val clipTimelineOffsetMs = remember(draft.clips, draft.selectedClipIndex) {
+        var acc = 0L
+        for (i in 0 until draft.selectedClipIndex.coerceIn(0, draft.clips.size)) {
+            acc += draft.clips[i].outputDurationMs
+        }
+        acc
+    }
+    val currentTimelineMs = clipTimelineOffsetMs + (positionMs - (selectedClip?.safeTrimStartMs ?: 0L)).coerceAtLeast(0L)
+    val activeCaption = remember(draft.captions, currentTimelineMs) {
+        draft.captions.firstOrNull { currentTimelineMs in it.startMs..it.endMs }
+    }
+
+    val mirror = draft.effects.contains(EditorEffect.MIRROR)
+    val clipFlipH = (selectedClip?.flipHorizontal ?: false) xor mirror
+    val clipFlipV = selectedClip?.flipVertical ?: false
+    val clipRot = (selectedClip?.safeRotation ?: 0).toFloat()
+    val clipZoom = selectedClip?.safeCropZoom ?: 1.0f
+    val kfOffsetMs = (positionMs - (selectedClip?.safeTrimStartMs ?: 0L)).coerceAtLeast(0L)
+    val kfSample = remember(selectedClip?.keyframes, kfOffsetMs) {
+        if (selectedClip != null && selectedClip.keyframes.isNotEmpty()) {
+            com.example.videomix.domain.sampleKeyframes(selectedClip.keyframes, kfOffsetMs)
+        } else {
+            com.example.videomix.domain.SampledTransform()
+        }
+    }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         BoxWithConstraints(
@@ -84,13 +163,13 @@ fun EditorPreviewCard(
                 .fillMaxWidth()
                 .height(VmSizes.previewHeight)
                 .clip(RoundedCornerShape(VmRadius.lg))
-                .background(vmColors.studioCanvas)
+                .background(canvasBg)
                 .border(1.dp, vmColors.studioCanvasBorder, RoundedCornerShape(VmRadius.lg))
         ) {
             val containerW = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
             val containerH = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
 
-            if (!hasClip || player == null) {
+            if (!hasClip || (player == null && stillBitmap == null)) {
                 Column(
                     modifier = Modifier.align(Alignment.Center),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -117,20 +196,44 @@ fun EditorPreviewCard(
                     )
                 }
             } else {
-                AndroidView(
-                    factory = { ctx ->
-                        PlayerView(ctx).apply {
-                            useController = false
-                            this.player = player
-                            layoutParams = FrameLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
+                val transformModifier = if (!enginePreviewActive) {
+                    val combinedZoom = (clipZoom * kfSample.scale).coerceIn(0.4f, 3.5f)
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            rotationZ = clipRot + kfSample.rotation
+                            scaleX = (if (clipFlipH) -combinedZoom else combinedZoom)
+                            scaleY = (if (clipFlipV) -combinedZoom else combinedZoom)
+                            translationX = kfSample.offsetX * containerW
+                            translationY = kfSample.offsetY * containerH
                         }
-                    },
-                    update = { it.player = player },
-                    modifier = Modifier.fillMaxSize()
-                )
+                } else {
+                    Modifier.fillMaxSize()
+                }
+
+                if (selectedClip?.isStillImage == true && !enginePreviewActive && stillBitmap != null) {
+                    Image(
+                        bitmap = stillBitmap!!.asImageBitmap(),
+                        contentDescription = tr("إطار مجمد", "Freeze frame"),
+                        contentScale = ContentScale.Fit,
+                        modifier = transformModifier
+                    )
+                } else if (player != null) {
+                    AndroidView(
+                        factory = { ctx ->
+                            PlayerView(ctx).apply {
+                                useController = false
+                                this.player = player
+                                layoutParams = FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            }
+                        },
+                        update = { it.player = player },
+                        modifier = transformModifier
+                    )
+                }
 
                 // Live visual approximations when engine preview isn't active
                 if (!enginePreviewActive) {
@@ -183,6 +286,28 @@ fun EditorPreviewCard(
                     }
                 }
 
+                // Live custom image / PIP overlay
+                if (!enginePreviewActive && pipBitmap != null) {
+                    val cornerAlign = when (draft.overlayImageCorner) {
+                        0 -> Alignment.TopStart
+                        1 -> Alignment.TopEnd
+                        2 -> Alignment.BottomStart
+                        3 -> Alignment.BottomEnd
+                        else -> Alignment.Center
+                    }
+                    val sizeDp = (containerH / density.density * draft.overlayImageScale.toFloat())
+                        .coerceIn(28f, 130f).dp
+                    Image(
+                        bitmap = pipBitmap!!.asImageBitmap(),
+                        contentDescription = tr("صورة فوق الفيديو", "Image overlay"),
+                        modifier = Modifier
+                            .align(cornerAlign)
+                            .padding(VmSpacing.sm)
+                            .size(sizeDp)
+                            .alpha(draft.overlayImageOpacity.toFloat().coerceIn(0.15f, 1f))
+                    )
+                }
+
                 // Draggable selected blur region box
                 if (draft.blurMode == BlurMode.SELECTED_REGION) {
                     val rw = containerW * draft.regionWidth.toFloat()
@@ -221,7 +346,7 @@ fun EditorPreviewCard(
                     }
                 }
 
-                // Live sticker & text overlay approximation
+                // Live sticker & styled text overlay approximation
                 if (!enginePreviewActive && (draft.stickerKey.isNotBlank() || draft.overlayText.isNotBlank())) {
                     val yAlign = when {
                         draft.overlayY < 0.35 -> Alignment.TopCenter
@@ -251,72 +376,70 @@ fun EditorPreviewCard(
                             if (draft.overlayText.isNotBlank()) Spacer(modifier = Modifier.height(VmSpacing.xxs))
                         }
                         if (draft.overlayText.isNotBlank()) {
-                            val fontFamily = when (draft.overlayFont) {
-                                OverlayFont.TAJAWAL -> TajawalFontFamily
-                                OverlayFont.CAIRO -> CairoFontFamily
-                                OverlayFont.AMIRI -> AmiriFontFamily
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(VmRadius.xs))
-                                    .background(vmColors.overlayTextBg)
-                                    .padding(horizontal = VmSpacing.sm, vertical = 6.dp)
-                            ) {
-                                Text(
-                                    text = draft.overlayText,
-                                    color = Color.White,
-                                    fontFamily = fontFamily,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = (15 * draft.overlayScale).coerceIn(11.0, 28.0).sp,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            StyledTextPreview(
+                                text = draft.overlayText,
+                                font = draft.overlayFont,
+                                style = draft.overlayTextStyle,
+                                colorHex = draft.overlayTextColorHex,
+                                scale = draft.overlayScale
+                            )
                         }
                     }
                 }
 
-                // Mode pill
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(VmSpacing.sm)
-                        .clip(RoundedCornerShape(VmRadius.pill))
-                        .background(vmColors.scrimDark)
-                        .padding(horizontal = VmSpacing.sm, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = if (enginePreviewActive) {
-                            tr("معاينة من المحرك", "Engine preview")
-                        } else {
-                            tr("معاينة مباشرة", "Live preview")
-                        },
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall
-                    )
+                // Live timed caption preview
+                if (!enginePreviewActive && activeCaption != null) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = VmSpacing.sm, start = VmSpacing.md, end = VmSpacing.md)
+                    ) {
+                        StyledTextPreview(
+                            text = activeCaption.text,
+                            font = draft.overlayFont,
+                            style = draft.overlayTextStyle,
+                            colorHex = draft.overlayTextColorHex,
+                            scale = 0.9
+                        )
+                    }
                 }
 
-                // Play/Pause button (48dp touch target)
-                IconButton(
-                    onClick = onTogglePlay,
+                // Mode badge + speed pill
+                Row(
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(VmSpacing.xs)
-                        .clip(CircleShape)
-                        .background(vmColors.scrimDark)
+                        .align(Alignment.TopStart)
+                        .padding(VmSpacing.sm),
+                    horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
                 ) {
-                    Icon(
-                        imageVector = if (isPlaying) VmIcons.Pause else VmIcons.Play,
-                        contentDescription = tr("تشغيل", "Play"),
-                        tint = Color.White
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(VmRadius.pill))
+                            .background(vmColors.scrimDark)
+                            .padding(horizontal = VmSpacing.sm, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = when {
+                                enginePreviewActive -> tr("معاينة من المحرك", "Engine preview")
+                                selectedClip?.isStillImage == true -> tr("إطار مجمد", "Freeze frame")
+                                else -> tr("معاينة مباشرة", "Live preview")
+                            },
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                    if (selectedClip != null && abs(selectedClip.safeSpeed - 1.0) > 0.01) {
+                        VmBadge(
+                            text = String.format(Locale.US, "%.2f×", selectedClip.safeSpeed),
+                            containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
+                            contentColor = Color.White
+                        )
+                    }
                 }
 
                 // Timer pill
                 Box(
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
+                        .align(Alignment.TopEnd)
                         .padding(VmSpacing.sm)
                         .clip(RoundedCornerShape(VmRadius.pill))
                         .background(vmColors.scrimDark)
@@ -331,37 +454,192 @@ fun EditorPreviewCard(
             }
         }
 
-        Spacer(modifier = Modifier.height(VmSpacing.xxs))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
-        ) {
-            Text(
-                text = tr(
-                    "المعاينة المباشرة تقريبية. «تجربة» يعالج أول 2.5 ثانية من المقطع المحدد.",
-                    "Live preview is approximate. Render processes the first 2.5s of the selected clip."
-                ),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f)
+        // Frame-by-frame transport & scrubber bar
+        if (hasClip && selectedClip?.isStillImage != true) {
+            val safeDur = durationMs.coerceAtLeast(1L).toFloat()
+            Slider(
+                value = positionMs.coerceIn(0L, durationMs.coerceAtLeast(1L)).toFloat(),
+                onValueChange = { onSeekTo(it.roundToLong()) },
+                valueRange = 0f..safeDur,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = VmSpacing.xxs)
             )
-            TextButton(
-                onClick = onRenderPreview,
-                enabled = hasClip && !previewBusy
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
             ) {
-                if (previewBusy) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                } else {
+                val frameStepMs = (1000L / draft.fps.coerceAtLeast(24)).coerceAtLeast(16L)
+                IconButton(onClick = { onStepMs(-1000L) }) {
+                    Icon(VmIcons.Replay, contentDescription = tr("رجوع ثانية", "Back 1s"), modifier = Modifier.size(20.dp))
+                }
+                IconButton(onClick = { onStepMs(-frameStepMs) }) {
+                    Icon(VmIcons.StepBack, contentDescription = tr("إطار سابق", "Previous frame"))
+                }
+                FilledTonalIconButton(onClick = onTogglePlay) {
                     Icon(
-                        imageVector = VmIcons.Layers,
-                        contentDescription = null,
-                        modifier = Modifier.size(VmSizes.iconSm)
+                        imageVector = if (isPlaying) VmIcons.Pause else VmIcons.Play,
+                        contentDescription = tr("تشغيل", "Play")
                     )
                 }
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(tr("تجربة", "Render"))
+                IconButton(onClick = { onStepMs(frameStepMs) }) {
+                    Icon(VmIcons.StepForward, contentDescription = tr("إطار تالي", "Next frame"))
+                }
+                IconButton(onClick = { onStepMs(1000L) }) {
+                    Icon(VmIcons.Forward, contentDescription = tr("تقديم ثانية", "Forward 1s"), modifier = Modifier.size(20.dp))
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                TextButton(
+                    onClick = onRenderPreview,
+                    enabled = hasClip && !previewBusy
+                ) {
+                    if (previewBusy) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(
+                            imageVector = VmIcons.Layers,
+                            contentDescription = null,
+                            modifier = Modifier.size(VmSizes.iconSm)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(tr("تجربة", "Render"))
+                }
             }
+        } else {
+            Spacer(modifier = Modifier.height(VmSpacing.xxs))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = tr(
+                        "استخدم «تجربة» لمعاينة الإطار المجمد بالتأثيرات.",
+                        "Use Render to preview the freeze frame with effects."
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    onClick = onRenderPreview,
+                    enabled = hasClip && !previewBusy
+                ) {
+                    if (previewBusy) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(VmIcons.Layers, contentDescription = null, modifier = Modifier.size(VmSizes.iconSm))
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(tr("تجربة", "Render"))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StyledTextPreview(
+    text: String,
+    font: OverlayFont,
+    style: OverlayTextStyle,
+    colorHex: Long,
+    scale: Double
+) {
+    val vmColors = VideoMixTheme.colors
+    val fontFamily = when (font) {
+        OverlayFont.TAJAWAL -> TajawalFontFamily
+        OverlayFont.CAIRO -> CairoFontFamily
+        OverlayFont.AMIRI -> AmiriFontFamily
+    }
+    val textColor = Color(colorHex)
+    val fontSize = (15 * scale).coerceIn(11.0, 26.0).sp
+
+    when (style) {
+        OverlayTextStyle.PILL -> {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(VmRadius.xs))
+                    .background(vmColors.overlayTextBg)
+                    .padding(horizontal = VmSpacing.sm, vertical = 6.dp)
+            ) {
+                Text(
+                    text = text,
+                    color = textColor,
+                    fontFamily = fontFamily,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = fontSize,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        OverlayTextStyle.LOWER_THIRD -> {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(VmRadius.xs))
+                    .background(vmColors.overlayTextBg),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(4.dp)
+                        .height(30.dp)
+                        .background(MaterialTheme.colorScheme.primary)
+                )
+                Text(
+                    text = text,
+                    color = textColor,
+                    fontFamily = fontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = fontSize,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = VmSpacing.sm, vertical = 5.dp)
+                )
+            }
+        }
+
+        OverlayTextStyle.OUTLINE -> {
+            Box {
+                Text(
+                    text = text,
+                    color = Color.Black,
+                    fontFamily = fontFamily,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = fontSize,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.offset(1.dp, 1.dp)
+                )
+                Text(
+                    text = text,
+                    color = textColor,
+                    fontFamily = fontFamily,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = fontSize,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        OverlayTextStyle.MINIMAL -> {
+            Text(
+                text = text,
+                color = textColor,
+                fontFamily = fontFamily,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = fontSize,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

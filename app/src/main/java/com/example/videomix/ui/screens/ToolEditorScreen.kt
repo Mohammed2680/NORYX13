@@ -70,14 +70,17 @@ import com.example.videomix.ui.l10n.tr
 import com.example.videomix.ui.l10n.trSync
 import com.example.videomix.ui.screens.tools.AudioExtractSettingsCard
 import com.example.videomix.ui.screens.tools.CompressSettingsCard
+import com.example.videomix.ui.screens.tools.CropRotateSettingsCard
 import com.example.videomix.ui.screens.tools.MuteSettingsCard
 import com.example.videomix.ui.screens.tools.ReplaceAudioSettingsCard
+import com.example.videomix.ui.screens.tools.SpeedSettingsCard
 import com.example.videomix.ui.screens.tools.SplitSettingsCard
 import com.example.videomix.ui.screens.tools.ToolEmptyPickerCard
 import com.example.videomix.ui.screens.tools.ToolFilmstripRow
 import com.example.videomix.ui.screens.tools.ToolMergeListCard
 import com.example.videomix.ui.screens.tools.ToolResultCard
 import com.example.videomix.ui.screens.tools.ToolVideoPreviewCard
+import com.example.videomix.ui.screens.tools.VoiceChangerSettingsCard
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -117,6 +120,14 @@ fun ToolEditorScreen(
     var compressionLevel by remember { mutableStateOf(CompressionLevel.BALANCED) }
     var muteEnabled by remember { mutableStateOf(true) }
     var audioGain by remember { mutableFloatStateOf(1f) }
+    var speedFactor by remember { mutableFloatStateOf(1.5f) }
+    var rotationDegrees by remember { mutableIntStateOf(0) }
+    var flipHorizontal by remember { mutableStateOf(false) }
+    var flipVertical by remember { mutableStateOf(false) }
+    var cropRatio by remember { mutableStateOf(com.example.videomix.domain.CanvasRatio.ORIGINAL) }
+    var voiceEffect by remember { mutableStateOf(com.example.videomix.domain.VoiceEffect.DEEP) }
+    var fadeInSec by remember { mutableFloatStateOf(0f) }
+    var fadeOutSec by remember { mutableFloatStateOf(0f) }
 
     var processing by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
@@ -160,6 +171,14 @@ fun ToolEditorScreen(
         } else {
             player.stop()
             player.clearMediaItems()
+        }
+    }
+
+    LaunchedEffect(speedFactor, kind) {
+        if (kind == ToolKind.SPEED) {
+            runCatching { player.setPlaybackSpeed(speedFactor.coerceIn(0.25f, 4f)) }
+        } else {
+            runCatching { player.setPlaybackSpeed(1f) }
         }
     }
 
@@ -261,6 +280,14 @@ fun ToolEditorScreen(
                         outputName = outputName.trim(),
                         replacementAudioUri = audioUri,
                         compressionLevel = compressionLevel,
+                        speedFactor = speedFactor.toDouble(),
+                        rotationDegrees = rotationDegrees,
+                        flipHorizontal = flipHorizontal,
+                        flipVertical = flipVertical,
+                        cropRatio = cropRatio,
+                        voiceEffect = voiceEffect,
+                        fadeInSec = fadeInSec.toDouble(),
+                        fadeOutSec = fadeOutSec.toDouble(),
                         onProgress = { progress = it }
                     )
                     outputs = result.outputs
@@ -531,6 +558,40 @@ fun ToolEditorScreen(
                                 onGainChange = { audioGain = it }
                             )
                         }
+                        ToolKind.SPEED -> item {
+                            SpeedSettingsCard(
+                                speedFactor = speedFactor,
+                                fadeInSec = fadeInSec,
+                                fadeOutSec = fadeOutSec,
+                                onSpeedChange = { speedFactor = it },
+                                onFadeInChange = { fadeInSec = it },
+                                onFadeOutChange = { fadeOutSec = it }
+                            )
+                        }
+                        ToolKind.CROP_ROTATE -> item {
+                            CropRotateSettingsCard(
+                                rotationDegrees = rotationDegrees,
+                                flipHorizontal = flipHorizontal,
+                                flipVertical = flipVertical,
+                                cropRatio = cropRatio,
+                                onRotate90 = { rotationDegrees = (rotationDegrees + 90) % 360 },
+                                onToggleFlipH = { flipHorizontal = !flipHorizontal },
+                                onToggleFlipV = { flipVertical = !flipVertical },
+                                onRatioChange = { cropRatio = it }
+                            )
+                        }
+                        ToolKind.VOICE_CHANGER -> item {
+                            VoiceChangerSettingsCard(
+                                voiceEffect = voiceEffect,
+                                audioGain = audioGain,
+                                fadeInSec = fadeInSec,
+                                fadeOutSec = fadeOutSec,
+                                onVoiceEffectChange = { voiceEffect = it },
+                                onGainChange = { audioGain = it },
+                                onFadeInChange = { fadeInSec = it },
+                                onFadeOutChange = { fadeOutSec = it }
+                            )
+                        }
                         else -> Unit
                     }
 
@@ -581,9 +642,12 @@ fun ToolEditorScreen(
                                     ToolKind.COMPRESS -> tr("ضغط وحفظ الفيديو", "Compress and save")
                                     ToolKind.SPLIT -> tr("بدء التقسيم", "Split video")
                                     ToolKind.MERGE -> tr("دمج الفيديوهات", "Merge videos")
+                                    ToolKind.SPEED -> tr("حفظ بالسرعة الجديدة", "Save speed video")
+                                    ToolKind.CROP_ROTATE -> tr("حفظ بعد التدوير والقص", "Save cropped video")
                                     ToolKind.MP3 -> tr("استخراج الصوت", "Extract audio")
                                     ToolKind.MUTE -> tr("حفظ نسخة صامتة", "Save silent copy")
                                     ToolKind.REPLACE_AUDIO -> tr("استبدال الصوت وحفظ", "Replace audio & save")
+                                    ToolKind.VOICE_CHANGER -> tr("حفظ بالصوت الجديد", "Save voice effect")
                                 }
                             },
                             icon = VmIcons.Upload,
