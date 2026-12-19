@@ -3,11 +3,17 @@ package com.example.videomix.ui.designsystem
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.CallSplit
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.MergeType
 import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.MovieCreation
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -18,7 +24,6 @@ import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Build
-import androidx.compose.material.icons.rounded.CallSplit
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.AspectRatio
@@ -47,7 +52,6 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.MergeType
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Movie
@@ -61,7 +65,6 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Replay
-import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
@@ -79,6 +82,20 @@ import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.ViewWeek
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Brush
+import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.EmojiEmotions
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FontDownload
+import androidx.compose.material.icons.rounded.FormatLineSpacing
+import androidx.compose.material.icons.rounded.HorizontalRule
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -117,16 +134,20 @@ object VmIcons {
     val Share: ImageVector = Icons.Rounded.Share
     val More: ImageVector = Icons.Rounded.MoreVert
     val Customize: ImageVector = Icons.Rounded.Tune
-    val Tools: ImageVector = Icons.Rounded.Build
+    val Tools: ImageVector = Icons.Rounded.Tune
+    val ToolsOutlined: ImageVector = Icons.Outlined.Tune
+    val ToolsFilled: ImageVector = Icons.Rounded.Tune
     val Swap: ImageVector = Icons.Rounded.SwapHoriz
-    val Split: ImageVector = Icons.Rounded.CallSplit
+    val Split: ImageVector = Icons.AutoMirrored.Rounded.CallSplit
     val Replay: ImageVector = Icons.Rounded.Replay
     val History: ImageVector = Icons.Rounded.History
     val Freeze: ImageVector = Icons.Rounded.PhotoCamera
-    val Rotate: ImageVector = Icons.Rounded.RotateRight
+    val Rotate: ImageVector = Icons.AutoMirrored.Rounded.RotateRight
     val Flip: ImageVector = Icons.Rounded.Flip
     val ZoomIn: ImageVector = Icons.Rounded.ZoomIn
     val ZoomOut: ImageVector = Icons.Rounded.ZoomOut
+    val Cut: ImageVector = Icons.Rounded.ContentCut
+    val Crop: ImageVector = Icons.Rounded.CropRotate
 
     // Playback & Media
     val Play: ImageVector = Icons.Rounded.PlayArrow
@@ -138,6 +159,8 @@ object VmIcons {
     val Speed: ImageVector = Icons.Rounded.Speed
     val Movie: ImageVector = Icons.Rounded.Movie
     val Studio: ImageVector = Icons.Rounded.MovieCreation
+    val StudioOutlined: ImageVector = Icons.Outlined.MovieCreation
+    val StudioFilled: ImageVector = Icons.Rounded.MovieCreation
     val VideoLibrary: ImageVector = Icons.Rounded.VideoLibrary
     val Image: ImageVector = Icons.Rounded.Image
     val Subtitles: ImageVector = Icons.Rounded.Subtitles
@@ -147,7 +170,22 @@ object VmIcons {
     val VolumeOn: ImageVector = Icons.AutoMirrored.Rounded.VolumeUp
     val VolumeOff: ImageVector = Icons.AutoMirrored.Rounded.VolumeOff
     val Folder: ImageVector = Icons.Rounded.FolderOpen
+    val ProjectsOutlined: ImageVector = Icons.Outlined.Folder
+    val ProjectsFilled: ImageVector = Icons.Rounded.Folder
     val Layers: ImageVector = Icons.Rounded.Layers
+    val Brush: ImageVector = Icons.Rounded.Brush
+    val Eraser: ImageVector = Icons.Rounded.CleaningServices
+    val Line: ImageVector = Icons.Rounded.HorizontalRule
+    val Sticker: ImageVector = Icons.Rounded.EmojiEmotions
+    val MagicFx: ImageVector = Icons.Rounded.AutoFixHigh
+    val Lock: ImageVector = Icons.Rounded.Lock
+    val Unlock: ImageVector = Icons.Rounded.LockOpen
+    val Visible: ImageVector = Icons.Rounded.Visibility
+    val Hidden: ImageVector = Icons.Rounded.VisibilityOff
+    val Font: ImageVector = Icons.Rounded.FontDownload
+    val LineSpacing: ImageVector = Icons.Rounded.FormatLineSpacing
+    val Crown: ImageVector = Icons.Rounded.WorkspacePremium
+    val Flame: ImageVector = Icons.Rounded.LocalFireDepartment
 
     // Status & Feedback
     val Info: ImageVector = Icons.Rounded.Info
@@ -178,7 +216,7 @@ object VmIcons {
     fun forTool(kind: ToolKind): ImageVector = when (kind) {
         ToolKind.TRIM -> Icons.Rounded.ContentCut
         ToolKind.SPLIT -> Icons.Rounded.ViewWeek
-        ToolKind.MERGE -> Icons.Rounded.MergeType
+        ToolKind.MERGE -> Icons.AutoMirrored.Rounded.MergeType
         ToolKind.SPEED -> Icons.Rounded.Speed
         ToolKind.CROP_ROTATE -> Icons.Rounded.CropRotate
         ToolKind.COMPRESS -> Icons.Rounded.Compress
@@ -190,16 +228,13 @@ object VmIcons {
 
     fun forPanel(panel: EditorPanel): ImageVector = when (panel) {
         EditorPanel.CLIPS -> Icons.Rounded.Movie
-        EditorPanel.TRANSFORM -> Icons.Rounded.CropRotate
-        EditorPanel.KEYFRAMES -> Icons.Rounded.Layers
-        EditorPanel.COLOR -> Icons.Rounded.Palette
-        EditorPanel.BLUR -> Icons.Rounded.BlurOn
-        EditorPanel.EFFECTS -> Icons.Rounded.AutoAwesome
-        EditorPanel.TRANSITIONS -> Icons.Rounded.SwapHoriz
         EditorPanel.AUDIO -> Icons.Rounded.GraphicEq
-        EditorPanel.OVERLAYS -> Icons.Rounded.TextFields
-        EditorPanel.CAPTIONS -> Icons.Rounded.Subtitles
-        EditorPanel.EXPORT -> Icons.Rounded.Tune
+        EditorPanel.TEXT -> Icons.Rounded.TextFields
+        EditorPanel.ANIMATION -> Icons.Rounded.ZoomIn
+        EditorPanel.CHROMA_KEY -> Icons.Rounded.Colorize
+        EditorPanel.COLOR -> Icons.Rounded.Palette
+        EditorPanel.EFFECTS -> Icons.Rounded.AutoAwesome
+        EditorPanel.OVERLAYS -> Icons.Rounded.Layers
     }
 
     fun forSticker(key: String): ImageVector = when (key) {
@@ -207,6 +242,10 @@ object VmIcons {
         "heart" -> Heart
         "sparkle" -> Sparkle
         "bolt" -> Bolt
+        "crown" -> Crown
+        "flame" -> Flame
+        "arrow" -> Forward
+        "badge" -> Privacy
         else -> Close
     }
 }

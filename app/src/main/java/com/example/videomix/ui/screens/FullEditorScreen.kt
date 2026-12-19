@@ -62,11 +62,13 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import com.example.videomix.data.AnimatedStickerStore
 import com.example.videomix.data.MediaEngine
 import com.example.videomix.data.PreferencesRepository
 import com.example.videomix.data.PublishedMedia
 import com.example.videomix.data.SrtParser
 import com.example.videomix.data.VoiceRecorder
+import com.example.videomix.domain.AnimatedStickerType
 import com.example.videomix.domain.ArchivedDraft
 import com.example.videomix.domain.AudioTrackItem
 import com.example.videomix.domain.EditorClip
@@ -74,6 +76,7 @@ import com.example.videomix.domain.EditorDraft
 import com.example.videomix.domain.EditorPanel
 import com.example.videomix.domain.EditorTransitionOverride
 import com.example.videomix.domain.MediaProject
+import com.example.videomix.domain.NoiseReductionMode
 import com.example.videomix.domain.formatDuration
 import com.example.videomix.domain.readableSize
 import com.example.videomix.export.ExportJobStatus
@@ -105,12 +108,32 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
+import android.graphics.BitmapFactory
+import com.example.videomix.data.FontManager
+import com.example.videomix.data.ImportedFontRecord
+import com.example.videomix.domain.BrushStyle
+import com.example.videomix.domain.ColorAdjustments
+import com.example.videomix.domain.EditorEffect
+import com.example.videomix.domain.EditorLayer
+import com.example.videomix.domain.ImageDisplayMode
+import com.example.videomix.domain.LayerDrawingStroke
+import com.example.videomix.domain.LayerEffectStyle
+import com.example.videomix.domain.LayerType
+import com.example.videomix.domain.MotionPreset
+import com.example.videomix.domain.OverlayAnimation
+import com.example.videomix.domain.OverlayExitAnimation
+import com.example.videomix.ui.screens.editor.EditorAddLayerSheet
+import com.example.videomix.ui.screens.editor.EditorBottomToolbar
+import com.example.videomix.ui.screens.editor.EditorFontLibrarySheet
+import com.example.videomix.ui.screens.editor.EditorToolbarAction
+
 @Composable
 fun FullEditorScreen(
     defaultBitrate: Int,
     mediaEngine: MediaEngine,
     prefs: PreferencesRepository,
     initialDraft: EditorDraft? = null,
+    autoOpenGallery: Boolean = false,
     onBack: () -> Unit,
     onExported: (MediaProject) -> Unit,
     onOpenExportedProject: (MediaProject) -> Unit = {},
@@ -138,6 +161,21 @@ fun FullEditorScreen(
     var eyedropperActive by remember { mutableStateOf(false) }
     var showOptionsMenu by remember { mutableStateOf(false) }
     var transitionBoundaryIndex by remember { mutableStateOf<Int?>(null) }
+    var textSubTab by remember { mutableStateOf(0) }
+    var autoGalleryLaunched by remember { mutableStateOf(false) }
+
+    // Layers, Drawing & Font Library state
+    var importedFonts by remember { mutableStateOf(prefs.loadImportedFonts()) }
+    var showAddLayerSheet by remember { mutableStateOf(false) }
+    var showFontLibrarySheet by remember { mutableStateOf(false) }
+    var fontLibraryTargetLayerId by remember { mutableStateOf<String?>(null) }
+    var drawingModeActive by remember { mutableStateOf(false) }
+    var activeBrushStyle by remember { mutableStateOf(BrushStyle.PEN) }
+    var activeBrushColorHex by remember { mutableStateOf(0xFFFF5C8AL) }
+    var activeBrushSize by remember { mutableFloatStateOf(0.014f) }
+    var activeBrushOpacity by remember { mutableFloatStateOf(1.0f) }
+    var activeEraser by remember { mutableStateOf(false) }
+    val strokeRedoStack = remember { mutableStateListOf<LayerDrawingStroke>() }
 
     var enginePreviewFile by remember { mutableStateOf<File?>(null) }
     var enginePreviewActive by remember { mutableStateOf(false) }
@@ -319,41 +357,122 @@ fun FullEditorScreen(
         }
     }
 
-    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isEmpty()) return@rememberLauncherForActivityResult
-        scope.launch {
-            val nextClips = draft.clips.toMutableList()
-            val maxNew = (12 - nextClips.size).coerceAtLeast(0)
-            if (maxNew == 0) {
-                notify(trSync(isArabic, "وصلت إلى الحد الأقصى: 12 مقطعًا.", "The maximum of 12 clips has been reached."))
-                return@launch
-            }
-            uris.take(maxNew).forEach { uri ->
-                runCatching {
-                    context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    val importMediaUris: (List<Uri>, Boolean) -> Unit = { uris, replaceCurrent ->
+        if (uris.isNotEmpty()) {
+            scope.launch {
+                val isImageUri: (Uri) -> Boolean = { u ->
+                    val mime = context.contentResolver.getType(u)
+                    mime?.startsWith("image/") == true
                 }
-                runCatching {
-                    val meta = mediaEngine.probeVideo(uri)
-                    nextClips.add(
-                        EditorClip(
-                            id = "clip-${UUID.randomUUID().toString().take(8)}",
-                            uriString = uri.toString(),
-                            name = meta.displayName,
-                            durationMs = meta.durationMs.coerceAtLeast(500L),
-                            width = meta.width,
-                            height = meta.height,
-                            hasAudio = meta.hasAudio
+                val buildClipFromUri: suspend (Uri) -> EditorClip? = { uri ->
+                    runCatching {
+                        context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    runCatching {
+                        if (isImageUri(uri)) {
+                            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                            context.contentResolver.openInputStream(uri)?.use { stream ->
+                                BitmapFactory.decodeStream(stream, null, opts)
+                            }
+                            val (name, _) = mediaEngine.queryDisplayNameAndSize(uri)
+                            val durMs = (draft.defaultImageDurationSec.coerceIn(1.0f, 15.0f) * 1000f).toLong()
+                            EditorClip(
+                                id = "img-${UUID.randomUUID().toString().take(8)}",
+                                uriString = uri.toString(),
+                                name = name,
+                                durationMs = durMs,
+                                width = opts.outWidth.coerceAtLeast(720),
+                                height = opts.outHeight.coerceAtLeast(720),
+                                hasAudio = false,
+                                isStillImage = true
+                            )
+                        } else {
+                            val meta = mediaEngine.probeVideo(uri)
+                            EditorClip(
+                                id = "clip-${UUID.randomUUID().toString().take(8)}",
+                                uriString = uri.toString(),
+                                name = meta.displayName,
+                                durationMs = meta.durationMs.coerceAtLeast(500L),
+                                width = meta.width,
+                                height = meta.height,
+                                hasAudio = meta.hasAudio,
+                                isStillImage = false
+                            )
+                        }
+                    }.getOrNull()
+                }
+
+                if (replaceCurrent && draft.selectedClip != null) {
+                    val replacement = buildClipFromUri(uris.first())
+                    if (replacement != null) {
+                        val old = draft.selectedClip!!
+                        val nextClips = draft.clips.toMutableList()
+                        val idx = draft.selectedClipIndex.coerceIn(0, nextClips.lastIndex)
+                        nextClips[idx] = replacement.copy(id = old.id)
+                        commitDraft(draft.copy(clips = nextClips), true)
+                        notify(trSync(isArabic, "تم استبدال المقطع بنجاح.", "Media replaced."))
+                    }
+                    return@launch
+                }
+
+                val nextClips = draft.clips.toMutableList()
+                val maxNew = (12 - nextClips.size).coerceAtLeast(0)
+                if (maxNew == 0) {
+                    notify(trSync(isArabic, "وصلت إلى الحد الأقصى: 12 مقطعًا.", "The maximum of 12 clips has been reached."))
+                    return@launch
+                }
+                uris.take(maxNew).forEach { uri ->
+                    buildClipFromUri(uri)?.let { nextClips.add(it) }
+                }
+                if (nextClips.size > draft.clips.size) {
+                    val newName = if (draft.clips.isEmpty()) nextClips.first().name.substringBeforeLast('.') else draft.name
+                    commitDraft(
+                        draft.copy(name = newName, clips = nextClips, selectedClipIndex = nextClips.lastIndex),
+                        true
+                    )
+                    val addedCount = nextClips.size - draft.clips.size
+                    notify(
+                        trSync(
+                            isArabic,
+                            "تم استيراد $addedCount ملف إلى الخط الزمني.",
+                            "Imported $addedCount item(s) to the timeline."
                         )
                     )
                 }
             }
-            if (nextClips.size > draft.clips.size) {
-                val newName = if (draft.clips.isEmpty()) nextClips.first().name.substringBeforeLast('.') else draft.name
-                commitDraft(
-                    draft.copy(name = newName, clips = nextClips, selectedClipIndex = nextClips.lastIndex),
-                    true
-                )
-            }
+        }
+    }
+
+    // Zero-permission Photo Picker for multiple videos & images (auto-launched after Create Project)
+    val mediaGalleryPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(12)
+    ) { uris ->
+        importMediaUris(uris, false)
+    }
+
+    val addImagePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) importMediaUris(listOf(uri), false)
+    }
+
+    val replaceMediaPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) importMediaUris(listOf(uri), true)
+    }
+
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        importMediaUris(uris, false)
+    }
+
+    // Immediately launch Android media gallery right after Create Project -> FullEditorRoute
+    LaunchedEffect(autoOpenGallery) {
+        if (autoOpenGallery && !autoGalleryLaunched) {
+            autoGalleryLaunched = true
+            mediaGalleryPicker.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+            )
         }
     }
 
@@ -457,9 +576,216 @@ fun FullEditorScreen(
         val clip = draft.selectedClip ?: return@rememberLauncherForActivityResult
         val nextClips = draft.clips.toMutableList()
         val idx = draft.selectedClipIndex.coerceIn(0, nextClips.lastIndex)
-        nextClips[idx] = clip.copy(chromaKey = clip.chromaKey.copy(backgroundImageUri = uri.toString()))
+        nextClips[idx] = clip.copy(
+            chromaKey = clip.chromaKey.copy(backgroundImageUri = uri.toString(), backgroundVideoUri = null)
+        )
         commitDraft(draft.copy(clips = nextClips), true)
         notify(trSync(isArabic, "تم تعيين صورة خلفية الكروما.", "Chroma background image set."))
+    }
+
+    // Zero-permission Photo Picker for Chroma Key moving video background replacement
+    val chromaBgVideoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val clip = draft.selectedClip ?: return@rememberLauncherForActivityResult
+        val nextClips = draft.clips.toMutableList()
+        val idx = draft.selectedClipIndex.coerceIn(0, nextClips.lastIndex)
+        nextClips[idx] = clip.copy(
+            chromaKey = clip.chromaKey.copy(backgroundVideoUri = uri.toString(), backgroundImageUri = null)
+        )
+        commitDraft(draft.copy(clips = nextClips), true)
+        notify(trSync(isArabic, "تم تعيين فيديو متحرك لخلفية الكروما.", "Chroma moving video background set."))
+    }
+
+    // Zero-permission Photo Picker for adding a real overlapping VIDEO layer
+    val layerVideoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val (name, _) = mediaEngine.queryDisplayNameAndSize(uri)
+            val meta = runCatching { mediaEngine.probeVideo(uri) }.getOrNull()
+            val srcDur = (meta?.durationMs ?: 4500L).coerceAtLeast(500L)
+            val totalDur = draft.outputDurationMs.coerceAtLeast(srcDur)
+            val start = currentTimelineMs.coerceIn(0L, (totalDur - 500L).coerceAtLeast(0L))
+            val end = (start + srcDur).coerceAtMost(totalDur).coerceAtLeast(start + 500L)
+            val nextZ = (draft.layers.maxOfOrNull { it.zIndex } ?: 0) + 1
+            val layer = EditorLayer(
+                name = name.substringBeforeLast('.').take(18).ifBlank { trSync(isArabic, "فيديو", "Video") },
+                type = LayerType.VIDEO,
+                startMs = start,
+                endMs = end,
+                zIndex = nextZ,
+                scale = 0.7f,
+                mediaUri = uri.toString(),
+                sourceStartMs = 0L,
+                sourceEndMs = srcDur,
+                sourceDurationMs = srcDur,
+                clipSpeed = 1f
+            )
+            commitDraft(
+                draft.copy(
+                    layers = draft.layers + layer,
+                    selectedLayerId = layer.id,
+                    panel = EditorPanel.OVERLAYS
+                ),
+                true
+            )
+            notify(trSync(isArabic, "أُضيفت طبقة فيديو متراكبة.", "Overlapping video layer added."))
+            listState.animateScrollToItem(if (exportJobs.isNotEmpty()) 3 else 2)
+        }
+    }
+
+    // Zero-permission SAF picker for importing external animated GIF or Lottie JSON stickers
+    val animatedStickerImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val (displayName, _) = mediaEngine.queryDisplayNameAndSize(uri)
+            val result = withContext(Dispatchers.IO) {
+                AnimatedStickerStore.importSticker(context, uri, displayName)
+            }
+            result.onSuccess { imported ->
+                val selectedSticker = draft.selectedLayer?.takeIf { it.type == LayerType.STICKER }
+                if (selectedSticker != null) {
+                    val updated = selectedSticker.copy(
+                        name = imported.displayName.take(18),
+                        animatedStickerType = imported.type,
+                        animatedStickerUri = imported.localFileUri,
+                        animatedStickerLoop = true,
+                        animatedStickerSpeed = 1f
+                    )
+                    val nextLayers = draft.layers.map { if (it.id == updated.id) updated else it }
+                    commitDraft(draft.copy(layers = nextLayers, selectedLayerId = updated.id), true)
+                } else {
+                    val totalDur = draft.outputDurationMs.coerceAtLeast(4500L)
+                    val start = currentTimelineMs.coerceIn(0L, (totalDur - 500L).coerceAtLeast(0L))
+                    val end = (start + 4500L).coerceAtMost(totalDur)
+                    val nextZ = (draft.layers.maxOfOrNull { it.zIndex } ?: 0) + 1
+                    val layer = EditorLayer(
+                        name = imported.displayName.take(18),
+                        type = LayerType.STICKER,
+                        startMs = start,
+                        endMs = end,
+                        zIndex = nextZ,
+                        animatedStickerType = imported.type,
+                        animatedStickerUri = imported.localFileUri,
+                        animatedStickerLoop = true,
+                        animatedStickerSpeed = 1f
+                    )
+                    commitDraft(
+                        draft.copy(
+                            layers = draft.layers + layer,
+                            selectedLayerId = layer.id,
+                            panel = EditorPanel.OVERLAYS
+                        ),
+                        true
+                    )
+                }
+                notify(
+                    trSync(
+                        isArabic,
+                        "تم استيراد ملصق متحرك: ${imported.displayName}",
+                        "Imported animated sticker: ${imported.displayName}"
+                    )
+                )
+            }.onFailure { err ->
+                notify(
+                    err.localizedMessage
+                        ?: trSync(isArabic, "تعذر استيراد الملصق المتحرك.", "Could not import animated sticker.")
+                )
+            }
+        }
+    }
+
+    // Zero-permission Photo Picker for adding an independent IMAGE layer
+    val layerImagePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val (name, _) = mediaEngine.queryDisplayNameAndSize(uri)
+            val totalDur = draft.outputDurationMs.coerceAtLeast(4500L)
+            val start = currentTimelineMs.coerceIn(0L, (totalDur - 500L).coerceAtLeast(0L))
+            val end = (start + 4500L).coerceAtMost(totalDur)
+            val nextZ = (draft.layers.maxOfOrNull { it.zIndex } ?: 0) + 1
+            val layer = EditorLayer(
+                name = name.substringBeforeLast('.').take(18).ifBlank { trSync(isArabic, "صورة", "Image") },
+                type = LayerType.IMAGE,
+                startMs = start,
+                endMs = end,
+                zIndex = nextZ,
+                mediaUri = uri.toString()
+            )
+            commitDraft(
+                draft.copy(
+                    layers = draft.layers + layer,
+                    selectedLayerId = layer.id,
+                    panel = EditorPanel.OVERLAYS
+                ),
+                true
+            )
+            notify(trSync(isArabic, "أُضيفت طبقة صورة جديدة.", "Image layer added."))
+        }
+    }
+
+    // Zero-permission SAF picker for importing local .ttf / .otf fonts
+    val fontImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        scope.launch {
+            val added = mutableListOf<ImportedFontRecord>()
+            var lastError: String? = null
+            withContext(Dispatchers.IO) {
+                uris.forEach { uri ->
+                    FontManager.importFont(context, uri)
+                        .onSuccess { added.add(it) }
+                        .onFailure { lastError = it.localizedMessage }
+                }
+            }
+            if (added.isNotEmpty()) {
+                val updated = importedFonts + added
+                importedFonts = updated
+                prefs.saveImportedFonts(updated)
+                val firstRef = added.first().ref
+                val targetId = fontLibraryTargetLayerId
+                if (targetId != null) {
+                    val nextLayers = draft.layers.map {
+                        if (it.id == targetId) it.copy(fontRef = firstRef) else it
+                    }
+                    commitDraft(draft.copy(layers = nextLayers), true)
+                } else {
+                    commitDraft(draft.copy(overlayFontRef = firstRef), true)
+                }
+                notify(
+                    trSync(
+                        isArabic,
+                        "تم استيراد ${added.size} خط محلي بنجاح.",
+                        "Imported ${added.size} local font(s)."
+                    )
+                )
+            } else if (lastError != null) {
+                notify(
+                    trSync(
+                        isArabic,
+                        "تعذر استيراد الخط: $lastError",
+                        "Font import failed: $lastError"
+                    )
+                )
+            }
+        }
     }
 
     val startVoiceoverRecording: () -> Unit = {
@@ -740,41 +1066,429 @@ fun FullEditorScreen(
         }
     }
 
+    val handleSplitClip: () -> Unit = {
+        val clip = draft.selectedClip
+        if (clip != null) {
+            if (clip.selectedDurationMs < 500L || draft.clips.size >= 12) {
+                notify(
+                    trSync(
+                        isArabic,
+                        "يحتاج التقسيم إلى مقطع أطول من نصف ثانية ومساحة لمسار إضافي.",
+                        "Splitting needs a clip longer than 0.5 seconds and one free slot."
+                    )
+                )
+            } else {
+                val playheadSplit = positionMs
+                    .takeIf { it in (clip.safeTrimStartMs + 250L)..(clip.safeTrimEndMs - 250L) }
+                val splitPoint = playheadSplit ?: (clip.safeTrimStartMs + clip.selectedDurationMs / 2L)
+                val left = clip.copy(trimEndMs = splitPoint)
+                val right = clip.copy(
+                    id = "clip-${UUID.randomUUID().toString().take(8)}",
+                    trimStartMs = splitPoint
+                )
+                val nextId = draft.clips.getOrNull(draft.selectedClipIndex + 1)?.id
+                val nextClips = draft.clips.toMutableList()
+                nextClips[draft.selectedClipIndex] = left
+                nextClips.add(draft.selectedClipIndex + 1, right)
+                val updatedOverrides = draft.transitionOverridesAfterSplit(clip.id, right.id, nextId)
+                commitDraft(
+                    draft.copy(
+                        clips = nextClips,
+                        selectedClipIndex = draft.selectedClipIndex + 1,
+                        transitionOverrides = draft.copy(transitionOverrides = updatedOverrides)
+                            .retainAdjacentTransitionOverrides(nextClips)
+                    ),
+                    true
+                )
+            }
+        }
+    }
+
+    val handleDuplicateClip: () -> Unit = {
+        val clip = draft.selectedClip
+        if (clip != null) {
+            if (draft.clips.size >= 12) {
+                notify(trSync(isArabic, "وصلت إلى الحد الأقصى: 12 مقطعًا.", "Maximum 12 clips reached."))
+            } else {
+                val copy = clip.copy(id = "clip-${UUID.randomUUID().toString().take(8)}")
+                val nextClips = draft.clips.toMutableList()
+                val insertIdx = (draft.selectedClipIndex + 1).coerceAtMost(nextClips.size)
+                nextClips.add(insertIdx, copy)
+                commitDraft(draft.copy(clips = nextClips, selectedClipIndex = insertIdx), true)
+            }
+        }
+    }
+
+    val handleRemoveClip: () -> Unit = {
+        if (draft.clips.isNotEmpty()) {
+            val next = draft.clips.toMutableList().apply {
+                removeAt(draft.selectedClipIndex.coerceIn(0, lastIndex))
+            }
+            val nextIdx = if (next.isEmpty()) 0 else draft.selectedClipIndex.coerceIn(0, next.lastIndex)
+            commitDraft(
+                draft.copy(
+                    clips = next,
+                    selectedClipIndex = nextIdx,
+                    transitionOverrides = draft.retainAdjacentTransitionOverrides(next)
+                ),
+                true
+            )
+        }
+    }
+
+    val handleCutClip: () -> Unit = {
+        val clip = draft.selectedClip
+        if (clip != null) {
+            if (!clip.isStillImage && clip.selectedDurationMs > 900L && positionMs in (clip.safeTrimStartMs + 300L)..(clip.safeTrimEndMs - 300L)) {
+                val updated = draft.clips.toMutableList()
+                val idx = draft.selectedClipIndex.coerceIn(0, updated.lastIndex)
+                updated[idx] = clip.copy(trimEndMs = positionMs)
+                commitDraft(draft.copy(clips = updated), true)
+                notify(trSync(isArabic, "تم قص المقطع عند موضع المؤشر.", "Trimmed tail at playhead."))
+            } else {
+                handleRemoveClip()
+            }
+        }
+    }
+
+    val updateSelectedClip: ((EditorClip) -> EditorClip) -> Unit = { transform ->
+        val clip = draft.selectedClip
+        if (clip != null) {
+            val nextClips = draft.clips.toMutableList()
+            val idx = draft.selectedClipIndex.coerceIn(0, nextClips.lastIndex)
+            nextClips[idx] = transform(clip)
+            commitDraft(draft.copy(clips = nextClips), true)
+        }
+    }
+
+    val addNewLayer: (LayerType) -> Unit = addLayer@{ type ->
+        val totalDur = draft.outputDurationMs.coerceAtLeast(4500L)
+        val start = currentTimelineMs.coerceIn(0L, (totalDur - 500L).coerceAtLeast(0L))
+        val end = (start + 4500L).coerceAtMost(totalDur)
+        val nextZ = (draft.layers.maxOfOrNull { it.zIndex } ?: 0) + 1
+        val count = draft.layers.count { it.type == type } + 1
+        val layer = when (type) {
+            LayerType.TEXT -> EditorLayer(
+                name = trSync(isArabic, "نص $count", "Text $count"),
+                type = LayerType.TEXT,
+                startMs = start,
+                endMs = end,
+                zIndex = nextZ,
+                text = draft.overlayText.ifBlank { trSync(isArabic, "نص جديد", "New Text") },
+                fontRef = draft.overlayFontRef ?: FontManager.refForLegacy(draft.overlayFont),
+                textColorHex = draft.overlayTextColorHex,
+                lineSpacing = draft.overlayLineSpacing
+            )
+            LayerType.LINE -> EditorLayer(
+                name = trSync(isArabic, "خط $count", "Line $count"),
+                type = LayerType.LINE,
+                startMs = start,
+                endMs = end,
+                zIndex = nextZ,
+                lineColorHex = 0xFFFFFFFFL,
+                lineThickness = 6f,
+                lineLength = 0.55f
+            )
+            LayerType.EFFECT -> EditorLayer(
+                name = trSync(isArabic, "تأثير $count", "Effect $count"),
+                type = LayerType.EFFECT,
+                startMs = start,
+                endMs = end,
+                zIndex = nextZ,
+                style = LayerEffectStyle(visualEffect = EditorEffect.VIGNETTE, effectIntensity = 0.6f)
+            )
+            LayerType.STICKER -> EditorLayer(
+                name = trSync(isArabic, "ملصق $count", "Sticker $count"),
+                type = LayerType.STICKER,
+                startMs = start,
+                endMs = end,
+                zIndex = nextZ,
+                stickerKey = "star"
+            )
+            LayerType.DRAWING -> EditorLayer(
+                name = trSync(isArabic, "رسم $count", "Drawing $count"),
+                type = LayerType.DRAWING,
+                startMs = start,
+                endMs = end,
+                zIndex = nextZ
+            )
+            LayerType.IMAGE -> return@addLayer
+            LayerType.VIDEO -> return@addLayer
+        }
+        commitDraft(
+            draft.copy(
+                layers = draft.layers + layer,
+                selectedLayerId = layer.id,
+                panel = EditorPanel.OVERLAYS
+            ),
+            true
+        )
+        if (type == LayerType.DRAWING) {
+            strokeRedoStack.clear()
+            drawingModeActive = true
+            player.pause()
+        }
+        scope.launch { listState.animateScrollToItem(if (exportJobs.isNotEmpty()) 3 else 2) }
+    }
+
+    val duplicateLayer: (EditorLayer) -> Unit = { source ->
+        val nextZ = (draft.layers.maxOfOrNull { it.zIndex } ?: 0) + 1
+        val copy = source.copy(
+            id = "lyr-${UUID.randomUUID().toString().take(8)}",
+            name = "${source.name} +",
+            zIndex = nextZ,
+            x = (source.x + 0.04f).coerceIn(0.05f, 0.95f),
+            y = (source.y + 0.04f).coerceIn(0.05f, 0.95f)
+        )
+        commitDraft(draft.copy(layers = draft.layers + copy, selectedLayerId = copy.id), true)
+        notify(trSync(isArabic, "تم تكرار الطبقة بنجاح.", "Layer duplicated."))
+    }
+
+    val duplicateClipAsLayer: () -> Unit = {
+        val clip = draft.selectedClip
+        if (clip != null) {
+            val totalDur = draft.outputDurationMs.coerceAtLeast(4500L)
+            val start = currentTimelineMs.coerceIn(0L, (totalDur - 500L).coerceAtLeast(0L))
+            val clipDur = clip.outputDurationMs.coerceAtLeast(500L)
+            val end = (start + clipDur).coerceAtMost(totalDur).coerceAtLeast(start + 500L)
+            val nextZ = (draft.layers.maxOfOrNull { it.zIndex } ?: 0) + 1
+            val layer = if (clip.isStillImage) {
+                EditorLayer(
+                    name = "${clip.name.substringBeforeLast('.').take(12)} (Layer)",
+                    type = LayerType.IMAGE,
+                    startMs = start,
+                    endMs = end,
+                    zIndex = nextZ,
+                    x = 0.54f,
+                    y = 0.46f,
+                    scale = 0.8f,
+                    mediaUri = clip.uriString
+                )
+            } else {
+                EditorLayer(
+                    name = "${clip.name.substringBeforeLast('.').take(12)} (Video)",
+                    type = LayerType.VIDEO,
+                    startMs = start,
+                    endMs = end,
+                    zIndex = nextZ,
+                    x = 0.54f,
+                    y = 0.46f,
+                    scale = 0.72f,
+                    mediaUri = clip.uriString,
+                    sourceStartMs = clip.safeTrimStartMs,
+                    sourceEndMs = clip.safeTrimEndMs,
+                    sourceDurationMs = clip.safeDurationMs,
+                    clipSpeed = clip.safeSpeed.toFloat(),
+                    muteVideoAudio = true
+                )
+            }
+            commitDraft(
+                draft.copy(
+                    layers = draft.layers + layer,
+                    selectedLayerId = layer.id,
+                    panel = EditorPanel.OVERLAYS
+                ),
+                true
+            )
+            notify(
+                if (clip.isStillImage) {
+                    trSync(isArabic, "تم تكرار الصورة كطبقة مستقلة.", "Image duplicated as independent layer.")
+                } else {
+                    trSync(isArabic, "تم تكرار المقطع كطبقة فيديو حقيقية (مع حفظ المصدر والقص والسرعة).", "Clip duplicated as a real video layer (preserving source, trim & speed).")
+                }
+            )
+            scope.launch { listState.animateScrollToItem(if (exportJobs.isNotEmpty()) 3 else 2) }
+        }
+    }
+
+    val updateLayer: (EditorLayer) -> Unit = { nextLayer ->
+        val nextLayers = draft.layers.map { if (it.id == nextLayer.id) nextLayer else it }
+        commitDraft(draft.copy(layers = nextLayers, selectedLayerId = nextLayer.id), false)
+    }
+
+    val moveLayerZOrder: (String, Int) -> Unit = { id, delta ->
+        val sorted = draft.layers.sortedBy { it.zIndex }.toMutableList()
+        val idx = sorted.indexOfFirst { it.id == id }
+        val target = (idx + delta).coerceIn(0, sorted.lastIndex)
+        if (idx >= 0 && target != idx) {
+            val item = sorted.removeAt(idx)
+            sorted.add(target, item)
+            val reindexed = sorted.mapIndexed { order, l -> l.copy(zIndex = order) }
+            commitDraft(draft.copy(layers = reindexed), true)
+        }
+    }
+
+    val selectPanelAndScroll: (EditorPanel) -> Unit = { panel ->
+        draft = draft.copy(panel = panel)
+        scope.launch { listState.animateScrollToItem(if (exportJobs.isNotEmpty()) 3 else 2) }
+    }
+
+    val toolbarActions = remember(draft, isArabic, isRecordingVoiceover, eyedropperActive) {
+        val sel = draft.selectedClip
+        when (draft.panel) {
+            EditorPanel.CLIPS -> listOf(
+                EditorToolbarAction("add_video", trSync(isArabic, "فيديو/صور", "Media"), VmIcons.VideoLibrary) {
+                    mediaGalleryPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                },
+                EditorToolbarAction("add_image", trSync(isArabic, "صورة", "Image"), VmIcons.Image) {
+                    addImagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
+                EditorToolbarAction("split", trSync(isArabic, "تقسيم", "Split"), VmIcons.Split, enabled = sel != null && !sel.isStillImage) { handleSplitClip() },
+                EditorToolbarAction("cut", trSync(isArabic, "قص", "Cut"), VmIcons.Cut, enabled = sel != null) { handleCutClip() },
+                EditorToolbarAction("duplicate", trSync(isArabic, "نسخ", "Duplicate"), VmIcons.Copy, enabled = sel != null && draft.clips.size < 12) { handleDuplicateClip() },
+                EditorToolbarAction("rotate", trSync(isArabic, "تدوير", "Rotate"), VmIcons.Rotate, enabled = sel != null) {
+                    updateSelectedClip { it.copy(rotationDegrees = (it.safeRotation + 90) % 360) }
+                },
+                EditorToolbarAction("flip_h", trSync(isArabic, "قلب", "Flip"), VmIcons.Flip, enabled = sel != null, active = sel?.flipHorizontal == true) {
+                    updateSelectedClip { it.copy(flipHorizontal = !it.flipHorizontal) }
+                },
+                EditorToolbarAction("freeze", trSync(isArabic, "تجميد", "Freeze"), VmIcons.Freeze, enabled = sel != null && !sel.isStillImage && draft.clips.size < 12) { handleFreezeFrame() },
+                EditorToolbarAction("reverse", trSync(isArabic, "عكس", "Reverse"), VmIcons.Replay, enabled = sel != null && !sel.isStillImage, active = sel?.reversed == true) { handleReverseClip() },
+                EditorToolbarAction("replace", trSync(isArabic, "استبدال", "Replace"), VmIcons.Swap, enabled = sel != null) {
+                    replaceMediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                },
+                EditorToolbarAction("delete", trSync(isArabic, "حذف", "Delete"), VmIcons.Delete, enabled = sel != null) { handleRemoveClip() }
+            )
+            EditorPanel.AUDIO -> listOf(
+                EditorToolbarAction("add_track", trSync(isArabic, "إضافة صوت", "Add Track"), VmIcons.MusicNote) { musicPicker.launch(arrayOf("audio/*")) },
+                EditorToolbarAction("voiceover", if (isRecordingVoiceover) trSync(isArabic, "إيقاف", "Stop") else trSync(isArabic, "تسجيل", "Record"), if (isRecordingVoiceover) VmIcons.Stop else VmIcons.Mic, active = isRecordingVoiceover) { toggleVoiceoverRecording() },
+                EditorToolbarAction("extract", trSync(isArabic, "استخراج", "Extract"), VmIcons.AudioWave, enabled = sel != null && !sel.isStillImage) { startExtractAudio() },
+                EditorToolbarAction("mute", trSync(isArabic, "كتم", "Mute"), if (draft.muteOriginal) VmIcons.VolumeOff else VmIcons.VolumeOn, active = draft.muteOriginal) {
+                    commitDraft(draft.copy(muteOriginal = !draft.muteOriginal), true)
+                },
+                EditorToolbarAction("noise", trSync(isArabic, "تقليل ضوضاء", "Denoise"), VmIcons.Customize, active = draft.noiseReductionMode != NoiseReductionMode.OFF) {
+                    val nextMode = when (draft.noiseReductionMode) {
+                        NoiseReductionMode.OFF -> NoiseReductionMode.SPECTRAL_DENOISE
+                        NoiseReductionMode.BASIC_GATE -> NoiseReductionMode.SPECTRAL_DENOISE
+                        NoiseReductionMode.SPECTRAL_DENOISE -> NoiseReductionMode.OFF
+                    }
+                    commitDraft(
+                        draft.copy(
+                            noiseReductionMode = nextMode,
+                            noiseReduction = nextMode != NoiseReductionMode.OFF
+                        ),
+                        true
+                    )
+                },
+                EditorToolbarAction("ducking", trSync(isArabic, "خفض تلقائي", "Ducking"), VmIcons.AudioFile, active = draft.audioDucking) {
+                    commitDraft(draft.copy(audioDucking = !draft.audioDucking), true)
+                }
+            )
+            EditorPanel.TEXT -> listOf(
+                EditorToolbarAction("title_tab", trSync(isArabic, "عنوان وخطوط", "Title & Fonts"), VmIcons.Text, active = textSubTab == 0) {
+                    textSubTab = 0
+                    selectPanelAndScroll(EditorPanel.TEXT)
+                },
+                EditorToolbarAction("fonts_lib", trSync(isArabic, "مكتبة الخطوط", "Fonts"), VmIcons.Font) {
+                    fontLibraryTargetLayerId = null
+                    showFontLibrarySheet = true
+                },
+                EditorToolbarAction("add_text_layer", trSync(isArabic, "طبقة نص", "+ Text Layer"), VmIcons.Add) {
+                    addNewLayer(LayerType.TEXT)
+                },
+                EditorToolbarAction("srt_tab", trSync(isArabic, "ترجمة", "Subtitles"), VmIcons.Subtitles, active = textSubTab == 1) {
+                    textSubTab = 1
+                    selectPanelAndScroll(EditorPanel.TEXT)
+                },
+                EditorToolbarAction("import_srt", trSync(isArabic, "استيراد SRT", "Import SRT"), VmIcons.Upload) { srtImportLauncher.launch(arrayOf("*/*")) },
+                EditorToolbarAction("export_srt", trSync(isArabic, "تصدير SRT", "Export SRT"), VmIcons.Export, enabled = draft.captions.isNotEmpty()) {
+                    val base = draft.name.ifBlank { "videomix" }.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+                    srtExportLauncher.launch("${base}_subtitles.srt")
+                },
+                EditorToolbarAction("shadow", trSync(isArabic, "ظل", "Shadow"), VmIcons.Sparkle, active = draft.overlayTextShadow) {
+                    commitDraft(draft.copy(overlayTextShadow = !draft.overlayTextShadow), true)
+                }
+            )
+            EditorPanel.ANIMATION -> listOf(
+                EditorToolbarAction("zoom_in", trSync(isArabic, "تقريب", "Zoom In"), VmIcons.ZoomIn, active = sel?.motionPreset == MotionPreset.KEN_BURNS_IN, enabled = sel != null) {
+                    updateSelectedClip { it.copy(motionPreset = MotionPreset.KEN_BURNS_IN) }
+                },
+                EditorToolbarAction("zoom_out", trSync(isArabic, "إبعاد", "Zoom Out"), VmIcons.ZoomOut, active = sel?.motionPreset == MotionPreset.KEN_BURNS_OUT, enabled = sel != null) {
+                    updateSelectedClip { it.copy(motionPreset = MotionPreset.KEN_BURNS_OUT) }
+                },
+                EditorToolbarAction("pan_left", trSync(isArabic, "تحريك يسار", "Pan L"), VmIcons.Back, active = sel?.motionPreset == MotionPreset.PAN_LEFT, enabled = sel != null) {
+                    updateSelectedClip { it.copy(motionPreset = MotionPreset.PAN_LEFT) }
+                },
+                EditorToolbarAction("pan_right", trSync(isArabic, "تحريك يمين", "Pan R"), VmIcons.Forward, active = sel?.motionPreset == MotionPreset.PAN_RIGHT, enabled = sel != null) {
+                    updateSelectedClip { it.copy(motionPreset = MotionPreset.PAN_RIGHT) }
+                },
+                EditorToolbarAction("bounce", trSync(isArabic, "ارتداد", "Bounce"), VmIcons.Bolt, active = sel?.motionPreset == MotionPreset.BOUNCE_POP, enabled = sel != null) {
+                    updateSelectedClip { it.copy(motionPreset = MotionPreset.BOUNCE_POP) }
+                },
+                EditorToolbarAction("shake", trSync(isArabic, "اهتزاز", "Shake"), VmIcons.Warning, active = sel?.motionPreset == MotionPreset.CAMERA_SHAKE, enabled = sel != null) {
+                    updateSelectedClip { it.copy(motionPreset = MotionPreset.CAMERA_SHAKE) }
+                },
+                EditorToolbarAction("typewriter", trSync(isArabic, "آلة كاتبة", "Typewriter"), VmIcons.Text, active = draft.overlayAnimation == OverlayAnimation.TYPEWRITER) {
+                    commitDraft(draft.copy(overlayAnimation = OverlayAnimation.TYPEWRITER), true)
+                }
+            )
+            EditorPanel.CHROMA_KEY -> listOf(
+                EditorToolbarAction("green", trSync(isArabic, "خضراء", "Green"), VmIcons.Check, enabled = sel != null && !sel.isStillImage, active = sel?.chromaKey?.enabled == true && sel.chromaKey.keyColorHex == 0xFF00C853L) {
+                    updateSelectedClip { it.copy(chromaKey = it.chromaKey.copy(enabled = true, keyColorHex = 0xFF00C853L)) }
+                },
+                EditorToolbarAction("blue", trSync(isArabic, "زرقاء", "Blue"), VmIcons.Check, enabled = sel != null && !sel.isStillImage, active = sel?.chromaKey?.enabled == true && sel.chromaKey.keyColorHex == 0xFF0070F3L) {
+                    updateSelectedClip { it.copy(chromaKey = it.chromaKey.copy(enabled = true, keyColorHex = 0xFF0070F3L)) }
+                },
+                EditorToolbarAction("eyedropper", trSync(isArabic, "القطّارة", "Eyedropper"), VmIcons.Eyedropper, enabled = sel != null && !sel.isStillImage, active = eyedropperActive) {
+                    eyedropperActive = !eyedropperActive
+                    if (eyedropperActive) player.pause()
+                },
+                EditorToolbarAction("chroma_bg", trSync(isArabic, "خلفية", "BG Image"), VmIcons.Image, enabled = sel != null && !sel.isStillImage) {
+                    chromaBgPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
+                EditorToolbarAction("render_ck", trSync(isArabic, "معاينة", "Render"), VmIcons.PlayCircle, enabled = sel != null && !previewBusy) { startRenderPreview() }
+            )
+            EditorPanel.COLOR -> listOf(
+                EditorToolbarAction("reset", trSync(isArabic, "أصلي", "Original"), VmIcons.Replay, active = draft.color == ColorAdjustments()) {
+                    commitDraft(draft.copy(color = ColorAdjustments()), true)
+                },
+                EditorToolbarAction("cinema", trSync(isArabic, "سينمائي", "Cinematic"), VmIcons.Studio) {
+                    commitDraft(draft.copy(color = ColorAdjustments(contrast = 1.12, saturation = 0.88, exposure = -0.05, temperature = -0.08, highlights = -0.08, shadows = 0.12)), true)
+                },
+                EditorToolbarAction("warm", trSync(isArabic, "دافئ", "Warm"), VmIcons.Sun) {
+                    commitDraft(draft.copy(color = ColorAdjustments(contrast = 1.04, saturation = 1.08, exposure = 0.08, temperature = 0.42, tint = 0.08)), true)
+                },
+                EditorToolbarAction("bw", trSync(isArabic, "أبيض وأسود", "B&W"), VmIcons.Palette) {
+                    commitDraft(draft.copy(color = ColorAdjustments(contrast = 1.15, saturation = 0.0)), true)
+                },
+                EditorToolbarAction("render_col", trSync(isArabic, "معاينة", "Render"), VmIcons.PlayCircle, enabled = sel != null && !previewBusy) { startRenderPreview() }
+            )
+            EditorPanel.EFFECTS -> listOf(
+                EditorToolbarAction("add_fx_layer", trSync(isArabic, "طبقة تأثير", "+ FX Layer"), VmIcons.MagicFx) { addNewLayer(LayerType.EFFECT) },
+                EditorToolbarAction("trans", trSync(isArabic, "انتقال", "Transitions"), VmIcons.Swap) { selectPanelAndScroll(EditorPanel.EFFECTS) },
+                EditorToolbarAction("blur", trSync(isArabic, "تمويه", "Blur"), VmIcons.Blur) { selectPanelAndScroll(EditorPanel.EFFECTS) },
+                EditorToolbarAction("render_fx", trSync(isArabic, "معاينة", "Render"), VmIcons.PlayCircle, enabled = sel != null && !previewBusy) { startRenderPreview() }
+            )
+            EditorPanel.OVERLAYS -> listOf(
+                EditorToolbarAction("add_layer_menu", trSync(isArabic, "إضافة طبقة", "Add Layer"), VmIcons.Add) { showAddLayerSheet = true },
+                EditorToolbarAction("add_line", trSync(isArabic, "خط", "Line"), VmIcons.Line) { addNewLayer(LayerType.LINE) },
+                EditorToolbarAction("draw", trSync(isArabic, "رسم حر", "Draw"), VmIcons.Brush, active = drawingModeActive) { addNewLayer(LayerType.DRAWING) },
+                EditorToolbarAction("sticker_layer", trSync(isArabic, "ملصق", "Sticker"), VmIcons.Sticker) { addNewLayer(LayerType.STICKER) },
+                EditorToolbarAction("pip", trSync(isArabic, "صورة / شعار", "Image / Logo"), VmIcons.Image) {
+                    imageOverlayPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
+                EditorToolbarAction("dup_as_layer", trSync(isArabic, "تكرار كطبقة", "Dup as Layer"), VmIcons.Copy, enabled = sel != null) { duplicateClipAsLayer() },
+                EditorToolbarAction("fit_fill", if (draft.imageDisplayMode == ImageDisplayMode.AUTO) trSync(isArabic, "ملء الإطار", "Fill") else trSync(isArabic, "تلقائي", "Auto Fit"), VmIcons.AspectRatio, active = draft.imageDisplayMode == ImageDisplayMode.FILL) {
+                    val next = if (draft.imageDisplayMode == ImageDisplayMode.AUTO) ImageDisplayMode.FILL else ImageDisplayMode.AUTO
+                    commitDraft(draft.copy(imageDisplayMode = next), true)
+                }
+            )
+        }
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         contentWindowInsets = WindowInsets.safeDrawing,
         bottomBar = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface)
-                    .navigationBarsPadding()
-            ) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = VmSpacing.sm, vertical = VmSpacing.xxs),
-                    horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
-                ) {
-                    items(EditorPanel.entries) { panel ->
-                        VmChip(
-                            label = panel.localizedLabel(isArabic),
-                            selected = draft.panel == panel,
-                            enabled = !exporting,
-                            icon = VmIcons.forPanel(panel),
-                            onClick = {
-                                draft = draft.copy(panel = panel)
-                                scope.launch { listState.animateScrollToItem(2) }
-                            }
-                        )
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = VmSpacing.md, end = VmSpacing.md, top = VmSpacing.xxs, bottom = VmSpacing.sm)
-                ) {
-                    if (exporting || previewBusy) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (exporting || previewBusy) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surface)
+                            .padding(horizontal = VmSpacing.md, vertical = VmSpacing.xs)
+                    ) {
                         VmLoadingCard(
                             title = busyLabel,
                             progress = progress,
@@ -784,30 +1498,15 @@ fun FullEditorScreen(
                                 activeJob?.cancel()
                             }
                         )
-                    } else {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(VmSpacing.sm)
-                        ) {
-                            FilledTonalIconButton(
-                                onClick = { showSaveDialog = true },
-                                enabled = draft.clips.isNotEmpty(),
-                                modifier = Modifier.testTag("full_editor_save_button")
-                            ) {
-                                Icon(VmIcons.Save, contentDescription = tr("حفظ المشروع", "Save project"))
-                            }
-                            VmButton(
-                                label = tr("تصدير الفيديو", "Export video"),
-                                icon = VmIcons.Export,
-                                enabled = draft.clips.isNotEmpty(),
-                                onClick = startExport,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("full_editor_export_button")
-                            )
-                        }
                     }
                 }
+                EditorBottomToolbar(
+                    selectedPanel = draft.panel,
+                    actions = toolbarActions,
+                    enabled = !exporting,
+                    onSelectPanel = selectPanelAndScroll,
+                    onAddLayerClick = { showAddLayerSheet = true }
+                )
             }
         }
     ) { innerPadding ->
@@ -829,18 +1528,19 @@ fun FullEditorScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = draft.name.ifBlank { tr("محرر الفيديو", "Video editor") },
-                            style = MaterialTheme.typography.titleLarge,
+                            style = MaterialTheme.typography.titleMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = if (draft.clips.isEmpty()) {
-                                tr("استوديو التحرير متعدد المسارات", "Multi-track editing studio")
+                                "${draft.canvasRatio.localizedLabel(isArabic)} · ${tr("مشروع فارغ", "Empty project")}"
                             } else {
                                 "${draft.clips.size} ${tr("مقاطع", "clips")} · ${formatDuration(draft.outputDurationMs)}"
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
                         )
                     }
                     IconButton(
@@ -866,6 +1566,20 @@ fun FullEditorScreen(
                         enabled = redoStack.isNotEmpty() && !exporting && !previewBusy
                     ) {
                         Icon(VmIcons.Redo, contentDescription = tr("إعادة", "Redo"))
+                    }
+                    IconButton(
+                        onClick = { showSaveDialog = true },
+                        enabled = draft.clips.isNotEmpty() && !exporting && !previewBusy,
+                        modifier = Modifier.testTag("full_editor_save_button")
+                    ) {
+                        Icon(VmIcons.Save, contentDescription = tr("حفظ المشروع", "Save project"))
+                    }
+                    FilledTonalIconButton(
+                        onClick = startExport,
+                        enabled = draft.clips.isNotEmpty() && !exporting && !previewBusy,
+                        modifier = Modifier.testTag("full_editor_export_button")
+                    ) {
+                        Icon(VmIcons.Export, contentDescription = tr("تصدير الفيديو", "Export video"))
                     }
                     Box {
                         IconButton(onClick = { showOptionsMenu = true }) {
@@ -971,6 +1685,32 @@ fun FullEditorScreen(
                                         notify(trSync(isArabic, "تعذر قراءة بكسل الإطار.", "Could not sample frame pixel."))
                                     }
                                 }
+                            },
+                            importedFonts = importedFonts,
+                            drawingModeActive = drawingModeActive,
+                            activeBrushStyle = activeBrushStyle,
+                            activeBrushColorHex = activeBrushColorHex,
+                            activeBrushSize = activeBrushSize,
+                            activeBrushOpacity = activeBrushOpacity,
+                            activeEraser = activeEraser,
+                            onSelectLayer = { id ->
+                                draft = draft.copy(selectedLayerId = id, panel = EditorPanel.OVERLAYS)
+                            },
+                            onMoveLayer = { id, nx, ny ->
+                                val nextLayers = draft.layers.map {
+                                    if (it.id == id && !it.locked) it.copy(x = nx, y = ny) else it
+                                }
+                                commitDraft(draft.copy(layers = nextLayers, selectedLayerId = id), false)
+                            },
+                            onCommitStroke = { stroke ->
+                                val target = draft.selectedLayer?.takeIf { it.type == LayerType.DRAWING }
+                                    ?: draft.layers.lastOrNull { it.type == LayerType.DRAWING }
+                                if (target != null) {
+                                    strokeRedoStack.clear()
+                                    val updated = target.copy(strokes = target.strokes + stroke)
+                                    val nextLayers = draft.layers.map { if (it.id == target.id) updated else it }
+                                    commitDraft(draft.copy(layers = nextLayers, selectedLayerId = target.id), true)
+                                }
                             }
                         )
                     }
@@ -1023,8 +1763,16 @@ fun FullEditorScreen(
                                     true
                                 )
                             },
-                            onAddVideo = { videoPicker.launch(arrayOf("video/*")) },
-                            onEditTransition = { boundary -> transitionBoundaryIndex = boundary }
+                            onAddVideo = {
+                                mediaGalleryPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                )
+                            },
+                            onEditTransition = { boundary -> transitionBoundaryIndex = boundary },
+                            onSelectLayer = { layerId ->
+                                draft = draft.copy(selectedLayerId = layerId, panel = EditorPanel.OVERLAYS)
+                                scope.launch { listState.animateScrollToItem(if (exportJobs.isNotEmpty()) 3 else 2) }
+                            }
                         )
                     }
 
@@ -1035,10 +1783,25 @@ fun FullEditorScreen(
                             currentClipOffsetMs = currentClipOffsetMs,
                             isRecordingVoiceover = isRecordingVoiceover,
                             voiceoverElapsedMs = voiceoverElapsedMs,
+                            textSubTab = textSubTab,
                             onDraftChange = { commitDraft(it, true) },
                             onSeekTimeline = seekToTimelineMs,
                             onSeekToClipMs = seekToClipOffsetMs,
-                            onPickVideo = { videoPicker.launch(arrayOf("video/*")) },
+                            onPickVideo = {
+                                mediaGalleryPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                )
+                            },
+                            onPickImageClip = {
+                                addImagePicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            onReplaceClipMedia = {
+                                replaceMediaPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                )
+                            },
                             onMoveClip = { delta ->
                                 val idx = draft.selectedClipIndex
                                 val target = idx + delta
@@ -1054,71 +1817,12 @@ fun FullEditorScreen(
                                     )
                                 }
                             },
-                            onSplitClip = {
-                                val clip = draft.selectedClip ?: return@EditorSettingsPanel
-                                if (clip.selectedDurationMs < 500L || draft.clips.size >= 12) {
-                                    notify(
-                                        trSync(
-                                            isArabic,
-                                            "يحتاج التقسيم إلى مقطع أطول من نصف ثانية ومساحة لمسار إضافي.",
-                                            "Splitting needs a clip longer than 0.5 seconds and one free slot."
-                                        )
-                                    )
-                                } else {
-                                    val playheadSplit = positionMs
-                                        .takeIf { it in (clip.safeTrimStartMs + 250L)..(clip.safeTrimEndMs - 250L) }
-                                    val splitPoint = playheadSplit ?: (clip.safeTrimStartMs + clip.selectedDurationMs / 2L)
-                                    val left = clip.copy(trimEndMs = splitPoint)
-                                    val right = clip.copy(
-                                        id = "clip-${UUID.randomUUID().toString().take(8)}",
-                                        trimStartMs = splitPoint
-                                    )
-                                    val nextId = draft.clips.getOrNull(draft.selectedClipIndex + 1)?.id
-                                    val nextClips = draft.clips.toMutableList()
-                                    nextClips[draft.selectedClipIndex] = left
-                                    nextClips.add(draft.selectedClipIndex + 1, right)
-                                    val updatedOverrides = draft.transitionOverridesAfterSplit(clip.id, right.id, nextId)
-                                    commitDraft(
-                                        draft.copy(
-                                            clips = nextClips,
-                                            selectedClipIndex = draft.selectedClipIndex + 1,
-                                            transitionOverrides = draft.copy(transitionOverrides = updatedOverrides)
-                                                .retainAdjacentTransitionOverrides(nextClips)
-                                        ),
-                                        true
-                                    )
-                                }
-                            },
-                            onDuplicateClip = {
-                                val clip = draft.selectedClip ?: return@EditorSettingsPanel
-                                if (draft.clips.size >= 12) {
-                                    notify(trSync(isArabic, "وصلت إلى الحد الأقصى: 12 مقطعًا.", "Maximum 12 clips reached."))
-                                } else {
-                                    val copy = clip.copy(id = "clip-${UUID.randomUUID().toString().take(8)}")
-                                    val nextClips = draft.clips.toMutableList()
-                                    val insertIdx = (draft.selectedClipIndex + 1).coerceAtMost(nextClips.size)
-                                    nextClips.add(insertIdx, copy)
-                                    commitDraft(draft.copy(clips = nextClips, selectedClipIndex = insertIdx), true)
-                                }
-                            },
+                            onSplitClip = handleSplitClip,
+                            onCutClip = handleCutClip,
+                            onDuplicateClip = handleDuplicateClip,
                             onFreezeFrame = handleFreezeFrame,
                             onReverseClip = handleReverseClip,
-                            onRemoveClip = {
-                                if (draft.clips.isNotEmpty()) {
-                                    val next = draft.clips.toMutableList().apply {
-                                        removeAt(draft.selectedClipIndex.coerceIn(0, lastIndex))
-                                    }
-                                    val nextIdx = if (next.isEmpty()) 0 else draft.selectedClipIndex.coerceIn(0, next.lastIndex)
-                                    commitDraft(
-                                        draft.copy(
-                                            clips = next,
-                                            selectedClipIndex = nextIdx,
-                                            transitionOverrides = draft.retainAdjacentTransitionOverrides(next)
-                                        ),
-                                        true
-                                    )
-                                }
-                            },
+                            onRemoveClip = handleRemoveClip,
                             onPickMusic = { musicPicker.launch(arrayOf("audio/*")) },
                             onPickOverlayImage = {
                                 imageOverlayPicker.launch(
@@ -1128,6 +1832,16 @@ fun FullEditorScreen(
                             onPickChromaBgImage = {
                                 chromaBgPicker.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            onPickChromaBgVideo = {
+                                chromaBgVideoPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                )
+                            },
+                            onImportAnimatedSticker = {
+                                animatedStickerImportLauncher.launch(
+                                    arrayOf("image/gif", "application/json", "text/plain", "application/octet-stream", "*/*")
                                 )
                             },
                             eyedropperActive = eyedropperActive,
@@ -1144,7 +1858,66 @@ fun FullEditorScreen(
                             },
                             onToggleVoiceoverRecording = toggleVoiceoverRecording,
                             onExtractAudio = startExtractAudio,
-                            onRefreshPreview = startRenderPreview
+                            onRefreshPreview = startRenderPreview,
+                            importedFonts = importedFonts,
+                            onOpenFontLibrary = {
+                                fontLibraryTargetLayerId = null
+                                showFontLibrarySheet = true
+                            },
+                            onOpenFontLibraryForLayer = { layer ->
+                                fontLibraryTargetLayerId = layer.id
+                                showFontLibrarySheet = true
+                            },
+                            onAddTextLayer = { addNewLayer(LayerType.TEXT) },
+                            onOpenAddLayer = { showAddLayerSheet = true },
+                            onSelectLayer = { id -> draft = draft.copy(selectedLayerId = id) },
+                            onUpdateLayer = updateLayer,
+                            onDuplicateLayer = duplicateLayer,
+                            onDeleteLayer = { id ->
+                                val next = draft.layers.filterNot { it.id == id }
+                                if (draft.selectedLayer?.id == id) drawingModeActive = false
+                                commitDraft(
+                                    draft.copy(layers = next, selectedLayerId = next.lastOrNull()?.id),
+                                    true
+                                )
+                            },
+                            onMoveLayerZOrder = moveLayerZOrder,
+                            drawingModeActive = drawingModeActive,
+                            activeBrushStyle = activeBrushStyle,
+                            activeBrushColorHex = activeBrushColorHex,
+                            activeBrushSize = activeBrushSize,
+                            activeBrushOpacity = activeBrushOpacity,
+                            activeEraser = activeEraser,
+                            canUndoStroke = draft.selectedLayer?.type == LayerType.DRAWING && draft.selectedLayer!!.strokes.isNotEmpty(),
+                            canRedoStroke = draft.selectedLayer?.type == LayerType.DRAWING && strokeRedoStack.isNotEmpty(),
+                            onToggleDrawingMode = { active ->
+                                drawingModeActive = active
+                                if (active) player.pause()
+                            },
+                            onChangeBrushStyle = { activeBrushStyle = it },
+                            onChangeBrushColor = { activeBrushColorHex = it },
+                            onChangeBrushSize = { activeBrushSize = it },
+                            onChangeBrushOpacity = { activeBrushOpacity = it },
+                            onChangeEraser = { activeEraser = it },
+                            onUndoStroke = {
+                                val target = draft.selectedLayer?.takeIf { it.type == LayerType.DRAWING } ?: return@EditorSettingsPanel
+                                if (target.strokes.isNotEmpty()) {
+                                    strokeRedoStack.add(target.strokes.last())
+                                    updateLayer(target.copy(strokes = target.strokes.dropLast(1)))
+                                }
+                            },
+                            onRedoStroke = {
+                                val target = draft.selectedLayer?.takeIf { it.type == LayerType.DRAWING } ?: return@EditorSettingsPanel
+                                if (strokeRedoStack.isNotEmpty()) {
+                                    val restored = strokeRedoStack.removeAt(strokeRedoStack.lastIndex)
+                                    updateLayer(target.copy(strokes = target.strokes + restored))
+                                }
+                            },
+                            onClearStrokes = {
+                                val target = draft.selectedLayer?.takeIf { it.type == LayerType.DRAWING } ?: return@EditorSettingsPanel
+                                strokeRedoStack.clear()
+                                updateLayer(target.copy(strokes = emptyList()))
+                            }
                         )
                     }
 
@@ -1175,6 +1948,9 @@ fun FullEditorScreen(
                 redoStack.clear()
                 draft = configuredDraft
                 invalidatePreview()
+                mediaGalleryPicker.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                )
             }
         )
     }
@@ -1364,6 +2140,76 @@ fun FullEditorScreen(
             confirmButton = {
                 VmButton(label = tr("تم", "Done"), compact = true, onClick = { exportSuccess = null })
             }
+        )
+    }
+
+    if (showAddLayerSheet) {
+        EditorAddLayerSheet(
+            canDuplicateClipAsLayer = draft.selectedClip != null,
+            onDismiss = { showAddLayerSheet = false },
+            onAddTextLayer = { addNewLayer(LayerType.TEXT) },
+            onAddLineLayer = { addNewLayer(LayerType.LINE) },
+            onAddImageLayer = {
+                layerImagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+            onAddVideoLayer = {
+                layerVideoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+            },
+            onAddEffectLayer = { addNewLayer(LayerType.EFFECT) },
+            onAddDrawingLayer = { addNewLayer(LayerType.DRAWING) },
+            onAddStickerLayer = { addNewLayer(LayerType.STICKER) },
+            onDuplicateAsLayer = duplicateClipAsLayer
+        )
+    }
+
+    if (showFontLibrarySheet) {
+        val targetLayer = fontLibraryTargetLayerId?.let { id -> draft.layers.firstOrNull { it.id == id } }
+        val activeRef = targetLayer?.fontRef
+            ?: draft.overlayFontRef
+            ?: FontManager.refForLegacy(draft.overlayFont)
+        val previewSample = targetLayer?.text?.takeIf { it.isNotBlank() }
+            ?: draft.overlayText.takeIf { it.isNotBlank() }
+            ?: ""
+        EditorFontLibrarySheet(
+            selectedFontRef = activeRef,
+            sampleText = previewSample,
+            importedFonts = importedFonts,
+            onSelectFont = { chosenRef ->
+                if (targetLayer != null) {
+                    val nextLayers = draft.layers.map {
+                        if (it.id == targetLayer.id) it.copy(fontRef = chosenRef) else it
+                    }
+                    commitDraft(draft.copy(layers = nextLayers), true)
+                } else {
+                    commitDraft(draft.copy(overlayFontRef = chosenRef), true)
+                }
+            },
+            onImportFontClick = {
+                fontImportLauncher.launch(
+                    arrayOf(
+                        "font/ttf",
+                        "font/otf",
+                        "application/x-font-ttf",
+                        "application/x-font-opentype",
+                        "application/octet-stream",
+                        "*/*"
+                    )
+                )
+            },
+            onRenameImportedFont = { rec, newName ->
+                val updated = importedFonts.map { if (it.id == rec.id) it.copy(displayName = newName) else it }
+                importedFonts = updated
+                prefs.saveImportedFonts(updated)
+                notify(trSync(isArabic, "تمت إعادة تسمية الخط.", "Font renamed."))
+            },
+            onDeleteImportedFont = { rec ->
+                FontManager.deleteImportedFont(context, rec)
+                val updated = importedFonts.filterNot { it.id == rec.id }
+                importedFonts = updated
+                prefs.saveImportedFonts(updated)
+                notify(trSync(isArabic, "تم حذف الخط المحلي.", "Imported font removed."))
+            },
+            onDismiss = { showFontLibrarySheet = false }
         )
     }
 }

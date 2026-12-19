@@ -63,6 +63,7 @@ import com.example.videomix.data.OverlayRenderer
 import com.example.videomix.domain.AudioTrackItem
 import com.example.videomix.domain.EditorClip
 import com.example.videomix.domain.EditorDraft
+import com.example.videomix.domain.LayerType
 import com.example.videomix.domain.SpeedRampPreset
 import com.example.videomix.domain.formatDuration
 import com.example.videomix.ui.designsystem.VmIcons
@@ -91,7 +92,8 @@ fun EditorTimeline(
     onAudioTrackOffsetChange: (trackId: String, offsetMs: Long) -> Unit,
     onToggleAudioTrackMute: (trackId: String) -> Unit,
     onAddVideo: () -> Unit,
-    onEditTransition: (Int) -> Unit
+    onEditTransition: (Int) -> Unit,
+    onSelectLayer: (String) -> Unit = {}
 ) {
     val selected = draft.selectedClip
     val vmColors = VideoMixTheme.colors
@@ -340,6 +342,79 @@ fun EditorTimeline(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                    }
+                                }
+                            }
+
+                            // Track 3b+: Independent Layer Tracks (Line, Image, Sticker, Drawing, Effect, Text Layers)
+                            draft.layers.sortedByDescending { it.zIndex }.forEach { layer ->
+                                val lStart = layer.startMs.coerceIn(0L, totalMs)
+                                val lEnd = layer.endMs.coerceIn(lStart + 100L, totalMs)
+                                val startDp = ((lStart / 1000f) * pixelsPerSecDp.value).dp
+                                val wDp = (((lEnd - lStart).coerceAtLeast(350L) / 1000f) * pixelsPerSecDp.value).dp
+                                val isSelected = layer.id == draft.selectedLayerId
+                                val accent = when (layer.type) {
+                                    LayerType.TEXT -> Color(0xFF38BDF8)
+                                    LayerType.IMAGE -> vmColors.accentTeal
+                                    LayerType.VIDEO -> Color(0xFF6366F1)
+                                    LayerType.STICKER -> Color(0xFFFFB703)
+                                    LayerType.LINE -> vmColors.accentPrimary
+                                    LayerType.DRAWING -> vmColors.accentRose
+                                    LayerType.EFFECT -> vmColors.accentAmber
+                                }
+                                val layerIcon = when (layer.type) {
+                                    LayerType.TEXT -> VmIcons.Text
+                                    LayerType.IMAGE -> VmIcons.Image
+                                    LayerType.VIDEO -> VmIcons.VideoLibrary
+                                    LayerType.STICKER -> VmIcons.forSticker(layer.stickerKey)
+                                    LayerType.LINE -> VmIcons.Line
+                                    LayerType.DRAWING -> VmIcons.Brush
+                                    LayerType.EFFECT -> VmIcons.MagicFx
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(26.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(accent.copy(alpha = 0.08f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .offset(x = startDp)
+                                            .width(wDp)
+                                            .fillMaxHeight()
+                                            .padding(vertical = 2.dp)
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(accent.copy(alpha = if (layer.visible) (if (isSelected) 0.92f else 0.58f) else 0.22f))
+                                            .border(
+                                                width = if (isSelected) 1.5.dp else 0.dp,
+                                                color = if (isSelected) Color.White else Color.Transparent,
+                                                shape = RoundedCornerShape(5.dp)
+                                            )
+                                            .clickable {
+                                                onSelectLayer(layer.id)
+                                                onSeekTimeline(lStart)
+                                            }
+                                            .padding(horizontal = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(layerIcon, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                                        Text(
+                                            text = layer.name,
+                                            fontSize = 10.sp,
+                                            color = Color.White,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (layer.locked) {
+                                            Icon(VmIcons.Lock, contentDescription = null, tint = Color.White, modifier = Modifier.size(10.dp))
+                                        }
+                                        if (!layer.visible) {
+                                            Icon(VmIcons.Hidden, contentDescription = null, tint = Color.White, modifier = Modifier.size(10.dp))
+                                        }
                                     }
                                 }
                             }

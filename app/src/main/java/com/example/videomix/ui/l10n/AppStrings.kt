@@ -67,16 +67,13 @@ fun VoiceEffect.localizedLabel(isArabic: Boolean): String = when (this) {
 
 fun EditorPanel.localizedLabel(isArabic: Boolean): String = when (this) {
     EditorPanel.CLIPS -> trSync(isArabic, "المقاطع", "Clips")
-    EditorPanel.TRANSFORM -> trSync(isArabic, "قص وتدوير", "Transform")
-    EditorPanel.KEYFRAMES -> trSync(isArabic, "الإطارات", "Keyframes")
-    EditorPanel.COLOR -> trSync(isArabic, "ألوان", "Color")
-    EditorPanel.BLUR -> trSync(isArabic, "تمويه", "Blur")
-    EditorPanel.EFFECTS -> trSync(isArabic, "تأثيرات", "Effects")
-    EditorPanel.TRANSITIONS -> trSync(isArabic, "انتقالات", "Transitions")
-    EditorPanel.AUDIO -> trSync(isArabic, "صوت", "Audio")
-    EditorPanel.OVERLAYS -> trSync(isArabic, "طبقات ونص", "Overlays")
-    EditorPanel.CAPTIONS -> trSync(isArabic, "ترجمة", "Captions")
-    EditorPanel.EXPORT -> trSync(isArabic, "تصدير", "Export")
+    EditorPanel.AUDIO -> trSync(isArabic, "الصوت", "Audio")
+    EditorPanel.TEXT -> trSync(isArabic, "النصوص", "Text")
+    EditorPanel.ANIMATION -> trSync(isArabic, "الحركة", "Animate")
+    EditorPanel.CHROMA_KEY -> trSync(isArabic, "الكروما", "Chroma")
+    EditorPanel.COLOR -> trSync(isArabic, "الألوان", "Color")
+    EditorPanel.EFFECTS -> trSync(isArabic, "التأثيرات", "Effects")
+    EditorPanel.OVERLAYS -> trSync(isArabic, "الطبقات", "Layers")
 }
 
 fun CaptionAnimation.localizedLabel(isArabic: Boolean): String = when (this) {
@@ -128,6 +125,19 @@ fun com.example.videomix.domain.OverlayAnimation.localizedLabel(isArabic: Boolea
     com.example.videomix.domain.OverlayAnimation.BOUNCE -> trSync(isArabic, "ارتداد", "Bounce")
     com.example.videomix.domain.OverlayAnimation.TYPEWRITER -> trSync(isArabic, "آلة كاتبة", "Typewriter")
     com.example.videomix.domain.OverlayAnimation.SPIN_IN -> trSync(isArabic, "دوران", "Spin in")
+}
+
+fun com.example.videomix.domain.OverlayExitAnimation.localizedLabel(isArabic: Boolean): String = when (this) {
+    com.example.videomix.domain.OverlayExitAnimation.NONE -> trSync(isArabic, "بدون", "None")
+    com.example.videomix.domain.OverlayExitAnimation.FADE_OUT -> trSync(isArabic, "تلاشي خروج", "Fade out")
+    com.example.videomix.domain.OverlayExitAnimation.SLIDE_DOWN -> trSync(isArabic, "انزلاق لأسفل", "Slide down")
+    com.example.videomix.domain.OverlayExitAnimation.ZOOM_OUT -> trSync(isArabic, "تصغير خروج", "Zoom out")
+}
+
+fun com.example.videomix.domain.AnimationEasing.localizedLabel(isArabic: Boolean): String = when (this) {
+    com.example.videomix.domain.AnimationEasing.LINEAR -> trSync(isArabic, "خطي", "Linear")
+    com.example.videomix.domain.AnimationEasing.EASE_IN_OUT -> trSync(isArabic, "سلس", "Ease In/Out")
+    com.example.videomix.domain.AnimationEasing.EASE_OUT_BACK -> trSync(isArabic, "ارتداد مرن", "Elastic Back")
 }
 
 fun com.example.videomix.domain.MotionPreset.localizedLabel(isArabic: Boolean): String = when (this) {
@@ -197,4 +207,76 @@ fun BlurMode.localizedLabel(isArabic: Boolean): String = when (this) {
     BlurMode.FULL_FRAME -> trSync(isArabic, "الفيديو كاملًا", "Full frame")
     BlurMode.BLURRED_CANVAS -> trSync(isArabic, "خلفية الإطار", "Canvas background")
     BlurMode.SELECTED_REGION -> trSync(isArabic, "منطقة محددة", "Selected region")
+}
+
+fun com.example.videomix.domain.LayerType.localizedLabel(isArabic: Boolean): String = when (this) {
+    com.example.videomix.domain.LayerType.TEXT -> trSync(isArabic, "نص", "Text")
+    com.example.videomix.domain.LayerType.IMAGE -> trSync(isArabic, "صورة", "Image")
+    com.example.videomix.domain.LayerType.VIDEO -> trSync(isArabic, "فيديو", "Video")
+    com.example.videomix.domain.LayerType.STICKER -> trSync(isArabic, "ملصق", "Sticker")
+    com.example.videomix.domain.LayerType.LINE -> trSync(isArabic, "خط", "Line")
+    com.example.videomix.domain.LayerType.DRAWING -> trSync(isArabic, "رسم حر", "Drawing")
+    com.example.videomix.domain.LayerType.EFFECT -> trSync(isArabic, "تأثير", "Effect")
+}
+
+fun com.example.videomix.domain.AnimationDirection.localizedLabel(isArabic: Boolean): String = when (this) {
+    com.example.videomix.domain.AnimationDirection.NORMAL -> trSync(isArabic, "أمامي", "Normal")
+    com.example.videomix.domain.AnimationDirection.REVERSE -> trSync(isArabic, "عكسي", "Reverse")
+    com.example.videomix.domain.AnimationDirection.ALTERNATE -> trSync(isArabic, "ذهاب وإياب", "Alternate")
+}
+
+fun com.example.videomix.domain.AnimatedStickerType.localizedLabel(isArabic: Boolean): String = when (this) {
+    com.example.videomix.domain.AnimatedStickerType.VECTOR -> trSync(isArabic, "متجه", "Vector")
+    com.example.videomix.domain.AnimatedStickerType.GIF -> "GIF"
+    com.example.videomix.domain.AnimatedStickerType.LOTTIE -> "Lottie"
+}
+
+fun com.example.videomix.domain.NoiseReductionMode.localizedLabel(isArabic: Boolean): String = when (this) {
+    com.example.videomix.domain.NoiseReductionMode.OFF -> trSync(isArabic, "إيقاف", "Off")
+    com.example.videomix.domain.NoiseReductionMode.BASIC_GATE -> trSync(isArabic, "بوابة ضوضاء", "Basic Gate")
+    com.example.videomix.domain.NoiseReductionMode.SPECTRAL_DENOISE -> trSync(isArabic, "عزل طيفي (DSP)", "Spectral DSP")
+}
+
+fun com.example.videomix.domain.LayerInAnimation.localizedLabel(isArabic: Boolean): String = when (this) {
+    com.example.videomix.domain.LayerInAnimation.NONE -> trSync(isArabic, "بدون", "None")
+    com.example.videomix.domain.LayerInAnimation.FADE_IN -> trSync(isArabic, "تلاشي", "Fade in")
+    com.example.videomix.domain.LayerInAnimation.ZOOM_IN -> trSync(isArabic, "تكبير", "Zoom in")
+    com.example.videomix.domain.LayerInAnimation.SCALE_IN -> trSync(isArabic, "تمدد", "Scale in")
+    com.example.videomix.domain.LayerInAnimation.SLIDE_LEFT -> trSync(isArabic, "من اليمين", "Slide left")
+    com.example.videomix.domain.LayerInAnimation.SLIDE_RIGHT -> trSync(isArabic, "من اليسار", "Slide right")
+    com.example.videomix.domain.LayerInAnimation.SLIDE_UP -> trSync(isArabic, "للأعلى", "Slide up")
+    com.example.videomix.domain.LayerInAnimation.SLIDE_DOWN -> trSync(isArabic, "للأسفل", "Slide down")
+    com.example.videomix.domain.LayerInAnimation.BOUNCE_IN -> trSync(isArabic, "ارتداد", "Bounce in")
+    com.example.videomix.domain.LayerInAnimation.ROTATE_IN -> trSync(isArabic, "دوران", "Rotate in")
+    com.example.videomix.domain.LayerInAnimation.TYPEWRITER -> trSync(isArabic, "آلة كاتبة", "Typewriter")
+}
+
+fun com.example.videomix.domain.LayerOverallAnimation.localizedLabel(isArabic: Boolean): String = when (this) {
+    com.example.videomix.domain.LayerOverallAnimation.NONE -> trSync(isArabic, "بدون", "None")
+    com.example.videomix.domain.LayerOverallAnimation.DRIFT -> trSync(isArabic, "انسياب", "Drift")
+    com.example.videomix.domain.LayerOverallAnimation.FLOAT -> trSync(isArabic, "طفو", "Float")
+    com.example.videomix.domain.LayerOverallAnimation.ROTATE -> trSync(isArabic, "دوران مستمر", "Rotate")
+    com.example.videomix.domain.LayerOverallAnimation.PULSE -> trSync(isArabic, "نبض", "Pulse")
+    com.example.videomix.domain.LayerOverallAnimation.SHAKE -> trSync(isArabic, "اهتزاز", "Shake")
+    com.example.videomix.domain.LayerOverallAnimation.ZOOM_PULSE -> trSync(isArabic, "تنفس/تكبير", "Zoom pulse")
+}
+
+fun com.example.videomix.domain.LayerOutAnimation.localizedLabel(isArabic: Boolean): String = when (this) {
+    com.example.videomix.domain.LayerOutAnimation.NONE -> trSync(isArabic, "بدون", "None")
+    com.example.videomix.domain.LayerOutAnimation.FADE_OUT -> trSync(isArabic, "تلاشي", "Fade out")
+    com.example.videomix.domain.LayerOutAnimation.ZOOM_OUT -> trSync(isArabic, "تصغير", "Zoom out")
+    com.example.videomix.domain.LayerOutAnimation.SCALE_OUT -> trSync(isArabic, "انكماش", "Scale out")
+    com.example.videomix.domain.LayerOutAnimation.SLIDE_LEFT -> trSync(isArabic, "ليسار", "Slide left")
+    com.example.videomix.domain.LayerOutAnimation.SLIDE_RIGHT -> trSync(isArabic, "ليمين", "Slide right")
+    com.example.videomix.domain.LayerOutAnimation.SLIDE_UP -> trSync(isArabic, "لأعلى", "Slide up")
+    com.example.videomix.domain.LayerOutAnimation.SLIDE_DOWN -> trSync(isArabic, "لأسفل", "Slide down")
+    com.example.videomix.domain.LayerOutAnimation.BOUNCE_OUT -> trSync(isArabic, "ارتداد خروج", "Bounce out")
+    com.example.videomix.domain.LayerOutAnimation.ROTATE_OUT -> trSync(isArabic, "دوران خروج", "Rotate out")
+}
+
+fun com.example.videomix.domain.BrushStyle.localizedLabel(isArabic: Boolean): String = when (this) {
+    com.example.videomix.domain.BrushStyle.PEN -> trSync(isArabic, "قلم", "Pen")
+    com.example.videomix.domain.BrushStyle.MARKER -> trSync(isArabic, "ماركر", "Marker")
+    com.example.videomix.domain.BrushStyle.NEON -> trSync(isArabic, "نيون", "Neon")
+    com.example.videomix.domain.BrushStyle.CALLIGRAPHY -> trSync(isArabic, "خط عربي", "Calligraphy")
 }

@@ -341,4 +341,11 @@ fun ExportStudioPanelContent(
             "Saves MP4 in Files under Movies/VideMix without a watermark via Media3 Transformer."
         )
     )
+    VmStatusBanner(
+        tone = VmStatusTone.Info,
+        text = tr(
+            "ملاحظة تقنية: محرك Media3 Transformer لا يدعم الإيقاف المؤقت والاستئناف الأصلي، لذلك يوفر التطبيق الإلغاء، وإعادة المحاولة بنقرة واحدة، والتصدير في الخلفية عبر خدمة Foreground.",
+            "Technical note: Media3 Transformer does not support native pause/resume, so VideoMix provides Cancel, One-Tap Retry, and background Foreground Service export."
+        )
+    )
 }

@@ -1,5 +1,7 @@
 package com.example.videomix.ui.screens
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -118,6 +120,7 @@ fun HomeScreen(
     activeDraft: EditorDraft?,
     draftHistory: List<ArchivedDraft>,
     onOpenFullEditor: () -> Unit,
+    onCreateProject: (EditorDraft) -> Unit = {},
     onResumeDraft: (EditorDraft) -> Unit,
     onDiscardActiveDraft: () -> Unit,
     onDuplicateDraft: (EditorDraft) -> Unit,
@@ -176,21 +179,57 @@ fun HomeScreen(
                 NavigationBarItem(
                     selected = currentTab == HomeTab.STUDIO,
                     onClick = { currentTab = HomeTab.STUDIO },
-                    icon = { Icon(VmIcons.Studio, contentDescription = null) },
+                    icon = {
+                        Crossfade(
+                            targetState = currentTab == HomeTab.STUDIO,
+                            animationSpec = tween(durationMillis = 180),
+                            label = "nav_studio_icon"
+                        ) { active ->
+                            Icon(
+                                imageVector = if (active) VmIcons.StudioFilled else VmIcons.StudioOutlined,
+                                contentDescription = tr("الاستوديو", "Studio"),
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    },
                     label = { Text(tr("الاستوديو", "Studio")) },
                     modifier = Modifier.testTag("tab_studio")
                 )
                 NavigationBarItem(
                     selected = currentTab == HomeTab.TOOLS,
                     onClick = { currentTab = HomeTab.TOOLS },
-                    icon = { Icon(VmIcons.Tools, contentDescription = null) },
+                    icon = {
+                        Crossfade(
+                            targetState = currentTab == HomeTab.TOOLS,
+                            animationSpec = tween(durationMillis = 180),
+                            label = "nav_tools_icon"
+                        ) { active ->
+                            Icon(
+                                imageVector = if (active) VmIcons.ToolsFilled else VmIcons.ToolsOutlined,
+                                contentDescription = tr("الأدوات", "Tools"),
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    },
                     label = { Text(tr("الأدوات", "Tools")) },
                     modifier = Modifier.testTag("tab_tools")
                 )
                 NavigationBarItem(
                     selected = currentTab == HomeTab.PROJECTS,
                     onClick = { currentTab = HomeTab.PROJECTS },
-                    icon = { Icon(VmIcons.Folder, contentDescription = null) },
+                    icon = {
+                        Crossfade(
+                            targetState = currentTab == HomeTab.PROJECTS,
+                            animationSpec = tween(durationMillis = 180),
+                            label = "nav_projects_icon"
+                        ) { active ->
+                            Icon(
+                                imageVector = if (active) VmIcons.ProjectsFilled else VmIcons.ProjectsOutlined,
+                                contentDescription = tr("المشاريع", "Projects"),
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    },
                     label = { Text(tr("المشاريع", "Projects")) },
                     modifier = Modifier.testTag("tab_projects")
                 )
@@ -476,7 +515,7 @@ fun HomeScreen(
             onDismiss = { showNewProjectSheet = false },
             onCreate = { configuredDraft ->
                 showNewProjectSheet = false
-                onResumeDraft(configuredDraft)
+                onCreateProject(configuredDraft)
             }
         )
     }

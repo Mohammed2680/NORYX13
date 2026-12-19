@@ -58,12 +58,18 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.example.videomix.data.OverlayRenderer
 import com.example.videomix.domain.BlurMode
+import com.example.videomix.domain.CanvasRatio
+import com.example.videomix.domain.EditorClip
 import com.example.videomix.domain.EditorDraft
 import com.example.videomix.domain.EditorEffect
+import com.example.videomix.domain.ImageDisplayMode
 import com.example.videomix.domain.MotionPreset
 import com.example.videomix.domain.OverlayFont
 import com.example.videomix.domain.OverlayTextStyle
@@ -74,6 +80,8 @@ import com.example.videomix.ui.designsystem.VmIcons
 import com.example.videomix.ui.designsystem.VmRadius
 import com.example.videomix.ui.designsystem.VmSizes
 import com.example.videomix.ui.designsystem.VmSpacing
+import com.example.videomix.ui.l10n.LocalIsArabic
+import com.example.videomix.ui.l10n.localizedLabel
 import com.example.videomix.ui.l10n.tr
 import com.example.videomix.ui.theme.AmiriFontFamily
 import com.example.videomix.ui.theme.CairoFontFamily
@@ -103,13 +111,27 @@ fun EditorPreviewCard(
     onRenderPreview: () -> Unit,
     onRegionMoved: (left: Double, top: Double) -> Unit,
     eyedropperActive: Boolean = false,
-    onEyedropperTap: ((normX: Float, normY: Float) -> Unit)? = null
+    onEyedropperTap: ((normX: Float, normY: Float) -> Unit)? = null,
+    importedFonts: List<com.example.videomix.data.ImportedFontRecord> = emptyList(),
+    drawingModeActive: Boolean = false,
+    activeBrushStyle: com.example.videomix.domain.BrushStyle = com.example.videomix.domain.BrushStyle.PEN,
+    activeBrushColorHex: Long = 0xFF8B5CF6L,
+    activeBrushSize: Float = 0.012f,
+    activeBrushOpacity: Float = 1.0f,
+    activeEraser: Boolean = false,
+    onSelectLayer: (String) -> Unit = {},
+    onMoveLayer: (id: String, nextX: Float, nextY: Float) -> Unit = { _, _, _ -> },
+    onCommitStroke: (com.example.videomix.domain.LayerDrawingStroke) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val isArabic = LocalIsArabic.current
     val density = LocalDensity.current
     val vmColors = VideoMixTheme.colors
     val selectedClip = draft.selectedClip
     val canvasBg = remember(draft.backgroundColorHex) { Color(draft.backgroundColorHex) }
+    val canvasAspect = remember(draft.canvasRatio, selectedClip?.width, selectedClip?.height) {
+        exactCanvasAspect(draft, selectedClip)
+    }
 
     var pipBitmap by remember(draft.overlayImageUri) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(draft.overlayImageUri) {
@@ -167,13 +189,22 @@ fun EditorPreviewCard(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(VmSizes.previewHeight)
+                .height(VmSizes.previewHeight + 16.dp)
                 .clip(RoundedCornerShape(VmRadius.lg))
-                .background(canvasBg)
+                .background(Color(0xFF0A0C12))
                 .border(1.dp, vmColors.studioCanvasBorder, RoundedCornerShape(VmRadius.lg))
+                .padding(8.dp)
         ) {
-            val containerW = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
-            val containerH = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+            val stageW = maxWidth
+            val stageH = maxHeight
+            val stageRatio = if (stageH > 0.dp) stageW / stageH else 16f / 9f
+            val canvasW = if (stageRatio > canvasAspect) stageH * canvasAspect else stageW
+            val canvasH = if (stageRatio > canvasAspect) stageH else stageW / canvasAspect
+            val containerW = with(density) { canvasW.toPx() }.coerceAtLeast(1f)
+            val containerH = with(density) { canvasH.toPx() }.coerceAtLeast(1f)
+            val framePadDp = with(density) {
+                (minOf(containerW, containerH) * draft.imagePaddingFraction.coerceIn(0f, 0.2f)).toDp()
+            }
 
             if (!hasClip || (player == null && stillBitmap == null)) {
                 Column(
@@ -196,12 +227,28 @@ fun EditorPreviewCard(
                     }
                     Spacer(modifier = Modifier.height(VmSpacing.sm))
                     Text(
-                        text = tr("اختر فيديو لبدء التحرير", "Select a video to start editing"),
+                        text = tr("اختر فيديو أو صورة لبدء التحرير", "Add a video or image to start editing"),
                         color = Color.White.copy(alpha = 0.78f),
                         style = MaterialTheme.typography.bodyMedium
                     )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "${draft.canvasRatio.localizedLabel(isArabic)} · ${draft.imageDisplayMode.localizedLabel(isArabic)}",
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             } else {
+                // Centered dynamic aspect-ratio project canvas
+                Box(
+                    modifier = Modifier
+                        .size(width = canvasW, height = canvasH)
+                        .align(Alignment.Center)
+                        .clip(RoundedCornerShape(VmRadius.xs))
+                        .background(canvasBg)
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(VmRadius.xs))
+                ) {
                 val transformModifier = if (!enginePreviewActive) {
                     val clipDur = (selectedClip?.selectedDurationMs ?: 1L).coerceAtLeast(1L).toFloat()
                     val mProg = (kfOffsetMs.toFloat() / clipDur).coerceIn(0f, 1f)
@@ -259,40 +306,62 @@ fun EditorPreviewCard(
                     Modifier.fillMaxSize()
                 }
 
-                if (selectedClip?.isStillImage == true && !enginePreviewActive && stillBitmap != null) {
-                    Image(
-                        bitmap = stillBitmap!!.asImageBitmap(),
-                        contentDescription = tr("إطار مجمد", "Freeze frame"),
-                        contentScale = ContentScale.Fit,
-                        modifier = transformModifier
-                    )
-                } else if (player != null) {
-                    AndroidView(
-                        factory = { ctx ->
-                            PlayerView(ctx).apply {
-                                useController = false
-                                this.player = player
-                                layoutParams = FrameLayout.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                )
-                            }
-                        },
-                        update = { it.player = player },
-                        modifier = transformModifier
-                    )
+                val mediaContentScale = if (draft.imageDisplayMode == ImageDisplayMode.FILL) {
+                    ContentScale.Crop
+                } else {
+                    ContentScale.Fit
+                }
+                val playerResizeMode = if (draft.imageDisplayMode == ImageDisplayMode.FILL) {
+                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                } else {
+                    AspectRatioFrameLayout.RESIZE_MODE_FIT
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(framePadDp)
+                ) {
+                    if (selectedClip?.isStillImage == true && !enginePreviewActive && stillBitmap != null) {
+                        Image(
+                            bitmap = stillBitmap!!.asImageBitmap(),
+                            contentDescription = tr("صورة / إطار مجمد", "Image / freeze frame"),
+                            contentScale = mediaContentScale,
+                            modifier = transformModifier
+                        )
+                    } else if (player != null) {
+                        AndroidView(
+                            factory = { ctx ->
+                                PlayerView(ctx).apply {
+                                    useController = false
+                                    this.resizeMode = playerResizeMode
+                                    this.player = player
+                                    layoutParams = FrameLayout.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                }
+                            },
+                            update = {
+                                it.player = player
+                                it.resizeMode = playerResizeMode
+                            },
+                            modifier = transformModifier
+                        )
+                    }
                 }
 
                 // Live visual approximations when engine preview isn't active
                 if (!enginePreviewActive) {
                     val color = draft.color
-                    val brightnessAlpha = (abs(color.brightness) * 0.35).toFloat().coerceIn(0f, 0.45f)
+                    val combinedLight = color.brightness + color.exposure * 0.45
+                    val brightnessAlpha = (abs(combinedLight) * 0.35).toFloat().coerceIn(0f, 0.50f)
                     if (brightnessAlpha > 0.01f) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(
-                                    if (color.brightness >= 0) Color.White.copy(alpha = brightnessAlpha)
+                                    if (combinedLight >= 0) Color.White.copy(alpha = brightnessAlpha)
                                     else Color.Black.copy(alpha = brightnessAlpha)
                                 )
                         )
@@ -429,11 +498,16 @@ fun EditorPreviewCard(
                             StyledTextPreview(
                                 text = draft.overlayText,
                                 font = draft.overlayFont,
+                                fontRef = draft.overlayFontRef,
+                                importedFonts = importedFonts,
                                 style = draft.overlayTextStyle,
                                 colorHex = draft.overlayTextColorHex,
+                                bgColorHex = draft.overlayTextBgColorHex,
+                                showShadow = draft.overlayTextShadow,
                                 scale = draft.overlayScale,
                                 align = draft.overlayTextAlign,
-                                letterSpacingSp = draft.overlayLetterSpacing * 4f
+                                letterSpacingSp = draft.overlayLetterSpacing * 4f,
+                                lineSpacing = draft.overlayLineSpacing
                             )
                         }
                     }
@@ -451,11 +525,34 @@ fun EditorPreviewCard(
                             font = draft.overlayFont,
                             style = draft.overlayTextStyle,
                             colorHex = draft.overlayTextColorHex,
+                            bgColorHex = draft.overlayTextBgColorHex,
+                            showShadow = draft.overlayTextShadow,
                             scale = 0.9,
                             align = draft.overlayTextAlign,
                             letterSpacingSp = 0f
                         )
                     }
+                }
+
+                // Live independent layers & interactive Freehand Drawing canvas
+                if (!enginePreviewActive && (draft.layers.isNotEmpty() || drawingModeActive)) {
+                    com.example.videomix.ui.screens.editor.EditorPreviewLayersOverlay(
+                        layers = draft.layers,
+                        selectedLayerId = draft.selectedLayerId,
+                        importedFonts = importedFonts,
+                        currentTimelineMs = currentTimelineMs,
+                        containerW = containerW,
+                        containerH = containerH,
+                        drawingModeActive = drawingModeActive,
+                        activeBrushStyle = activeBrushStyle,
+                        activeBrushColorHex = activeBrushColorHex,
+                        activeBrushSize = activeBrushSize,
+                        activeBrushOpacity = activeBrushOpacity,
+                        activeEraser = activeEraser,
+                        onSelectLayer = onSelectLayer,
+                        onMoveLayer = onMoveLayer,
+                        onCommitStroke = onCommitStroke
+                    )
                 }
 
                 // Eyedropper tap-to-sample overlay
@@ -498,24 +595,32 @@ fun EditorPreviewCard(
                     }
                 }
 
-                // Mode badge + speed pill
+                } // end centered dynamic aspect-ratio project canvas
+
+                // Stage corner badges (ratio + mode + speed)
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(VmSpacing.sm),
-                    horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                        .padding(VmSpacing.xxs),
+                    horizontalArrangement = Arrangement.spacedBy(VmSpacing.xxs),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    VmBadge(
+                        text = draft.canvasRatio.localizedLabel(isArabic),
+                        containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
+                        contentColor = Color.White
+                    )
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(VmRadius.pill))
                             .background(vmColors.scrimDark)
-                            .padding(horizontal = VmSpacing.sm, vertical = 4.dp)
+                            .padding(horizontal = VmSpacing.xs, vertical = 3.dp)
                     ) {
                         Text(
                             text = when {
-                                enginePreviewActive -> tr("معاينة من المحرك", "Engine preview")
-                                selectedClip?.isStillImage == true -> tr("إطار مجمد", "Freeze frame")
-                                else -> tr("معاينة مباشرة", "Live preview")
+                                enginePreviewActive -> tr("معاينة المحرك", "Engine")
+                                selectedClip?.isStillImage == true -> tr("صورة", "Image")
+                                else -> if (draft.imageDisplayMode == ImageDisplayMode.FILL) tr("ملء", "Fill") else tr("تلقائي", "Fit")
                             },
                             color = Color.White,
                             style = MaterialTheme.typography.labelSmall
@@ -524,20 +629,20 @@ fun EditorPreviewCard(
                     if (selectedClip != null && abs(selectedClip.safeSpeed - 1.0) > 0.01) {
                         VmBadge(
                             text = String.format(Locale.US, "%.2f×", selectedClip.safeSpeed),
-                            containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
+                            containerColor = Color(0xFF0F766E).copy(alpha = 0.9f),
                             contentColor = Color.White
                         )
                     }
                 }
 
-                // Timer pill
+                // Timer pill on outer stage top-end
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(VmSpacing.sm)
+                        .padding(VmSpacing.xxs)
                         .clip(RoundedCornerShape(VmRadius.pill))
                         .background(vmColors.scrimDark)
-                        .padding(horizontal = VmSpacing.sm, vertical = 4.dp)
+                        .padding(horizontal = VmSpacing.sm, vertical = 3.dp)
                 ) {
                     Text(
                         text = "${formatDuration(positionMs)} / ${formatDuration(durationMs)}",
@@ -633,25 +738,48 @@ fun EditorPreviewCard(
     }
 }
 
+private fun exactCanvasAspect(draft: EditorDraft, clip: EditorClip?): Float = when (draft.canvasRatio) {
+    CanvasRatio.LANDSCAPE -> 16f / 9f
+    CanvasRatio.PORTRAIT -> 9f / 16f
+    CanvasRatio.SQUARE -> 1f
+    CanvasRatio.CLASSIC -> 4f / 3f
+    CanvasRatio.PORTRAIT_THREE_FOUR -> 3f / 4f
+    CanvasRatio.PORTRAIT_FOUR_FIVE -> 4f / 5f
+    CanvasRatio.CINEMA -> 21f / 9f
+    CanvasRatio.CINEMA_WIDE -> 2.25f
+    CanvasRatio.ORIGINAL -> {
+        val w = clip?.width ?: 16
+        val h = clip?.height ?: 9
+        if (w > 0 && h > 0) (w.toFloat() / h.toFloat()).coerceIn(0.4f, 2.5f) else 16f / 9f
+    }
+}
+
 @Composable
 private fun StyledTextPreview(
     text: String,
     font: OverlayFont,
+    fontRef: String? = null,
+    importedFonts: List<com.example.videomix.data.ImportedFontRecord> = emptyList(),
     style: OverlayTextStyle,
     colorHex: Long,
+    bgColorHex: Long = 0xB90C0E18L,
+    showShadow: Boolean = true,
     scale: Double,
     align: TextAlignMode = TextAlignMode.CENTER,
-    letterSpacingSp: Float = 0f
+    letterSpacingSp: Float = 0f,
+    lineSpacing: Float = 1.15f
 ) {
-    val vmColors = VideoMixTheme.colors
-    val (fontFamily, fontWeight) = when (font) {
-        OverlayFont.TAJAWAL_REGULAR -> TajawalFontFamily to FontWeight.Normal
-        OverlayFont.TAJAWAL_MEDIUM -> TajawalFontFamily to FontWeight.Medium
-        OverlayFont.TAJAWAL_BOLD -> TajawalFontFamily to FontWeight.Bold
-        OverlayFont.TAJAWAL -> TajawalFontFamily to FontWeight.ExtraBold
-        OverlayFont.CAIRO -> CairoFontFamily to FontWeight.Normal
-        OverlayFont.AMIRI_REGULAR -> AmiriFontFamily to FontWeight.Normal
-        OverlayFont.AMIRI -> AmiriFontFamily to FontWeight.Bold
+    val context = LocalContext.current
+    val effectiveRef = fontRef?.takeIf { it.isNotBlank() } ?: com.example.videomix.data.FontManager.refForLegacy(font)
+    val resolvedFont = remember(effectiveRef, importedFonts) {
+        com.example.videomix.data.FontManager.resolve(context, effectiveRef, importedFonts)
+    }
+    val fontFamily = resolvedFont.fontFamily
+    val fontWeight = when (font) {
+        OverlayFont.TAJAWAL_REGULAR, OverlayFont.CAIRO, OverlayFont.AMIRI_REGULAR -> FontWeight.Normal
+        OverlayFont.TAJAWAL_MEDIUM -> FontWeight.Medium
+        OverlayFont.TAJAWAL_BOLD, OverlayFont.AMIRI -> FontWeight.Bold
+        OverlayFont.TAJAWAL -> FontWeight.ExtraBold
     }
     val textAlign = when (align) {
         TextAlignMode.START -> TextAlign.Start
@@ -659,19 +787,26 @@ private fun StyledTextPreview(
         TextAlignMode.END -> TextAlign.End
     }
     val textColor = Color(colorHex)
+    val bgColor = Color(bgColorHex)
     val fontSize = (15 * scale).coerceIn(11.0, 26.0).sp
     val letterSpacing = letterSpacingSp.coerceIn(-1f, 6f).sp
+    val textShadow = if (showShadow) Shadow(color = Color.Black.copy(alpha = 0.72f), offset = Offset(0f, 2f), blurRadius = 6f) else null
+    val baseStyle = MaterialTheme.typography.bodyMedium.copy(
+        shadow = textShadow,
+        lineHeight = (fontSize.value * lineSpacing.coerceIn(0.8f, 2.2f)).sp
+    )
 
     when (style) {
         OverlayTextStyle.PILL -> {
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(VmRadius.xs))
-                    .background(vmColors.overlayTextBg)
+                    .background(bgColor)
                     .padding(horizontal = VmSpacing.sm, vertical = 6.dp)
             ) {
                 Text(
                     text = text,
+                    style = baseStyle,
                     color = textColor,
                     fontFamily = fontFamily,
                     fontWeight = fontWeight,
@@ -688,7 +823,7 @@ private fun StyledTextPreview(
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(VmRadius.xs))
-                    .background(vmColors.overlayTextBg),
+                    .background(bgColor),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
@@ -699,6 +834,7 @@ private fun StyledTextPreview(
                 )
                 Text(
                     text = text,
+                    style = baseStyle,
                     color = textColor,
                     fontFamily = fontFamily,
                     fontWeight = fontWeight,
@@ -716,6 +852,7 @@ private fun StyledTextPreview(
             Box {
                 Text(
                     text = text,
+                    style = baseStyle,
                     color = Color.Black,
                     fontFamily = fontFamily,
                     fontWeight = fontWeight,
@@ -728,6 +865,7 @@ private fun StyledTextPreview(
                 )
                 Text(
                     text = text,
+                    style = baseStyle,
                     color = textColor,
                     fontFamily = fontFamily,
                     fontWeight = fontWeight,
@@ -743,6 +881,7 @@ private fun StyledTextPreview(
         OverlayTextStyle.MINIMAL -> {
             Text(
                 text = text,
+                style = baseStyle,
                 color = textColor,
                 fontFamily = fontFamily,
                 fontWeight = fontWeight,

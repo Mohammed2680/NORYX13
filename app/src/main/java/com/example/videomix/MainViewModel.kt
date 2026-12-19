@@ -34,13 +34,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var pendingOpenDraft: EditorDraft? = null
         private set
 
-    fun stageDraftToOpen(draft: EditorDraft?) {
+    var pendingAutoOpenGallery: Boolean = false
+        private set
+
+    fun stageDraftToOpen(draft: EditorDraft?, autoOpenGallery: Boolean = false) {
         pendingOpenDraft = draft
+        pendingAutoOpenGallery = autoOpenGallery
     }
 
     fun consumePendingDraft(): EditorDraft? {
         val next = pendingOpenDraft
         pendingOpenDraft = null
+        return next
+    }
+
+    fun consumePendingAutoOpenGallery(): Boolean {
+        val next = pendingAutoOpenGallery
+        pendingAutoOpenGallery = false
         return next
     }
 

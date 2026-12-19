@@ -263,14 +263,46 @@ fun AudioPanelContent(
         checked = draft.audioDucking,
         onCheckedChange = { onDraftChange(draft.copy(audioDucking = it)) }
     )
-    VmSwitchRow(
-        title = tr("تقليل الضوضاء (بوابة ضوضاء ناعمة)", "Noise reduction (soft gate)"),
-        subtitle = tr(
-            "يخفّف ضوضاء الخلفية الهادئة على الصوت الأصلي والتعليق الصوتي عبر معالجة PCM.",
-            "Attenuates quiet background hiss on original audio and voiceovers via PCM processing."
-        ),
-        checked = draft.noiseReduction,
-        onCheckedChange = { onDraftChange(draft.copy(noiseReduction = it)) }
+    Text(
+        text = tr("تقليل الضوضاء الصوتية (DSP)", "Noise Reduction (On-Device DSP)"),
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.Bold
+    )
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
+        verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+    ) {
+        com.example.videomix.domain.NoiseReductionMode.entries.forEach { mode ->
+            VmChip(
+                label = mode.localizedLabel(isArabic),
+                selected = draft.noiseReductionMode == mode,
+                onClick = {
+                    onDraftChange(
+                        draft.copy(
+                            noiseReductionMode = mode,
+                            noiseReduction = mode != com.example.videomix.domain.NoiseReductionMode.OFF
+                        )
+                    )
+                }
+            )
+        }
+    }
+    VmStatusBanner(
+        tone = VmStatusTone.Info,
+        text = when (draft.noiseReductionMode) {
+            com.example.videomix.domain.NoiseReductionMode.OFF -> tr(
+                "اختر «بوابة ضوضاء» للكتم البسيط أو «عزل طيفي (DSP)» لمعالجة FFT وتقليل الضجيج المستمر.",
+                "Choose Basic Gate for quiet-pause hiss reduction, or Spectral DSP for FFT spectral subtraction."
+            )
+            com.example.videomix.domain.NoiseReductionMode.BASIC_GATE -> tr(
+                "بوابة ضوضاء ناعمة (PCM) تخفض الضجيج أثناء الصمت فقط.",
+                "Basic soft PCM noise gate attenuates background hiss during silent pauses."
+            )
+            com.example.videomix.domain.NoiseReductionMode.SPECTRAL_DENOISE -> tr(
+                "عزل طيفي FFT + مرشح High-Pass (80Hz). ليس نموذج ذكاء اصطناعي عصبي (RNNoise/LiteRT غير مدمج حاليًا).",
+                "On-device FFT spectral subtraction + 80Hz high-pass DSP (not a neural ML/RNNoise model)."
+            )
+        }
     )
 
     // Frequency / Pitch Shift control (SonicAudioProcessor)

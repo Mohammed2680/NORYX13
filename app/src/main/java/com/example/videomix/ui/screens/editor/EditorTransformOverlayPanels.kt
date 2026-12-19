@@ -14,14 +14,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,28 +30,22 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.videomix.domain.CanvasRatio
 import com.example.videomix.domain.EditorDraft
-import com.example.videomix.domain.OverlayAnimation
-import com.example.videomix.domain.OverlayFont
-import com.example.videomix.domain.OverlayTextStyle
-import com.example.videomix.domain.TextAlignMode
+import com.example.videomix.domain.ImageDisplayMode
+import com.example.videomix.domain.formatDuration
 import com.example.videomix.ui.designsystem.VmButton
 import com.example.videomix.ui.designsystem.VmButtonVariant
 import com.example.videomix.ui.designsystem.VmChip
 import com.example.videomix.ui.designsystem.VmIcons
 import com.example.videomix.ui.designsystem.VmRadius
+import com.example.videomix.ui.designsystem.VmSizes
 import com.example.videomix.ui.designsystem.VmSpacing
-import com.example.videomix.ui.designsystem.VmTextField
+import com.example.videomix.ui.designsystem.VmSwitchRow
 import com.example.videomix.ui.designsystem.VmValueSlider
 import com.example.videomix.ui.l10n.LocalIsArabic
 import com.example.videomix.ui.l10n.localizedLabel
 import com.example.videomix.ui.l10n.tr
-import com.example.videomix.ui.theme.AmiriFontFamily
-import com.example.videomix.ui.theme.CairoFontFamily
-import com.example.videomix.ui.theme.TajawalFontFamily
-import com.example.videomix.ui.theme.VideoMixTheme
 import java.util.Locale
 import kotlin.math.abs
 
@@ -63,16 +57,6 @@ private val CanvasBgPalette = listOf(
     0xFF0F172AL,
     0xFF3F1D2EL,
     0xFF0B2E28L
-)
-
-private val OverlayTextPalette = listOf(
-    0xFFFFFFFFL,
-    0xFFFFD166L,
-    0xFFFF5C8AL,
-    0xFF38BDF8L,
-    0xFF4ADE80L,
-    0xFFA78BFAL,
-    0xFF111827L
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -132,7 +116,7 @@ fun TransformPanelContent(
             )
         }
         VmValueSlider(
-            label = tr("تكبير / اقتصاص الإطار", "Crop zoom"),
+            label = tr("تكبير / اقتصاص الإطار", "Crop Zoom"),
             value = clip.safeCropZoom,
             valueRange = 1.0f..2.5f,
             valueText = String.format(Locale.US, "%.2f×", clip.safeCropZoom),
@@ -145,7 +129,7 @@ fun TransformPanelContent(
         )
     }
 
-    Text(tr("نسبة الإطار", "Aspect ratio"), style = MaterialTheme.typography.titleSmall)
+    Text(tr("نسبة الإطار", "Aspect Ratio"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
         verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
@@ -158,36 +142,11 @@ fun TransformPanelContent(
             )
         }
     }
-
-    Text(tr("لون الخلفية", "Canvas background"), style = MaterialTheme.typography.titleSmall)
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        CanvasBgPalette.forEach { hex ->
-            val selected = draft.backgroundColorHex == hex
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clickable { onDraftChange(draft.copy(backgroundColorHex = hex)) },
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .background(Color(hex))
-                        .border(
-                            width = if (selected) 3.dp else 1.dp,
-                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                            shape = CircleShape
-                        )
-                )
-            }
-        }
-    }
 }
 
+/**
+ * Overlays, Stickers, Image/Logo PIP, Framing (Auto/Fill), Image Padding, Default Image Duration & Canvas Background.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OverlaysPanelContent(
@@ -197,170 +156,8 @@ fun OverlaysPanelContent(
     onRefreshPreview: () -> Unit
 ) {
     val isArabic = LocalIsArabic.current
-    val vmColors = VideoMixTheme.colors
 
-    VmTextField(
-        value = draft.overlayText,
-        onValueChange = { if (it.length <= 80) onDraftChange(draft.copy(overlayText = it)) },
-        label = tr("نص يظهر على الفيديو", "Text on video"),
-        placeholder = tr("اكتب عنوانًا قصيرًا", "Enter a short title"),
-        helperText = "${draft.overlayText.length} / 80",
-        leadingIcon = VmIcons.Text
-    )
-
-    Text(tr("نمط العرض", "Text style"), style = MaterialTheme.typography.titleSmall)
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
-        verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
-    ) {
-        OverlayTextStyle.entries.forEach { style ->
-            VmChip(
-                label = style.localizedLabel(isArabic),
-                selected = draft.overlayTextStyle == style,
-                onClick = { onDraftChange(draft.copy(overlayTextStyle = style)) }
-            )
-        }
-    }
-
-    Text(tr("لون النص", "Text color"), style = MaterialTheme.typography.titleSmall)
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xxs),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        OverlayTextPalette.forEach { hex ->
-            val selected = draft.overlayTextColorHex == hex
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clickable { onDraftChange(draft.copy(overlayTextColorHex = hex)) },
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(Color(hex))
-                        .border(
-                            width = if (selected) 3.dp else 1.dp,
-                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                            shape = CircleShape
-                        )
-                )
-            }
-        }
-    }
-
-    Text(tr("الخطوط المدمجة (7 خطوط)", "Bundled Fonts (7 styles)"), style = MaterialTheme.typography.titleSmall)
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)) {
-        items(OverlayFont.entries) { font ->
-            val selected = draft.overlayFont == font
-            val (family, weight) = when (font) {
-                OverlayFont.TAJAWAL_REGULAR -> TajawalFontFamily to FontWeight.Normal
-                OverlayFont.TAJAWAL_MEDIUM -> TajawalFontFamily to FontWeight.Medium
-                OverlayFont.TAJAWAL_BOLD -> TajawalFontFamily to FontWeight.Bold
-                OverlayFont.TAJAWAL -> TajawalFontFamily to FontWeight.ExtraBold
-                OverlayFont.CAIRO -> CairoFontFamily to FontWeight.Normal
-                OverlayFont.AMIRI_REGULAR -> AmiriFontFamily to FontWeight.Normal
-                OverlayFont.AMIRI -> AmiriFontFamily to FontWeight.Bold
-            }
-            Column(
-                modifier = Modifier
-                    .width(132.dp)
-                    .clip(RoundedCornerShape(VmRadius.md))
-                    .background(
-                        if (selected) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surfaceContainerLow
-                    )
-                    .border(
-                        width = if (selected) 1.5.dp else 1.dp,
-                        color = if (selected) MaterialTheme.colorScheme.primary else vmColors.cardBorderSubtle,
-                        shape = RoundedCornerShape(VmRadius.md)
-                    )
-                    .clickable { onDraftChange(draft.copy(overlayFont = font)) }
-                    .padding(horizontal = VmSpacing.sm, vertical = VmSpacing.sm)
-            ) {
-                Text(
-                    text = font.category,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = font.familyName,
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = tr("مرحباً Aa", "Title أبج"),
-                    fontFamily = family,
-                    fontWeight = weight,
-                    fontSize = 15.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
-                )
-            }
-        }
-    }
-
-    Text(tr("محاذاة النص", "Text Alignment"), style = MaterialTheme.typography.titleSmall)
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
-        verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
-    ) {
-        TextAlignMode.entries.forEach { align ->
-            VmChip(
-                label = align.localizedLabel(isArabic),
-                selected = draft.overlayTextAlign == align,
-                onClick = { onDraftChange(draft.copy(overlayTextAlign = align)) }
-            )
-        }
-    }
-
-    VmValueSlider(
-        label = tr("تباعد الأحرف", "Letter spacing"),
-        value = draft.overlayLetterSpacing,
-        valueRange = -0.05f..0.4f,
-        valueText = String.format(Locale.US, "%.2f", draft.overlayLetterSpacing),
-        onValueChange = { onDraftChange(draft.copy(overlayLetterSpacing = it)) }
-    )
-
-    if (draft.overlayTextStyle == OverlayTextStyle.OUTLINE) {
-        VmValueSlider(
-            label = tr("سماكة الإطار", "Outline width"),
-            value = draft.overlayOutlineWidth,
-            valueRange = 0.4f..3.0f,
-            valueText = String.format(Locale.US, "%.1f×", draft.overlayOutlineWidth),
-            onValueChange = { onDraftChange(draft.copy(overlayOutlineWidth = it)) }
-        )
-    }
-
-    Text(tr("حركة دخول النص", "Text Animation"), style = MaterialTheme.typography.titleSmall)
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
-        verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
-    ) {
-        OverlayAnimation.entries.forEach { anim ->
-            VmChip(
-                label = anim.localizedLabel(isArabic),
-                selected = draft.overlayAnimation == anim,
-                onClick = { onDraftChange(draft.copy(overlayAnimation = anim)) }
-            )
-        }
-    }
-    if (draft.overlayAnimation != OverlayAnimation.NONE) {
-        VmValueSlider(
-            label = tr("مدة حركة النص", "Animation duration"),
-            value = draft.overlayAnimDurationSec,
-            valueRange = 0.2f..2.5f,
-            valueText = String.format(Locale.US, "%.2fs", draft.overlayAnimDurationSec),
-            onValueChange = { onDraftChange(draft.copy(overlayAnimDurationSec = it)) }
-        )
-    }
-
-    Text(tr("ملصق", "Sticker"), style = MaterialTheme.typography.titleSmall)
+    Text(tr("ملصقات متجهية", "Vector Stickers"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
         verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
@@ -380,40 +177,41 @@ fun OverlaysPanelContent(
             )
         }
     }
-
-    Text(tr("موضع النص", "Text position"), style = MaterialTheme.typography.titleSmall)
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
-        verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
-    ) {
-        listOf(
-            tr("أعلى", "Top") to 0.2,
-            tr("الوسط", "Middle") to 0.5,
-            tr("أسفل", "Bottom") to 0.8
-        ).forEach { (label, y) ->
-            VmChip(
-                label = label,
-                selected = abs(draft.overlayY - y) < 0.08,
-                onClick = { onDraftChange(draft.copy(overlayY = y)) }
-            )
+    if (draft.stickerKey.isNotBlank()) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
+            verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+        ) {
+            listOf(
+                tr("أعلى", "Top") to 0.2,
+                tr("الوسط", "Middle") to 0.5,
+                tr("أسفل", "Bottom") to 0.8
+            ).forEach { (label, y) ->
+                VmChip(
+                    label = label,
+                    selected = abs(draft.overlayY - y) < 0.08,
+                    onClick = { onDraftChange(draft.copy(overlayY = y)) }
+                )
+            }
         }
+        VmValueSlider(
+            label = tr("حجم الملصق / الطبقة", "Sticker / Layer Scale"),
+            value = draft.overlayScale.toFloat(),
+            valueRange = 0.5f..2.0f,
+            valueText = String.format(Locale.US, "%.1f×", draft.overlayScale),
+            onValueChange = { onDraftChange(draft.copy(overlayScale = it.toDouble())) }
+        )
     }
 
-    VmValueSlider(
-        label = tr("حجم الطبقة", "Overlay size"),
-        value = draft.overlayScale.toFloat(),
-        valueRange = 0.5f..2.0f,
-        valueText = String.format(Locale.US, "%.1f×", draft.overlayScale),
-        onValueChange = { onDraftChange(draft.copy(overlayScale = it.toDouble())) }
-    )
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
     // Custom Image / Logo Overlay (PIP) via zero-permission PickVisualMedia
-    Text(tr("صورة / شعار فوق الفيديو (PIP)", "Image / logo overlay (PIP)"), style = MaterialTheme.typography.titleSmall)
+    Text(tr("صورة / شعار فوق الفيديو (PIP)", "Image / Logo Overlay (PIP)"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
     VmButton(
         label = if (draft.overlayImageUri.isNullOrBlank()) {
-            tr("اختيار صورة من المعرض", "Pick image overlay")
+            tr("اختيار صورة أو شعار من المعرض", "Pick Image or Logo")
         } else {
-            tr("تغيير الصورة", "Change image")
+            tr("تغيير الصورة", "Change Image")
         },
         icon = VmIcons.Image,
         variant = VmButtonVariant.Secondary,
@@ -441,6 +239,7 @@ fun OverlaysPanelContent(
                 Icon(VmIcons.Close, contentDescription = tr("إزالة الصورة", "Remove image"))
             }
         }
+        Text(tr("موضع الصورة (PIP)", "Image Position"), style = MaterialTheme.typography.labelLarge)
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
             verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
@@ -460,14 +259,14 @@ fun OverlaysPanelContent(
             }
         }
         VmValueSlider(
-            label = tr("حجم الصورة", "Image scale"),
+            label = tr("حجم الصورة", "Image Scale"),
             value = draft.overlayImageScale.toFloat(),
             valueRange = 0.1f..0.6f,
             valueText = "${(draft.overlayImageScale * 100).toInt()}%",
             onValueChange = { onDraftChange(draft.copy(overlayImageScale = it.toDouble())) }
         )
         VmValueSlider(
-            label = tr("شفافية الصورة", "Image opacity"),
+            label = tr("شفافية الصورة", "Image Opacity"),
             value = draft.overlayImageOpacity.toFloat(),
             valueRange = 0.2f..1.0f,
             valueText = "${(draft.overlayImageOpacity * 100).toInt()}%",
@@ -476,8 +275,8 @@ fun OverlaysPanelContent(
 
         val totalSec = (draft.outputDurationMs / 1000f).coerceAtLeast(1f)
         val hasWindow = draft.overlayImageStartMs > 0L || draft.overlayImageEndMs > 0L
-        com.example.videomix.ui.designsystem.VmSwitchRow(
-            title = tr("توقيت مخصص لصورة PIP", "Custom PIP time window"),
+        VmSwitchRow(
+            title = tr("توقيت مخصص لصورة PIP", "Custom PIP Time Window"),
             subtitle = tr("إظهار الصورة فقط ضمن وقت محدد على الخط الزمني.", "Show image overlay strictly within a time range."),
             checked = hasWindow,
             onCheckedChange = { enabled ->
@@ -493,10 +292,10 @@ fun OverlaysPanelContent(
             val startSec = (draft.overlayImageStartMs / 1000f).coerceIn(0f, totalSec)
             val endSec = (if (draft.overlayImageEndMs > 0L) draft.overlayImageEndMs / 1000f else totalSec).coerceIn(0f, totalSec)
             VmValueSlider(
-                label = tr("بداية الظهور", "Start time"),
+                label = tr("بداية الظهور", "Start Time"),
                 value = startSec,
                 valueRange = 0f..totalSec,
-                valueText = com.example.videomix.domain.formatDuration((startSec * 1000f).toLong()),
+                valueText = formatDuration((startSec * 1000f).toLong()),
                 onValueChange = { s ->
                     val newStartMs = (s * 1000f).toLong()
                     val newEndMs = maxOf(draft.overlayImageEndMs.takeIf { it > 0L } ?: draft.outputDurationMs, newStartMs + 300L)
@@ -505,10 +304,10 @@ fun OverlaysPanelContent(
                 }
             )
             VmValueSlider(
-                label = tr("نهاية الظهور", "End time"),
+                label = tr("نهاية الظهور", "End Time"),
                 value = endSec,
                 valueRange = 0f..totalSec,
-                valueText = com.example.videomix.domain.formatDuration((endSec * 1000f).toLong()),
+                valueText = formatDuration((endSec * 1000f).toLong()),
                 onValueChange = { e ->
                     val newEndMs = (e * 1000f).toLong().coerceAtLeast(draft.overlayImageStartMs + 300L)
                     onDraftChange(draft.copy(overlayImageEndMs = newEndMs))
@@ -517,9 +316,84 @@ fun OverlaysPanelContent(
         }
     }
 
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+    // Framing, Display Mode, Image Padding, Default Duration & Canvas Background
+    Text(tr("عرض الصور والإطار (Framing & Padding)", "Display Mode & Padding"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
+        verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+    ) {
+        ImageDisplayMode.entries.forEach { mode ->
+            VmChip(
+                label = mode.localizedLabel(isArabic),
+                selected = draft.imageDisplayMode == mode,
+                onClick = { onDraftChange(draft.copy(imageDisplayMode = mode)) }
+            )
+        }
+    }
+
+    VmValueSlider(
+        label = tr("هوامش الإطار (Padding)", "Frame Padding"),
+        value = draft.imagePaddingFraction,
+        valueRange = 0f..0.2f,
+        valueText = "${(draft.imagePaddingFraction * 100f).toInt()}%",
+        onValueChange = { onDraftChange(draft.copy(imagePaddingFraction = it)) }
+    )
+
+    VmValueSlider(
+        label = tr("مدة الصورة الافتراضية", "Default Image Duration"),
+        value = draft.defaultImageDurationSec,
+        valueRange = 1.0f..15.0f,
+        valueText = String.format(Locale.US, "%.1fs", draft.defaultImageDurationSec),
+        onValueChange = { onDraftChange(draft.copy(defaultImageDurationSec = it)) }
+    )
+
+    Text(tr("نسبة الإطار", "Canvas Aspect Ratio"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
+        verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+    ) {
+        CanvasRatio.entries.forEach { ratio ->
+            VmChip(
+                label = ratio.localizedLabel(isArabic),
+                selected = draft.canvasRatio == ratio,
+                onClick = { onDraftChange(draft.copy(canvasRatio = ratio)) }
+            )
+        }
+    }
+
+    Text(tr("لون الخلفية", "Canvas Background"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        CanvasBgPalette.forEach { hex ->
+            val selected = draft.backgroundColorHex == hex
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clickable { onDraftChange(draft.copy(backgroundColorHex = hex)) },
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(Color(hex))
+                        .border(
+                            width = if (selected) 3.dp else 1.dp,
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                            shape = CircleShape
+                        )
+                )
+            }
+        }
+    }
+
     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-        androidx.compose.material3.TextButton(onClick = onRefreshPreview) {
-            Icon(VmIcons.PlayCircle, contentDescription = null, modifier = Modifier.size(com.example.videomix.ui.designsystem.VmSizes.iconSm))
+        TextButton(onClick = onRefreshPreview) {
+            Icon(VmIcons.PlayCircle, contentDescription = null, modifier = Modifier.size(VmSizes.iconSm))
             Spacer(Modifier.width(6.dp))
             Text(tr("معاينة من محرك التصدير", "Render engine preview"))
         }

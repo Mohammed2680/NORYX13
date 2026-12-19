@@ -30,6 +30,7 @@ import com.example.videomix.domain.CompressionLevel
 import com.example.videomix.domain.EditorClip
 import com.example.videomix.domain.EditorDraft
 import com.example.videomix.domain.ExportCodec
+import com.example.videomix.domain.LayerType
 import com.example.videomix.domain.ToolKind
 import com.example.videomix.domain.VoiceEffect
 import kotlinx.coroutines.Dispatchers
@@ -532,6 +533,8 @@ class MediaEngine(private val context: Context) {
         } catch (error: Exception) {
             runCatching { if (out.exists()) out.delete() }
             throw error
+        } finally {
+            LayersOverlayRenderer.releaseVideoSamplers()
         }
     }
 
@@ -569,6 +572,8 @@ class MediaEngine(private val context: Context) {
         } catch (error: Exception) {
             runCatching { if (out.exists()) out.delete() }
             throw error
+        } finally {
+            LayersOverlayRenderer.releaseVideoSamplers()
         }
     }
 
@@ -702,6 +707,7 @@ class MediaEngine(private val context: Context) {
                     fadeOutSec = draft.audioFadeOutSec,
                     eq = draft.audioEq,
                     noiseReduction = draft.noiseReduction,
+                    noiseReductionMode = draft.noiseReductionMode,
                     pitchSemitones = draft.audioPitchSemitones
                 )
             }
@@ -748,6 +754,7 @@ class MediaEngine(private val context: Context) {
                             fadeOutSec = track.fadeOutSec.toDouble(),
                             eq = if (track.isVoiceover) draft.audioEq else com.example.videomix.domain.AudioEqSettings(),
                             noiseReduction = track.isVoiceover && draft.noiseReduction,
+                            noiseReductionMode = if (track.isVoiceover) draft.noiseReductionMode else com.example.videomix.domain.NoiseReductionMode.OFF,
                             duckWindowsMs = if (!track.isVoiceover) duckWindows else emptyList(),
                             leadingOffsetMs = track.offsetMs.coerceAtLeast(0L),
                             pitchSemitones = if (track.isVoiceover) draft.audioPitchSemitones else 0f
@@ -757,6 +764,57 @@ class MediaEngine(private val context: Context) {
                 )
                 .build()
             sequences.add(EditedMediaItemSequence.Builder(trackItem).build())
+        }
+
+        // Mix audio from visible, unmuted overlapping VIDEO layers that actually contain audio
+        val unmutedVideoLayers = draft.layers.filter {
+            it.type == LayerType.VIDEO &&
+                it.visible &&
+                !it.muteVideoAudio &&
+                !it.mediaUri.isNullOrBlank()
+        }
+        for (layer in unmutedVideoLayers) {
+            val uri = Uri.parse(layer.mediaUri!!)
+            val hasAudioTrack = runCatching {
+                val r = MediaMetadataRetriever()
+                try {
+                    r.setDataSource(context, uri)
+                    r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
+                } finally {
+                    runCatching { r.release() }
+                }
+            }.getOrDefault(false)
+            if (!hasAudioTrack) continue
+
+            val safeStart = layer.sourceStartMs.coerceAtLeast(0L)
+            val safeSpeed = layer.clipSpeed.coerceIn(0.25f, 4.0f)
+            val layerDurMs = (layer.endMs - layer.startMs).coerceAtLeast(250L)
+            val neededSrcMs = (layerDurMs * safeSpeed).roundToLong().coerceAtLeast(250L)
+            val availSrcMs = when {
+                layer.sourceEndMs > safeStart -> layer.sourceEndMs - safeStart
+                layer.sourceDurationMs > safeStart -> layer.sourceDurationMs - safeStart
+                else -> neededSrcMs
+            }.coerceAtLeast(250L)
+            val rawEndMs = safeStart + minOf(availSrcMs, neededSrcMs)
+
+            val layerAudioItem = EditedMediaItem.Builder(
+                clippedMediaItem(uri, safeStart, rawEndMs)
+            )
+                .setRemoveVideo(true)
+                .setEffects(
+                    Effects(
+                        MediaEffectsFactory.buildAudioProcessors(
+                            speed = safeSpeed.toDouble(),
+                            volume = 1.0,
+                            voiceEffect = VoiceEffect.NONE,
+                            totalDurationMs = layerDurMs,
+                            leadingOffsetMs = layer.startMs.coerceAtLeast(0L)
+                        ),
+                        emptyList()
+                    )
+                )
+                .build()
+            sequences.add(EditedMediaItemSequence.Builder(layerAudioItem).build())
         }
 
         return Composition.Builder(sequences).build()

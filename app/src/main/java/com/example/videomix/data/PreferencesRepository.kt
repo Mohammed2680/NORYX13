@@ -114,6 +114,19 @@ class PreferencesRepository(context: Context) {
         return entry
     }
 
+    fun loadImportedFonts(): List<ImportedFontRecord> {
+        val stored = prefs.getString(KEY_IMPORTED_FONTS, null) ?: return emptyList()
+        return runCatching {
+            json.decodeFromString<List<ImportedFontRecord>>(stored)
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveImportedFonts(fonts: List<ImportedFontRecord>) {
+        prefs.edit()
+            .putString(KEY_IMPORTED_FONTS, json.encodeToString(fonts))
+            .apply()
+    }
+
     companion object {
         private const val KEY_LANGUAGE = "language"
         private const val KEY_THEME_MODE = "themeMode"
@@ -121,5 +134,6 @@ class PreferencesRepository(context: Context) {
         private const val KEY_PROJECTS = "projects_v2"
         private const val KEY_ACTIVE_DRAFT = "videomix_full_editor_draft_v2"
         private const val KEY_DRAFT_HISTORY = "videomix_full_editor_drafts_v2"
+        private const val KEY_IMPORTED_FONTS = "videomix_imported_fonts_v1"
     }
 }

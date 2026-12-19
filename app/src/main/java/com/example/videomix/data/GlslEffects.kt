@@ -66,7 +66,11 @@ private class ChromaKeyAndOpacityShaderProgram(
     private val keyG: Float
     private val keyB: Float
     private var bgTexId: Int = -1
-    private val hasBgImage: Boolean
+    private var bgTexW: Int = 0
+    private var bgTexH: Int = 0
+    private var lastVideoBucket: Long = Long.MIN_VALUE
+    private var bgVideoSampler: VideoFrameSampler? = null
+    private var hasBgMedia: Boolean = false
 
     init {
         val bgInt = backgroundColorHex.toInt()
@@ -93,31 +97,54 @@ private class ChromaKeyAndOpacityShaderProgram(
             GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE
         )
 
-        val bgUri = chromaKey.backgroundImageUri
-        val loadedBg: Bitmap? = if (chromaKey.enabled && !bgUri.isNullOrBlank()) {
-            OverlayRenderer.decodeScaledBitmap(context, Uri.parse(bgUri), 1080)
-        } else {
-            null
-        }
-        if (loadedBg != null) {
-            try {
-                val tex = IntArray(1)
-                GLES20.glGenTextures(1, tex, 0)
-                bgTexId = tex[0]
-                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bgTexId)
-                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
-                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
-                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
-                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
-                GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, loadedBg, 0)
-                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
-            } finally {
-                loadedBg.recycle()
+        val bgVideoUri = chromaKey.backgroundVideoUri
+        val bgImageUri = chromaKey.backgroundImageUri
+        if (chromaKey.enabled && !bgVideoUri.isNullOrBlank()) {
+            val sampler = VideoFrameSampler(context.applicationContext, bgVideoUri, maxDimension = 720, cacheCapacity = 4)
+            bgVideoSampler = sampler
+            val firstFrame = sampler.frameAt(0L, loop = true, exactScrub = true)
+            if (firstFrame != null) {
+                uploadTexture(firstFrame)
+                hasBgMedia = true
+                lastVideoBucket = 0L
             }
-            hasBgImage = true
-        } else {
-            hasBgImage = false
+        } else if (chromaKey.enabled && !bgImageUri.isNullOrBlank()) {
+            val loadedBg: Bitmap? = OverlayRenderer.decodeScaledBitmap(context, Uri.parse(bgImageUri), 1080)
+            if (loadedBg != null) {
+                try {
+                    uploadTexture(loadedBg)
+                    hasBgMedia = true
+                } finally {
+                    loadedBg.recycle()
+                }
+            }
         }
+    }
+
+    private fun uploadTexture(bitmap: Bitmap) {
+        if (bgTexId == -1) {
+            val tex = IntArray(1)
+            GLES20.glGenTextures(1, tex, 0)
+            bgTexId = tex[0]
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bgTexId)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
+            bgTexW = bitmap.width
+            bgTexH = bitmap.height
+        } else {
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bgTexId)
+            if (bgTexW == bitmap.width && bgTexH == bitmap.height) {
+                GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, bitmap)
+            } else {
+                GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
+                bgTexW = bitmap.width
+                bgTexH = bitmap.height
+            }
+        }
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
     }
 
     override fun configure(inputWidth: Int, inputHeight: Int): Size {
@@ -133,15 +160,29 @@ private class ChromaKeyAndOpacityShaderProgram(
                 1f
             }
 
+            // Update moving background video texture cleanly on 40ms (~25 FPS) frame boundaries
+            val videoSampler = bgVideoSampler
+            if (chromaKey.enabled && videoSampler != null) {
+                val bucket = timeMs / 40L
+                if (bucket != lastVideoBucket) {
+                    lastVideoBucket = bucket
+                    val frame = videoSampler.frameAt(timeMs, loop = true, exactScrub = false)
+                    if (frame != null && !frame.isRecycled) {
+                        uploadTexture(frame)
+                        hasBgMedia = true
+                    }
+                }
+            }
+
             glProgram.use()
             glProgram.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
-            if (hasBgImage && bgTexId != -1) {
+            if (hasBgMedia && bgTexId != -1) {
                 glProgram.setSamplerTexIdUniform("uBgSampler", bgTexId, 1)
             } else {
                 glProgram.setSamplerTexIdUniform("uBgSampler", inputTexId, 1)
             }
             glProgram.setIntUniform("uChromaEnabled", if (chromaKey.enabled) 1 else 0)
-            glProgram.setIntUniform("uHasBgImage", if (hasBgImage && bgTexId != -1) 1 else 0)
+            glProgram.setIntUniform("uHasBgImage", if (hasBgMedia && bgTexId != -1) 1 else 0)
             glProgram.setFloatsUniform("uKeyColor", floatArrayOf(keyR, keyG, keyB))
             glProgram.setFloatsUniform("uBgColor", floatArrayOf(bgR, bgG, bgB))
             glProgram.setFloatUniform("uSimilarity", chromaKey.similarity.coerceIn(0.05f, 0.85f))
@@ -158,6 +199,8 @@ private class ChromaKeyAndOpacityShaderProgram(
 
     override fun release() {
         super.release()
+        bgVideoSampler?.release()
+        bgVideoSampler = null
         if (bgTexId != -1) {
             runCatching { GLES20.glDeleteTextures(1, intArrayOf(bgTexId), 0) }
             bgTexId = -1

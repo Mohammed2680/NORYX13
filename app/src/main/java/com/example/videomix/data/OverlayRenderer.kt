@@ -206,7 +206,11 @@ object OverlayRenderer {
                 canvasH = h,
                 alignMode = draft.overlayTextAlign,
                 letterSpacing = draft.overlayLetterSpacing,
-                outlineWidthFactor = draft.overlayOutlineWidth
+                lineSpacing = draft.overlayLineSpacing,
+                outlineWidthFactor = draft.overlayOutlineWidth,
+                bgColorHex = draft.overlayTextBgColorHex,
+                showShadow = draft.overlayTextShadow,
+                fontRef = draft.overlayFontRef
             )
         }
 
@@ -293,7 +297,8 @@ object OverlayRenderer {
         draft: EditorDraft,
         width: Int,
         height: Int,
-        animProgress: Float
+        animProgress: Float,
+        exitProgress: Float = 0f
     ): Bitmap {
         val w = width.coerceIn(64, 1920)
         val h = height.coerceIn(64, 1920)
@@ -301,38 +306,67 @@ object OverlayRenderer {
         val fullText = draft.overlayText
         if (fullText.isBlank()) return bitmap
         val p = animProgress.coerceIn(0f, 1f)
-        val easeOut = 1f - (1f - p) * (1f - p)
+        val eased = when (draft.overlayEasing) {
+            com.example.videomix.domain.AnimationEasing.LINEAR -> p
+            com.example.videomix.domain.AnimationEasing.EASE_IN_OUT -> p * p * (3f - 2f * p)
+            com.example.videomix.domain.AnimationEasing.EASE_OUT_BACK -> {
+                val c1 = 1.70158f
+                val c3 = c1 + 1f
+                val t = p - 1f
+                1f + c3 * t * t * t + c1 * t * t
+            }
+        }
+        val easeClamped = eased.coerceIn(0f, 1.25f)
+        val ex = exitProgress.coerceIn(0f, 1f)
+        val exitEase = ex * ex
 
         val (alphaFactor, offsetY, scaleFactor, rotDeg, visibleText) = when (draft.overlayAnimation) {
             com.example.videomix.domain.OverlayAnimation.NONE ->
                 arrayOf<Any>(1f, 0f, 1f, 0f, fullText)
             com.example.videomix.domain.OverlayAnimation.FADE_IN ->
-                arrayOf<Any>(easeOut, 0f, 1f, 0f, fullText)
+                arrayOf<Any>(easeClamped.coerceIn(0f, 1f), 0f, 1f, 0f, fullText)
             com.example.videomix.domain.OverlayAnimation.SLIDE_UP ->
-                arrayOf<Any>(easeOut, (1f - easeOut) * h * 0.08f, 1f, 0f, fullText)
+                arrayOf<Any>(easeClamped.coerceIn(0f, 1f), (1f - easeClamped) * h * 0.08f, 1f, 0f, fullText)
             com.example.videomix.domain.OverlayAnimation.ZOOM_IN ->
-                arrayOf<Any>(easeOut.coerceIn(0.1f, 1f), 0f, 0.55f + 0.45f * easeOut, 0f, fullText)
+                arrayOf<Any>(easeClamped.coerceIn(0.1f, 1f), 0f, 0.55f + 0.45f * easeClamped, 0f, fullText)
             com.example.videomix.domain.OverlayAnimation.BOUNCE -> {
                 val overshoot = 1f + sin(p * Math.PI).toFloat() * 0.16f * (1f - p)
-                arrayOf<Any>(p.coerceIn(0.2f, 1f), (1f - easeOut) * -h * 0.05f, overshoot, 0f, fullText)
+                arrayOf<Any>(p.coerceIn(0.2f, 1f), (1f - easeClamped) * -h * 0.05f, overshoot, 0f, fullText)
             }
             com.example.videomix.domain.OverlayAnimation.TYPEWRITER -> {
-                val chars = (fullText.length * p).roundToInt().coerceIn(1, fullText.length)
-                arrayOf<Any>(1f, 0f, 1f, 0f, fullText.substring(0, chars))
+                val cpCount = fullText.codePointCount(0, fullText.length)
+                val targetCp = (cpCount * p).roundToInt().coerceIn(1, cpCount.coerceAtLeast(1))
+                val endIdx = fullText.offsetByCodePoints(0, targetCp.coerceAtMost(cpCount))
+                arrayOf<Any>(1f, 0f, 1f, 0f, fullText.substring(0, endIdx))
             }
             com.example.videomix.domain.OverlayAnimation.SPIN_IN ->
-                arrayOf<Any>(easeOut, 0f, 0.65f + 0.35f * easeOut, (1f - easeOut) * -18f, fullText)
+                arrayOf<Any>(easeClamped.coerceIn(0f, 1f), 0f, 0.65f + 0.35f * easeClamped, (1f - easeClamped) * -18f, fullText)
         }
 
-        val alpha = alphaFactor as Float
-        val dy = offsetY as Float
-        val sc = scaleFactor as Float
+        var alpha = alphaFactor as Float
+        var dy = offsetY as Float
+        var sc = scaleFactor as Float
         val deg = rotDeg as Float
         val textToDraw = visibleText as String
 
+        if (ex > 0.01f) {
+            when (draft.overlayExitAnimation) {
+                com.example.videomix.domain.OverlayExitAnimation.NONE -> Unit
+                com.example.videomix.domain.OverlayExitAnimation.FADE_OUT -> alpha *= (1f - exitEase)
+                com.example.videomix.domain.OverlayExitAnimation.SLIDE_DOWN -> {
+                    alpha *= (1f - exitEase)
+                    dy += exitEase * h * 0.08f
+                }
+                com.example.videomix.domain.OverlayExitAnimation.ZOOM_OUT -> {
+                    alpha *= (1f - exitEase)
+                    sc *= (1f - exitEase * 0.45f)
+                }
+            }
+        }
+
         val baseColor = draft.overlayTextColorHex.toInt()
         val animatedColor = Color.argb(
-            (Color.alpha(baseColor) * alpha).roundToInt().coerceIn(0, 255),
+            (Color.alpha(baseColor) * alpha.coerceIn(0f, 1f)).roundToInt().coerceIn(0, 255),
             Color.red(baseColor),
             Color.green(baseColor),
             Color.blue(baseColor)
@@ -358,7 +392,11 @@ object OverlayRenderer {
             canvasH = h,
             alignMode = draft.overlayTextAlign,
             letterSpacing = draft.overlayLetterSpacing,
-            outlineWidthFactor = draft.overlayOutlineWidth
+            lineSpacing = draft.overlayLineSpacing,
+            outlineWidthFactor = draft.overlayOutlineWidth,
+            bgColorHex = draft.overlayTextBgColorHex,
+            showShadow = draft.overlayTextShadow,
+            fontRef = draft.overlayFontRef
         )
         if (kotlin.math.abs(deg) > 0.2f) canvas.restore()
         return bitmap
@@ -378,19 +416,15 @@ object OverlayRenderer {
         canvasH: Int,
         alignMode: com.example.videomix.domain.TextAlignMode = com.example.videomix.domain.TextAlignMode.CENTER,
         letterSpacing: Float = 0f,
-        outlineWidthFactor: Float = 1.0f
+        lineSpacing: Float = 1.15f,
+        outlineWidthFactor: Float = 1.0f,
+        bgColorHex: Long = 0xB90C0E18L,
+        showShadow: Boolean = true,
+        fontRef: String? = null
     ) {
-        val fontRes = when (font) {
-            OverlayFont.TAJAWAL_REGULAR -> R.font.tajawal_regular
-            OverlayFont.TAJAWAL_MEDIUM -> R.font.tajawal_medium
-            OverlayFont.TAJAWAL_BOLD -> R.font.tajawal_bold
-            OverlayFont.TAJAWAL -> R.font.tajawal_extrabold
-            OverlayFont.CAIRO -> R.font.cairo_regular
-            OverlayFont.AMIRI_REGULAR -> R.font.amiri_regular
-            OverlayFont.AMIRI -> R.font.amiri_bold
-        }
-        val typeface = runCatching { ResourcesCompat.getFont(context, fontRes) }.getOrNull()
-            ?: Typeface.DEFAULT_BOLD
+        val importedFonts = rememberImportedFontsSafe(context)
+        val effectiveRef = fontRef?.takeIf { it.isNotBlank() } ?: FontManager.refForLegacy(font)
+        val typeface = FontManager.resolve(context, effectiveRef, importedFonts).typeface
         val textColor = colorHex.toInt()
         val textSize = (min(canvasW, canvasH) * 0.056f * scale).coerceIn(20f, 108f)
         val maxTextWidth = (canvasW * 0.86f).toInt().coerceAtLeast(100)
@@ -400,8 +434,8 @@ object OverlayRenderer {
             this.textSize = textSize
             this.typeface = typeface
             if (letterSpacing > 0.005f) this.letterSpacing = letterSpacing.coerceIn(0f, 0.35f)
-            if (style == OverlayTextStyle.MINIMAL || style == OverlayTextStyle.OUTLINE) {
-                setShadowLayer(8f, 0f, 3f, Color.argb(230, 0, 0, 0))
+            if (showShadow) {
+                setShadowLayer(8f, 0f, 3f, Color.argb(220, 0, 0, 0))
             }
         }
 
@@ -416,6 +450,7 @@ object OverlayRenderer {
             .obtain(text, 0, text.length, textPaint, maxTextWidth)
             .setAlignment(alignment)
             .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_RTL)
+            .setLineSpacing(0f, lineSpacing.coerceIn(0.8f, 2.2f))
             .setMaxLines(3)
             .build()
 
@@ -432,7 +467,7 @@ object OverlayRenderer {
                     anchorY + layout.height / 2f + padY
                 )
                 val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.argb(185, 12, 14, 24)
+                    color = bgColorHex.toInt()
                 }
                 canvas.drawRoundRect(bgRect, textSize * 0.42f, textSize * 0.42f, bgPaint)
                 canvas.save()
@@ -451,7 +486,7 @@ object OverlayRenderer {
                     anchorY + layout.height / 2f + padY
                 )
                 val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.argb(215, 14, 18, 30)
+                    color = bgColorHex.toInt()
                 }
                 val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = Color.parseColor("#8B5CF6")
@@ -606,4 +641,7 @@ object OverlayRenderer {
         }
         canvas.drawPath(path, fillPaint)
     }
+
+    private fun rememberImportedFontsSafe(context: Context): List<ImportedFontRecord> =
+        runCatching { PreferencesRepository(context).loadImportedFonts() }.getOrDefault(emptyList())
 }

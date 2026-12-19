@@ -7,7 +7,7 @@ import kotlin.math.roundToLong
 
 @Serializable
 enum class EditorPanel {
-    CLIPS, TRANSFORM, KEYFRAMES, COLOR, BLUR, EFFECTS, TRANSITIONS, AUDIO, OVERLAYS, CAPTIONS, EXPORT
+    CLIPS, AUDIO, TEXT, ANIMATION, CHROMA_KEY, COLOR, EFFECTS, OVERLAYS
 }
 
 @Serializable
@@ -85,6 +85,16 @@ enum class OverlayAnimation {
 }
 
 @Serializable
+enum class OverlayExitAnimation {
+    NONE, FADE_OUT, SLIDE_DOWN, ZOOM_OUT
+}
+
+@Serializable
+enum class AnimationEasing {
+    LINEAR, EASE_IN_OUT, EASE_OUT_BACK
+}
+
+@Serializable
 enum class MotionPreset {
     NONE, KEN_BURNS_IN, KEN_BURNS_OUT, PAN_LEFT, PAN_RIGHT, BOUNCE_POP, CAMERA_SHAKE, SLOW_SPIN
 }
@@ -147,8 +157,16 @@ data class ChromaKeySettings(
     val similarity: Float = 0.36f,
     val smoothness: Float = 0.14f,
     val spillSuppression: Float = 0.35f,
-    val backgroundImageUri: String? = null
+    val backgroundImageUri: String? = null,
+    val backgroundVideoUri: String? = null
 )
+
+@Serializable
+enum class NoiseReductionMode {
+    OFF,
+    BASIC_GATE,
+    SPECTRAL_DENOISE
+}
 
 @Serializable
 data class Keyframe(
@@ -316,10 +334,12 @@ data class ColorAdjustments(
     val brightness: Double = 0.0,
     val contrast: Double = 1.0,
     val saturation: Double = 1.0,
+    val exposure: Double = 0.0,
     val temperature: Double = 0.0,
     val tint: Double = 0.0,
     val highlights: Double = 0.0,
-    val shadows: Double = 0.0
+    val shadows: Double = 0.0,
+    val sharpness: Double = 0.0
 )
 
 @Serializable
@@ -359,6 +379,7 @@ data class EditorDraft(
     val audioPitchSemitones: Float = 0f,
     val audioEq: AudioEqSettings = AudioEqSettings(),
     val noiseReduction: Boolean = false,
+    val noiseReductionMode: NoiseReductionMode = if (noiseReduction) NoiseReductionMode.BASIC_GATE else NoiseReductionMode.OFF,
     val audioDucking: Boolean = false,
     val musicVolume: Double = 0.7,
     val musicSpeed: Double = 1.0,
@@ -370,12 +391,18 @@ data class EditorDraft(
     val audioTracks: List<AudioTrackItem> = emptyList(),
     val overlayText: String = "",
     val overlayFont: OverlayFont = OverlayFont.TAJAWAL,
+    val overlayFontRef: String? = null,
     val overlayTextColorHex: Long = 0xFFFFFFFF,
+    val overlayTextBgColorHex: Long = 0xB90C0E18,
+    val overlayTextShadow: Boolean = true,
     val overlayTextStyle: OverlayTextStyle = OverlayTextStyle.PILL,
     val overlayTextAlign: TextAlignMode = TextAlignMode.CENTER,
     val overlayLetterSpacing: Float = 0f,
+    val overlayLineSpacing: Float = 1.15f,
     val overlayOutlineWidth: Float = 1.0f,
     val overlayAnimation: OverlayAnimation = OverlayAnimation.NONE,
+    val overlayExitAnimation: OverlayExitAnimation = OverlayExitAnimation.NONE,
+    val overlayEasing: AnimationEasing = AnimationEasing.EASE_IN_OUT,
     val overlayAnimDurationSec: Float = 0.65f,
     val stickerKey: String = "",
     val stickerAnimated: Boolean = false,
@@ -389,10 +416,15 @@ data class EditorDraft(
     val overlayImageOpacity: Double = 0.92,
     val overlayImageStartMs: Long = 0L,
     val overlayImageEndMs: Long = 0L, // 0 = full video
+    val imagePaddingFraction: Float = 0f,
     val captions: List<CaptionItem> = emptyList(),
     val captionAnimation: CaptionAnimation = CaptionAnimation.FADE_IN,
-    val timelineZoom: Float = 1.0f
+    val timelineZoom: Float = 1.0f,
+    val layers: List<EditorLayer> = emptyList(),
+    val selectedLayerId: String? = null
 ) {
+    val selectedLayer: EditorLayer?
+        get() = selectedLayerId?.let { id -> layers.firstOrNull { it.id == id } }
     val selectedClip: EditorClip?
         get() = if (clips.isEmpty()) null else clips[selectedClipIndex.coerceIn(0, clips.lastIndex)]
 

@@ -117,11 +117,15 @@ class MainActivity : ComponentActivity() {
                                 activeDraft = activeDraft,
                                 draftHistory = draftHistory,
                                 onOpenFullEditor = {
-                                    vm.stageDraftToOpen(null)
+                                    vm.stageDraftToOpen(null, autoOpenGallery = false)
+                                    navController.navigate(FullEditorRoute)
+                                },
+                                onCreateProject = { configuredDraft ->
+                                    vm.stageDraftToOpen(configuredDraft, autoOpenGallery = true)
                                     navController.navigate(FullEditorRoute)
                                 },
                                 onResumeDraft = { draft ->
-                                    vm.stageDraftToOpen(draft)
+                                    vm.stageDraftToOpen(draft, autoOpenGallery = false)
                                     navController.navigate(FullEditorRoute)
                                 },
                                 onDiscardActiveDraft = vm::clearActiveDraft,
@@ -154,11 +158,13 @@ class MainActivity : ComponentActivity() {
 
                         composable<FullEditorRoute> {
                             val initialDraft = androidx.compose.runtime.remember { vm.consumePendingDraft() }
+                            val autoOpenGallery = androidx.compose.runtime.remember { vm.consumePendingAutoOpenGallery() }
                             FullEditorScreen(
                                 defaultBitrate = settings.defaultBitrate,
                                 mediaEngine = vm.mediaEngine,
                                 prefs = vm.prefs,
                                 initialDraft = initialDraft,
+                                autoOpenGallery = autoOpenGallery,
                                 onBack = {
                                     vm.refreshDrafts()
                                     navController.popBackStack()
