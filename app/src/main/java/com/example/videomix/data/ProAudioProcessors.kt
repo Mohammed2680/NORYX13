@@ -99,9 +99,11 @@ class ThreeBandEqAudioProcessor(
         }
     }
 
-    private var lowFilters: Array<Biquad> = emptyArray()
-    private var midFilters: Array<Biquad> = emptyArray()
-    private var highFilters: Array<Biquad> = emptyArray()
+    private var b60Filters: Array<Biquad> = emptyArray()
+    private var b230Filters: Array<Biquad> = emptyArray()
+    private var b910Filters: Array<Biquad> = emptyArray()
+    private var b3600Filters: Array<Biquad> = emptyArray()
+    private var b14kFilters: Array<Biquad> = emptyArray()
 
     override fun onConfigure(
         inputAudioFormat: AudioProcessor.AudioFormat
@@ -111,22 +113,28 @@ class ThreeBandEqAudioProcessor(
         }
         val sr = max(8000, inputAudioFormat.sampleRate).toDouble()
         val ch = max(1, inputAudioFormat.channelCount)
-        lowFilters = Array(ch) { Biquad().apply { configureLowShelf(sr, 120.0, eq.lowGainDb.toDouble()) } }
-        midFilters = Array(ch) { Biquad().apply { configurePeak(sr, 1000.0, eq.midGainDb.toDouble(), 1.0) } }
-        highFilters = Array(ch) { Biquad().apply { configureHighShelf(sr, 8000.0, eq.highGainDb.toDouble()) } }
+        b60Filters = Array(ch) { Biquad().apply { configureLowShelf(sr, 60.0, eq.band60Db.toDouble()) } }
+        b230Filters = Array(ch) { Biquad().apply { configurePeak(sr, 230.0, eq.lowGainDb.toDouble(), 1.0) } }
+        b910Filters = Array(ch) { Biquad().apply { configurePeak(sr, 910.0, eq.midGainDb.toDouble(), 1.0) } }
+        b3600Filters = Array(ch) { Biquad().apply { configurePeak(sr, 3600.0, eq.highGainDb.toDouble(), 1.0) } }
+        b14kFilters = Array(ch) { Biquad().apply { configureHighShelf(sr, 14000.0, eq.band14kDb.toDouble()) } }
         return inputAudioFormat
     }
 
     override fun onFlush() {
-        lowFilters.forEach { it.reset() }
-        midFilters.forEach { it.reset() }
-        highFilters.forEach { it.reset() }
+        b60Filters.forEach { it.reset() }
+        b230Filters.forEach { it.reset() }
+        b910Filters.forEach { it.reset() }
+        b3600Filters.forEach { it.reset() }
+        b14kFilters.forEach { it.reset() }
     }
 
     override fun onReset() {
-        lowFilters = emptyArray()
-        midFilters = emptyArray()
-        highFilters = emptyArray()
+        b60Filters = emptyArray()
+        b230Filters = emptyArray()
+        b910Filters = emptyArray()
+        b3600Filters = emptyArray()
+        b14kFilters = emptyArray()
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
@@ -141,9 +149,11 @@ class ThreeBandEqAudioProcessor(
         for (i in 0 until frameCount) {
             for (c in 0 until ch) {
                 var s = inputLe.short.toDouble()
-                s = lowFilters[c].process(s)
-                s = midFilters[c].process(s)
-                s = highFilters[c].process(s)
+                s = b60Filters[c].process(s)
+                s = b230Filters[c].process(s)
+                s = b910Filters[c].process(s)
+                s = b3600Filters[c].process(s)
+                s = b14kFilters[c].process(s)
                 val out = s.roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                 outputBuffer.putShort(out.toShort())
             }
@@ -268,3 +278,63 @@ class AudioDuckingProcessor(
         outputBuffer.flip()
     }
 }
+
+/**
+ * Inserts real zero-filled PCM 16-bit silence before an audio track begins so mid-timeline
+ * offsets play at their exact timestamp in the exported MP4.
+ */
+@UnstableApi
+class LeadingSilenceAudioProcessor(
+    private val offsetMs: Long
+) : BaseAudioProcessor() {
+
+    private var remainingSilenceBytes: Long = 0L
+    private var bytesPerFrame: Int = 4
+
+    override fun onConfigure(
+        inputAudioFormat: AudioProcessor.AudioFormat
+    ): AudioProcessor.AudioFormat {
+        if (offsetMs <= 0L || inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
+            return AudioProcessor.AudioFormat.NOT_SET
+        }
+        val ch = max(1, inputAudioFormat.channelCount)
+        val sr = max(1, inputAudioFormat.sampleRate).toLong()
+        bytesPerFrame = ch * 2
+        val silenceFrames = (offsetMs * sr) / 1000L
+        remainingSilenceBytes = silenceFrames * bytesPerFrame
+        return inputAudioFormat
+    }
+
+    override fun onFlush() {
+        if (offsetMs > 0L && inputAudioFormat != AudioProcessor.AudioFormat.NOT_SET) {
+            val ch = max(1, inputAudioFormat.channelCount)
+            val sr = max(1, inputAudioFormat.sampleRate).toLong()
+            bytesPerFrame = ch * 2
+            remainingSilenceBytes = ((offsetMs * sr) / 1000L) * bytesPerFrame
+        }
+    }
+
+    override fun queueInput(inputBuffer: ByteBuffer) {
+        val inputRemaining = inputBuffer.remaining()
+        if (inputRemaining == 0 && remainingSilenceBytes <= 0L) return
+
+        // Emit up to one chunk of leading silence before draining real audio bytes
+        if (remainingSilenceBytes > 0L) {
+            val maxChunk = (bytesPerFrame * 4096).toLong()
+            val silenceChunk = remainingSilenceBytes.coerceAtMost(maxChunk).toInt()
+            val out = replaceOutputBuffer(silenceChunk)
+            out.clear()
+            for (i in 0 until silenceChunk) {
+                out.put(0)
+            }
+            out.flip()
+            remainingSilenceBytes -= silenceChunk
+            return
+        }
+
+        val out = replaceOutputBuffer(inputRemaining)
+        out.put(inputBuffer)
+        out.flip()
+    }
+}
+

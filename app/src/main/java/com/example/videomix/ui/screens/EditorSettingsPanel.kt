@@ -2,6 +2,8 @@ package com.example.videomix.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,7 +14,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -21,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.videomix.domain.BlurMode
@@ -70,9 +75,13 @@ fun EditorSettingsPanel(
     onSplitClip: () -> Unit,
     onDuplicateClip: () -> Unit,
     onFreezeFrame: () -> Unit,
+    onReverseClip: () -> Unit,
     onRemoveClip: () -> Unit,
     onPickMusic: () -> Unit,
     onPickOverlayImage: () -> Unit,
+    onPickChromaBgImage: () -> Unit,
+    eyedropperActive: Boolean,
+    onToggleEyedropper: () -> Unit,
     onImportSrt: () -> Unit,
     onExportSrt: () -> Unit,
     onToggleVoiceoverRecording: () -> Unit,
@@ -104,6 +113,14 @@ fun EditorSettingsPanel(
                             VmButton(tr("تقسيم عند المؤشر", "Split"), onSplitClip, variant = VmButtonVariant.Secondary, icon = VmIcons.Split, enabled = draft.selectedClip != null && !draft.selectedClip!!.isStillImage, compact = true)
                             VmButton(tr("نسخ المقطع", "Duplicate"), onDuplicateClip, variant = VmButtonVariant.Secondary, icon = VmIcons.Copy, enabled = draft.selectedClip != null && draft.clips.size < 12, compact = true)
                             VmButton(tr("تجميد إطار", "Freeze frame"), onFreezeFrame, variant = VmButtonVariant.Secondary, icon = VmIcons.Freeze, enabled = draft.selectedClip != null && !draft.selectedClip!!.isStillImage && draft.clips.size < 12, compact = true)
+                            VmButton(
+                                label = if (draft.selectedClip?.reversed == true) tr("استعادة الاتجاه الأصلي", "Restore forward") else tr("عكس المقطع", "Reverse clip"),
+                                onClick = onReverseClip,
+                                variant = if (draft.selectedClip?.reversed == true) VmButtonVariant.Tonal else VmButtonVariant.Secondary,
+                                icon = VmIcons.Replay,
+                                enabled = draft.selectedClip != null && !draft.selectedClip!!.isStillImage,
+                                compact = true
+                            )
                             VmButton(tr("استخراج الصوت", "Extract audio"), onExtractAudio, variant = VmButtonVariant.Secondary, icon = VmIcons.AudioWave, enabled = draft.selectedClip != null && !draft.selectedClip!!.isStillImage, compact = true)
                             VmButton(tr("حذف المقطع", "Remove clip"), onRemoveClip, variant = VmButtonVariant.Secondary, icon = VmIcons.Delete, enabled = draft.selectedClip != null, compact = true)
                         }
@@ -307,6 +324,114 @@ fun EditorSettingsPanel(
                                 valueRange = 0f..1f,
                                 onValueChange = { onDraftChange(draft.copy(effectIntensity = it.toDouble())) }
                             )
+                        }
+                        val ckClip = draft.selectedClip
+                        if (ckClip != null && !ckClip.isStillImage) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            val ck = ckClip.chromaKey
+                            val updateCk: (com.example.videomix.domain.ChromaKeySettings) -> Unit = { nextCk ->
+                                val nextClips = draft.clips.toMutableList()
+                                val idx = draft.selectedClipIndex.coerceIn(0, nextClips.lastIndex)
+                                nextClips[idx] = ckClip.copy(chromaKey = nextCk)
+                                onDraftChange(draft.copy(clips = nextClips))
+                            }
+                            com.example.videomix.ui.designsystem.VmSwitchRow(
+                                title = tr("مفتاح الكروما (الشاشة الخضراء)", "Chroma Key (Green Screen)"),
+                                subtitle = tr(
+                                    "يزيل اللون المحدد عبر OpenGL ES ويستبدله بلون خلفية الإطار عند المعاينة والتصدير.",
+                                    "Keys out the selected color via OpenGL ES shader and replaces it with your canvas background."
+                                ),
+                                checked = ck.enabled,
+                                onCheckedChange = { updateCk(ck.copy(enabled = it)) }
+                            )
+                            if (ck.enabled) {
+                                Text(tr("لون المفتاح", "Key color"), style = MaterialTheme.typography.titleSmall)
+                                Row(horizontalArrangement = Arrangement.spacedBy(VmSpacing.xxs)) {
+                                    listOf(
+                                        0xFF00C853L to tr("أخضر", "Green"),
+                                        0xFF0070F3L to tr("أزرق", "Blue"),
+                                        0xFF00BCD4L to tr("سماوي", "Cyan"),
+                                        0xFFE91E63L to tr("أرجواني", "Magenta")
+                                    ).forEach { (hex, desc) ->
+                                        val selected = ck.keyColorHex == hex
+                                        Box(
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .clickable(onClickLabel = desc) { updateCk(ck.copy(keyColorHex = hex)) },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(30.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(hex))
+                                                    .border(
+                                                        width = if (selected) 3.dp else 1.dp,
+                                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                                        shape = CircleShape
+                                                    )
+                                            )
+                                        }
+                                    }
+                                }
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
+                                    verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                ) {
+                                    VmButton(
+                                        label = if (eyedropperActive) {
+                                            tr("اضغط على المعاينة للالتقاط...", "Tap preview to pick…")
+                                        } else {
+                                            tr("القطّارة (Eyedropper)", "Eyedropper")
+                                        },
+                                        icon = VmIcons.Eyedropper,
+                                        variant = if (eyedropperActive) VmButtonVariant.Primary else VmButtonVariant.Tonal,
+                                        compact = true,
+                                        onClick = onToggleEyedropper
+                                    )
+                                    VmButton(
+                                        label = if (ck.backgroundImageUri.isNullOrBlank()) {
+                                            tr("صورة خلفية للكروما", "BG Image")
+                                        } else {
+                                            tr("تغيير الخلفية", "Change BG")
+                                        },
+                                        icon = VmIcons.Image,
+                                        variant = VmButtonVariant.Secondary,
+                                        compact = true,
+                                        onClick = onPickChromaBgImage
+                                    )
+                                    if (!ck.backgroundImageUri.isNullOrBlank()) {
+                                        VmButton(
+                                            label = tr("إزالة الصورة", "Remove BG"),
+                                            icon = VmIcons.Close,
+                                            variant = VmButtonVariant.Ghost,
+                                            compact = true,
+                                            onClick = { updateCk(ck.copy(backgroundImageUri = null)) }
+                                        )
+                                    }
+                                }
+                                VmValueSlider(
+                                    label = tr("التشابه (Similarity)", "Similarity"),
+                                    value = ck.similarity,
+                                    valueRange = 0.08f..0.75f,
+                                    valueText = "${(ck.similarity * 100f).toInt()}%",
+                                    onValueChange = { updateCk(ck.copy(similarity = it)) }
+                                )
+                                VmValueSlider(
+                                    label = tr("النعومة (Smoothness)", "Smoothness"),
+                                    value = ck.smoothness,
+                                    valueRange = 0.02f..0.4f,
+                                    valueText = "${(ck.smoothness * 100f).toInt()}%",
+                                    onValueChange = { updateCk(ck.copy(smoothness = it)) }
+                                )
+                                VmValueSlider(
+                                    label = tr("إزالة تسرب اللون (Spill)", "Spill suppression"),
+                                    value = ck.spillSuppression,
+                                    valueRange = 0f..1.0f,
+                                    valueText = "${(ck.spillSuppression * 100f).toInt()}%",
+                                    onValueChange = { updateCk(ck.copy(spillSuppression = it)) }
+                                )
+                            }
                         }
                         PreviewActionButton(onRefreshPreview)
                     }

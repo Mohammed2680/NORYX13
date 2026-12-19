@@ -21,8 +21,10 @@ import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CallSplit
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
@@ -168,6 +170,8 @@ object VmIcons {
     val Sun: ImageVector = Icons.Rounded.WbSunny
     val Landscape: ImageVector = Icons.Rounded.Landscape
     val Palette: ImageVector = Icons.Rounded.Palette
+    val Eyedropper: ImageVector = Icons.Rounded.Colorize
+    val AspectRatio: ImageVector = Icons.Rounded.AspectRatio
     val Blur: ImageVector = Icons.Rounded.BlurOn
     val Text: ImageVector = Icons.Rounded.TextFields
 

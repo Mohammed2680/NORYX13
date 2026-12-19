@@ -9,6 +9,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -63,8 +64,10 @@ import com.example.videomix.data.OverlayRenderer
 import com.example.videomix.domain.BlurMode
 import com.example.videomix.domain.EditorDraft
 import com.example.videomix.domain.EditorEffect
+import com.example.videomix.domain.MotionPreset
 import com.example.videomix.domain.OverlayFont
 import com.example.videomix.domain.OverlayTextStyle
+import com.example.videomix.domain.TextAlignMode
 import com.example.videomix.domain.formatDuration
 import com.example.videomix.ui.designsystem.VmBadge
 import com.example.videomix.ui.designsystem.VmIcons
@@ -82,6 +85,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
+import kotlin.math.sin
 
 @Composable
 fun EditorPreviewCard(
@@ -97,7 +101,9 @@ fun EditorPreviewCard(
     onSeekTo: (Long) -> Unit,
     onStepMs: (Long) -> Unit,
     onRenderPreview: () -> Unit,
-    onRegionMoved: (left: Double, top: Double) -> Unit
+    onRegionMoved: (left: Double, top: Double) -> Unit,
+    eyedropperActive: Boolean = false,
+    onEyedropperTap: ((normX: Float, normY: Float) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -197,15 +203,57 @@ fun EditorPreviewCard(
                 }
             } else {
                 val transformModifier = if (!enginePreviewActive) {
-                    val combinedZoom = (clipZoom * kfSample.scale).coerceIn(0.4f, 3.5f)
+                    val clipDur = (selectedClip?.selectedDurationMs ?: 1L).coerceAtLeast(1L).toFloat()
+                    val mProg = (kfOffsetMs.toFloat() / clipDur).coerceIn(0f, 1f)
+                    val motion = selectedClip?.motionPreset ?: MotionPreset.NONE
+                    var mScale = 1f
+                    var mTx = 0f
+                    var mTy = 0f
+                    var mRot = 0f
+                    when (motion) {
+                        MotionPreset.NONE -> Unit
+                        MotionPreset.KEN_BURNS_IN -> {
+                            mScale = 1.0f + 0.20f * mProg
+                            mTx = 0.03f * mProg
+                            mTy = 0.02f * mProg
+                        }
+                        MotionPreset.KEN_BURNS_OUT -> {
+                            mScale = 1.22f - 0.22f * mProg
+                            mTx = -0.02f * (1f - mProg)
+                        }
+                        MotionPreset.PAN_LEFT -> {
+                            mScale = 1.20f
+                            mTx = 0.14f - 0.28f * mProg
+                        }
+                        MotionPreset.PAN_RIGHT -> {
+                            mScale = 1.20f
+                            mTx = -0.14f + 0.28f * mProg
+                        }
+                        MotionPreset.BOUNCE_POP -> {
+                            val t = (kfOffsetMs / 650f).coerceIn(0f, 1f)
+                            mScale = if (t < 1f) 0.84f + 0.24f * sin(t * Math.PI.toFloat() * 0.82f) else 1f
+                        }
+                        MotionPreset.CAMERA_SHAKE -> {
+                            mScale = 1.07f
+                            val sec = kfOffsetMs / 1000f
+                            mTx = 0.018f * sin(sec * 17f)
+                            mTy = 0.015f * sin(sec * 23f + 1.2f)
+                        }
+                        MotionPreset.SLOW_SPIN -> {
+                            mScale = 1.14f
+                            mRot = sin(mProg * Math.PI.toFloat() * 2f) * 5.5f
+                        }
+                    }
+                    val combinedZoom = (clipZoom * kfSample.scale * mScale).coerceIn(0.4f, 3.5f)
                     Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            rotationZ = clipRot + kfSample.rotation
+                            rotationZ = clipRot + kfSample.rotation + mRot
                             scaleX = (if (clipFlipH) -combinedZoom else combinedZoom)
                             scaleY = (if (clipFlipV) -combinedZoom else combinedZoom)
-                            translationX = kfSample.offsetX * containerW
-                            translationY = kfSample.offsetY * containerH
+                            translationX = (kfSample.offsetX + mTx) * containerW
+                            translationY = (kfSample.offsetY + mTy) * containerH
+                            alpha = kfSample.opacity.coerceIn(0f, 1f)
                         }
                 } else {
                     Modifier.fillMaxSize()
@@ -286,8 +334,10 @@ fun EditorPreviewCard(
                     }
                 }
 
-                // Live custom image / PIP overlay
-                if (!enginePreviewActive && pipBitmap != null) {
+                // Live custom image / PIP overlay honoring [startMs, endMs]
+                val pipStart = draft.overlayImageStartMs.coerceAtLeast(0L)
+                val pipEnd = if (draft.overlayImageEndMs > 0L) draft.overlayImageEndMs else Long.MAX_VALUE
+                if (!enginePreviewActive && pipBitmap != null && currentTimelineMs in pipStart..pipEnd) {
                     val cornerAlign = when (draft.overlayImageCorner) {
                         0 -> Alignment.TopStart
                         1 -> Alignment.TopEnd
@@ -381,7 +431,9 @@ fun EditorPreviewCard(
                                 font = draft.overlayFont,
                                 style = draft.overlayTextStyle,
                                 colorHex = draft.overlayTextColorHex,
-                                scale = draft.overlayScale
+                                scale = draft.overlayScale,
+                                align = draft.overlayTextAlign,
+                                letterSpacingSp = draft.overlayLetterSpacing * 4f
                             )
                         }
                     }
@@ -399,8 +451,50 @@ fun EditorPreviewCard(
                             font = draft.overlayFont,
                             style = draft.overlayTextStyle,
                             colorHex = draft.overlayTextColorHex,
-                            scale = 0.9
+                            scale = 0.9,
+                            align = draft.overlayTextAlign,
+                            letterSpacingSp = 0f
                         )
+                    }
+                }
+
+                // Eyedropper tap-to-sample overlay
+                if (eyedropperActive && onEyedropperTap != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(VmRadius.lg))
+                            .pointerInput(containerW, containerH) {
+                                detectTapGestures { offset ->
+                                    onEyedropperTap(
+                                        (offset.x / containerW).coerceIn(0f, 1f),
+                                        (offset.y / containerH).coerceIn(0f, 1f)
+                                    )
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(VmRadius.pill))
+                                .background(vmColors.scrimDark)
+                                .padding(horizontal = VmSpacing.sm, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = VmIcons.Eyedropper,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = tr("اضغط لالتقاط لون الكروما", "Tap frame to pick Chroma color"),
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
 
@@ -545,16 +639,28 @@ private fun StyledTextPreview(
     font: OverlayFont,
     style: OverlayTextStyle,
     colorHex: Long,
-    scale: Double
+    scale: Double,
+    align: TextAlignMode = TextAlignMode.CENTER,
+    letterSpacingSp: Float = 0f
 ) {
     val vmColors = VideoMixTheme.colors
-    val fontFamily = when (font) {
-        OverlayFont.TAJAWAL -> TajawalFontFamily
-        OverlayFont.CAIRO -> CairoFontFamily
-        OverlayFont.AMIRI -> AmiriFontFamily
+    val (fontFamily, fontWeight) = when (font) {
+        OverlayFont.TAJAWAL_REGULAR -> TajawalFontFamily to FontWeight.Normal
+        OverlayFont.TAJAWAL_MEDIUM -> TajawalFontFamily to FontWeight.Medium
+        OverlayFont.TAJAWAL_BOLD -> TajawalFontFamily to FontWeight.Bold
+        OverlayFont.TAJAWAL -> TajawalFontFamily to FontWeight.ExtraBold
+        OverlayFont.CAIRO -> CairoFontFamily to FontWeight.Normal
+        OverlayFont.AMIRI_REGULAR -> AmiriFontFamily to FontWeight.Normal
+        OverlayFont.AMIRI -> AmiriFontFamily to FontWeight.Bold
+    }
+    val textAlign = when (align) {
+        TextAlignMode.START -> TextAlign.Start
+        TextAlignMode.CENTER -> TextAlign.Center
+        TextAlignMode.END -> TextAlign.End
     }
     val textColor = Color(colorHex)
     val fontSize = (15 * scale).coerceIn(11.0, 26.0).sp
+    val letterSpacing = letterSpacingSp.coerceIn(-1f, 6f).sp
 
     when (style) {
         OverlayTextStyle.PILL -> {
@@ -568,9 +674,10 @@ private fun StyledTextPreview(
                     text = text,
                     color = textColor,
                     fontFamily = fontFamily,
-                    fontWeight = FontWeight.ExtraBold,
+                    fontWeight = fontWeight,
                     fontSize = fontSize,
-                    textAlign = TextAlign.Center,
+                    letterSpacing = letterSpacing,
+                    textAlign = textAlign,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -594,8 +701,10 @@ private fun StyledTextPreview(
                     text = text,
                     color = textColor,
                     fontFamily = fontFamily,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = fontWeight,
                     fontSize = fontSize,
+                    letterSpacing = letterSpacing,
+                    textAlign = textAlign,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = VmSpacing.sm, vertical = 5.dp)
@@ -609,9 +718,10 @@ private fun StyledTextPreview(
                     text = text,
                     color = Color.Black,
                     fontFamily = fontFamily,
-                    fontWeight = FontWeight.ExtraBold,
+                    fontWeight = fontWeight,
                     fontSize = fontSize,
-                    textAlign = TextAlign.Center,
+                    letterSpacing = letterSpacing,
+                    textAlign = textAlign,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.offset(1.dp, 1.dp)
@@ -620,9 +730,10 @@ private fun StyledTextPreview(
                     text = text,
                     color = textColor,
                     fontFamily = fontFamily,
-                    fontWeight = FontWeight.ExtraBold,
+                    fontWeight = fontWeight,
                     fontSize = fontSize,
-                    textAlign = TextAlign.Center,
+                    letterSpacing = letterSpacing,
+                    textAlign = textAlign,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -634,9 +745,10 @@ private fun StyledTextPreview(
                 text = text,
                 color = textColor,
                 fontFamily = fontFamily,
-                fontWeight = FontWeight.ExtraBold,
+                fontWeight = fontWeight,
                 fontSize = fontSize,
-                textAlign = TextAlign.Center,
+                letterSpacing = letterSpacing,
+                textAlign = textAlign,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )

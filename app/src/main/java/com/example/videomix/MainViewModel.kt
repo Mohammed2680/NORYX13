@@ -49,6 +49,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _draftHistory.value = prefs.loadDraftHistory()
     }
 
+    fun refreshProjects() {
+        _projects.value = prefs.loadProjects()
+    }
+
     fun duplicateDraft(draft: EditorDraft) {
         prefs.duplicateDraft(draft)
         refreshDrafts()

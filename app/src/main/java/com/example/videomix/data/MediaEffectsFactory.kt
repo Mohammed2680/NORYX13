@@ -27,10 +27,15 @@ import com.example.videomix.domain.ColorAdjustments
 import com.example.videomix.domain.EditorClip
 import com.example.videomix.domain.EditorDraft
 import com.example.videomix.domain.EditorEffect
+import com.example.videomix.domain.ImageDisplayMode
+import com.example.videomix.domain.MotionPreset
+import com.example.videomix.domain.OverlayAnimation
 import com.example.videomix.domain.VoiceEffect
 import com.example.videomix.domain.sampleKeyframes
 import com.google.common.collect.ImmutableList
 import kotlin.math.abs
+import kotlin.math.pow
+import kotlin.math.sin
 
 /**
  * Builds high-compatibility Media3 video/audio effects from an EditorDraft and per-clip transforms,
@@ -86,24 +91,71 @@ object MediaEffectsFactory {
             )
         }
 
-        // GPU-accelerated keyframe animation for position, scale, and rotation
-        if (clip != null && clip.keyframes.isNotEmpty()) {
+        // GPU-accelerated keyframe + MotionPreset (Ken Burns / Pan / Bounce / Shake / Spin)
+        if (clip != null && (clip.keyframes.isNotEmpty() || clip.motionPreset != MotionPreset.NONE)) {
             val kfs = clip.keyframes
+            val motion = clip.motionPreset
+            val clipDurMs = clip.outputDurationMs.coerceAtLeast(1L)
             effects.add(
                 MatrixTransformation { presentationTimeUs ->
                     val timeMs = (presentationTimeUs / 1000L).coerceAtLeast(0L)
+                    val progress = (timeMs.toFloat() / clipDurMs.toFloat()).coerceIn(0f, 1f)
                     val sample = sampleKeyframes(kfs, timeMs)
+                    var mScale = 1f
+                    var mTx = 0f
+                    var mTy = 0f
+                    var mRot = 0f
+                    when (motion) {
+                        MotionPreset.NONE -> Unit
+                        MotionPreset.KEN_BURNS_IN -> {
+                            mScale = 1.0f + 0.20f * progress
+                            mTx = 0.03f * progress
+                            mTy = 0.02f * progress
+                        }
+                        MotionPreset.KEN_BURNS_OUT -> {
+                            mScale = 1.22f - 0.22f * progress
+                            mTx = -0.02f * (1f - progress)
+                        }
+                        MotionPreset.PAN_LEFT -> {
+                            mScale = 1.20f
+                            mTx = 0.14f - 0.28f * progress
+                        }
+                        MotionPreset.PAN_RIGHT -> {
+                            mScale = 1.20f
+                            mTx = -0.14f + 0.28f * progress
+                        }
+                        MotionPreset.BOUNCE_POP -> {
+                            val t = (timeMs / 650f).coerceIn(0f, 1f)
+                            mScale = if (t < 1f) {
+                                0.84f + 0.24f * sin(t * Math.PI.toFloat() * 0.82f)
+                            } else 1.0f
+                        }
+                        MotionPreset.CAMERA_SHAKE -> {
+                            mScale = 1.07f
+                            val sec = timeMs / 1000f
+                            mTx = 0.018f * sin(sec * 17f)
+                            mTy = 0.015f * sin(sec * 23f + 1.2f)
+                        }
+                        MotionPreset.SLOW_SPIN -> {
+                            mScale = 1.14f
+                            mRot = sin(progress * Math.PI.toFloat() * 2f) * 5.5f
+                        }
+                    }
+                    val finalScale = (sample.scale * mScale).coerceIn(0.4f, 3.5f)
                     AndroidMatrix().apply {
-                        postScale(sample.scale.coerceIn(0.4f, 3f), sample.scale.coerceIn(0.4f, 3f))
-                        postRotate(sample.rotation)
-                        postTranslate(sample.offsetX * 2f, -sample.offsetY * 2f)
+                        postScale(finalScale, finalScale)
+                        postRotate(sample.rotation + mRot)
+                        postTranslate((sample.offsetX + mTx) * 2f, -(sample.offsetY + mTy) * 2f)
                     }
                 }
             )
         }
 
-        // Canvas aspect ratio framing
-        val layoutMode = if (targetDraft.blurMode == BlurMode.BLURRED_CANVAS) {
+        // Canvas aspect ratio framing honoring BlurMode and ImageDisplayMode (AUTO fit vs FILL crop)
+        val layoutMode = if (
+            targetDraft.blurMode == BlurMode.BLURRED_CANVAS ||
+            targetDraft.imageDisplayMode == ImageDisplayMode.AUTO
+        ) {
             Presentation.LAYOUT_SCALE_TO_FIT
         } else {
             Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
@@ -131,17 +183,63 @@ object MediaEffectsFactory {
             )
         }
 
+        // GPU Chroma Key (green/blue screen) + Opacity keyframe animation shader
+        if (clip != null) {
+            val chromaOpacityEffect = ChromaKeyAndOpacityEffect(
+                chromaKey = clip.chromaKey,
+                keyframes = clip.keyframes,
+                backgroundColorHex = targetDraft.backgroundColorHex
+            )
+            if (!chromaOpacityEffect.isNoOp(targetW, targetH)) {
+                effects.add(chromaOpacityEffect)
+            }
+        }
+
         val overlays = mutableListOf<TextureOverlay>()
 
-        // Static composite overlay: text, sticker, PIP image, vignette, fade, grain, glow, VHS, blur
+        val hasTimedPip = !targetDraft.overlayImageUri.isNullOrBlank() &&
+            (targetDraft.overlayImageStartMs > 0L || targetDraft.overlayImageEndMs > 0L)
+
+        val hasAnimatedTitle = targetDraft.overlayText.isNotBlank() &&
+            targetDraft.overlayAnimation != OverlayAnimation.NONE
+
+        // Static composite overlay: (non-animated) text, sticker, (un-timed) PIP image, vignette, fade, grain, glow, VHS, blur
         val overlayBitmap = OverlayRenderer.createCompositeOverlay(
             context = context,
             draft = targetDraft,
             width = targetW,
-            height = targetH
+            height = targetH,
+            includePip = !hasTimedPip,
+            includeTitle = !hasAnimatedTitle
         )
         if (overlayBitmap != null) {
             overlays.add(BitmapOverlay.createStaticBitmapOverlay(overlayBitmap))
+        }
+
+        // Animated title entrance overlay rendered frame-by-frame
+        if (hasAnimatedTitle) {
+            overlays.add(
+                TimedTitleOverlay(
+                    context = context,
+                    draft = targetDraft,
+                    clipOffsetMs = clipOffsetMs,
+                    width = targetW,
+                    height = targetH
+                )
+            )
+        }
+
+        // Timed PIP image overlay strictly visible inside [overlayImageStartMs, overlayImageEndMs]
+        if (hasTimedPip) {
+            overlays.add(
+                TimedPipOverlay(
+                    context = context,
+                    draft = targetDraft,
+                    clipOffsetMs = clipOffsetMs,
+                    width = targetW,
+                    height = targetH
+                )
+            )
         }
 
         // Timed animated captions overlay mapped to exact timeline presentation timestamps
@@ -175,11 +273,14 @@ object MediaEffectsFactory {
         fadeOutSec: Double = 0.0,
         eq: AudioEqSettings = AudioEqSettings(),
         noiseReduction: Boolean = false,
-        duckWindowsMs: List<Pair<Long, Long>> = emptyList()
+        duckWindowsMs: List<Pair<Long, Long>> = emptyList(),
+        leadingOffsetMs: Long = 0L,
+        pitchSemitones: Float = 0f
     ): List<AudioProcessor> {
         val processors = mutableListOf<AudioProcessor>()
         val safeSpeed = (speed.toFloat() * voiceEffect.speedFactor).coerceIn(0.25f, 4.0f)
-        val safePitch = voiceEffect.pitchFactor.coerceIn(0.5f, 2.0f)
+        val semitoneFactor = 2.0.pow((pitchSemitones.coerceIn(-12f, 12f) / 12f).toDouble()).toFloat()
+        val safePitch = (voiceEffect.pitchFactor * semitoneFactor).coerceIn(0.5f, 2.0f)
         if (abs(safeSpeed - 1.0f) > 0.01f || abs(safePitch - 1.0f) > 0.01f) {
             val sonic = SonicAudioProcessor().apply {
                 setSpeed(safeSpeed)
@@ -196,10 +297,6 @@ object MediaEffectsFactory {
             processors.add(ThreeBandEqAudioProcessor(eq))
         }
 
-        if (duckWindowsMs.isNotEmpty()) {
-            processors.add(AudioDuckingProcessor(duckWindowsMs = duckWindowsMs))
-        }
-
         if (fadeInSec > 0.05 || fadeOutSec > 0.05) {
             processors.add(
                 FadeAudioProcessor(
@@ -208,6 +305,15 @@ object MediaEffectsFactory {
                     fadeOutSec = fadeOutSec.toFloat()
                 )
             )
+        }
+
+        // Insert real leading silence BEFORE ducking so duck windows match global timeline timestamps
+        if (leadingOffsetMs > 0L) {
+            processors.add(LeadingSilenceAudioProcessor(offsetMs = leadingOffsetMs))
+        }
+
+        if (duckWindowsMs.isNotEmpty()) {
+            processors.add(AudioDuckingProcessor(duckWindowsMs = duckWindowsMs))
         }
 
         val safeVolume = volume.toFloat().coerceIn(0f, 2.0f)
@@ -311,6 +417,70 @@ object MediaEffectsFactory {
                 width = width,
                 height = height,
                 animProgress = step / 10f
+            )
+            cachedBitmap = bitmap
+            return bitmap
+        }
+    }
+
+    private class TimedPipOverlay(
+        private val context: Context,
+        private val draft: EditorDraft,
+        private val clipOffsetMs: Long,
+        private val width: Int,
+        private val height: Int
+    ) : BitmapOverlay() {
+
+        private var lastVisible: Boolean? = null
+        private var cachedBitmap: Bitmap? = null
+
+        override fun getBitmap(presentationTimeUs: Long): Bitmap {
+            val timelineMs = clipOffsetMs + (presentationTimeUs / 1000L)
+            val start = draft.overlayImageStartMs.coerceAtLeast(0L)
+            val end = if (draft.overlayImageEndMs > 0L) draft.overlayImageEndMs else Long.MAX_VALUE
+            val visible = timelineMs in start..end
+            if (visible == lastVisible && cachedBitmap != null) {
+                return cachedBitmap!!
+            }
+            lastVisible = visible
+            val bitmap = OverlayRenderer.createPipOverlayBitmap(
+                context = context,
+                draft = draft,
+                width = width,
+                height = height,
+                visible = visible
+            )
+            cachedBitmap = bitmap
+            return bitmap
+        }
+    }
+
+    private class TimedTitleOverlay(
+        private val context: Context,
+        private val draft: EditorDraft,
+        private val clipOffsetMs: Long,
+        private val width: Int,
+        private val height: Int
+    ) : BitmapOverlay() {
+
+        private var lastStep: Int = -1
+        private var cachedBitmap: Bitmap? = null
+
+        override fun getBitmap(presentationTimeUs: Long): Bitmap {
+            val timelineMs = clipOffsetMs + (presentationTimeUs / 1000L)
+            val animDurMs = (draft.overlayAnimDurationSec.coerceIn(0.15f, 3.0f) * 1000f).toLong()
+            val progress = (timelineMs.toFloat() / animDurMs.coerceAtLeast(100L).toFloat()).coerceIn(0f, 1f)
+            val step = (progress * 20f).toInt().coerceIn(0, 20)
+            if (step == lastStep && cachedBitmap != null) {
+                return cachedBitmap!!
+            }
+            lastStep = step
+            val bitmap = OverlayRenderer.createAnimatedTitleBitmap(
+                context = context,
+                draft = draft,
+                width = width,
+                height = height,
+                animProgress = step / 20f
             )
             cachedBitmap = bitmap
             return bitmap

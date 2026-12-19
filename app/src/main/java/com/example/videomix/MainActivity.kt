@@ -22,6 +22,7 @@ import androidx.navigation.toRoute
 import com.example.videomix.domain.AppThemePreference
 import com.example.videomix.domain.MediaProject
 import com.example.videomix.domain.ToolKind
+import com.example.videomix.export.ExportManager
 import com.example.videomix.ui.designsystem.VmMotion
 import com.example.videomix.ui.l10n.LocalIsArabic
 import com.example.videomix.ui.screens.FullEditorScreen
@@ -62,6 +63,11 @@ class MainActivity : ComponentActivity() {
             val projects by vm.projects.collectAsStateWithLifecycle()
             val activeDraft by vm.activeDraft.collectAsStateWithLifecycle()
             val draftHistory by vm.draftHistory.collectAsStateWithLifecycle()
+            val savedExportTick by ExportManager.savedProjectTick.collectAsStateWithLifecycle()
+
+            androidx.compose.runtime.LaunchedEffect(savedExportTick) {
+                vm.refreshProjects()
+            }
 
             val isArabic = settings.language == "ar"
             val darkTheme = when (settings.themePreference) {
@@ -158,9 +164,26 @@ class MainActivity : ComponentActivity() {
                                     navController.popBackStack()
                                 },
                                 onExported = vm::addProject,
+                                onOpenExportedProject = { project ->
+                                    navController.navigate(
+                                        PreviewRoute(
+                                            path = project.path,
+                                            contentUri = project.contentUri,
+                                            name = project.name,
+                                            createdAtEpochMs = project.createdAtEpochMs,
+                                            isAudio = project.isAudio,
+                                            durationMs = project.durationMs,
+                                            sizeBytes = project.sizeBytes
+                                        )
+                                    )
+                                },
                                 onShare = { media ->
                                     val mime = if (media.isAudio) "audio/*" else "video/*"
                                     vm.shareMedia(media.contentUri.toString(), mime, media.displayName)
+                                },
+                                onShareProject = { project ->
+                                    val mime = if (project.isAudio) "audio/*" else "video/*"
+                                    vm.shareMedia(project.contentUri, mime, project.name)
                                 }
                             )
                         }

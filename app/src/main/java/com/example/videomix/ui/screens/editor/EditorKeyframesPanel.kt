@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.videomix.domain.EditorDraft
 import com.example.videomix.domain.Keyframe
+import com.example.videomix.domain.MotionPreset
 import com.example.videomix.domain.SpeedRampPreset
 import com.example.videomix.domain.formatDuration
 import com.example.videomix.domain.sampleKeyframes
@@ -85,12 +86,14 @@ fun KeyframesPanelContent(
     var offsetY by remember { mutableFloatStateOf(sampled.offsetY) }
     var scale by remember { mutableFloatStateOf(sampled.scale) }
     var rotation by remember { mutableFloatStateOf(sampled.rotation) }
+    var opacity by remember { mutableFloatStateOf(sampled.opacity) }
 
     LaunchedEffect(clip.id, matchingKeyframe?.id, safeTimeMs / 150L) {
         offsetX = sampled.offsetX
         offsetY = sampled.offsetY
         scale = sampled.scale
         rotation = sampled.rotation
+        opacity = sampled.opacity
     }
 
     val updateClip: (com.example.videomix.domain.EditorClip) -> Unit = { updatedClip ->
@@ -102,8 +105,8 @@ fun KeyframesPanelContent(
 
     Text(
         text = tr(
-            "أضف إطارات مفتاحية لتحريك الموقع والحجم والدوران بسلاسة عبر GPU.",
-            "Add keyframes to animate position, scale, and rotation smoothly on GPU."
+            "أضف إطارات مفتاحية لتحريك الموقع والحجم والدوران والشفافية بسلاسة عبر GPU.",
+            "Add keyframes to animate position, scale, rotation, and opacity smoothly on GPU."
         ),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -155,6 +158,13 @@ fun KeyframesPanelContent(
         valueText = String.format(Locale.US, "%.0f°", rotation),
         onValueChange = { rotation = it }
     )
+    VmValueSlider(
+        label = tr("الشفافية (Opacity)", "Opacity"),
+        value = opacity,
+        valueRange = 0f..1f,
+        valueText = "${(opacity * 100f).toInt()}%",
+        onValueChange = { opacity = it }
+    )
 
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
@@ -174,7 +184,7 @@ fun KeyframesPanelContent(
                 val updated = if (matchingKeyframe != null) {
                     clip.keyframes.map {
                         if (it.id == matchingKeyframe.id) {
-                            it.copy(offsetX = offsetX, offsetY = offsetY, scale = scale, rotation = rotation)
+                            it.copy(offsetX = offsetX, offsetY = offsetY, scale = scale, rotation = rotation, opacity = opacity)
                         } else {
                             it
                         }
@@ -185,7 +195,8 @@ fun KeyframesPanelContent(
                         offsetX = offsetX,
                         offsetY = offsetY,
                         scale = scale,
-                        rotation = rotation
+                        rotation = rotation,
+                        opacity = opacity
                     )
                 }
                 updateClip(clip.copy(keyframes = updated.sortedBy { it.timeMs }))
@@ -200,6 +211,7 @@ fun KeyframesPanelContent(
                 offsetY = 0f
                 scale = 1.0f
                 rotation = 0f
+                opacity = 1.0f
             }
         )
     }
@@ -244,11 +256,12 @@ fun KeyframesPanelContent(
                         Text(
                             text = String.format(
                                 Locale.US,
-                                "X %+.0f%% · Y %+.0f%% · %.2f× · %.0f°",
+                                "X %+.0f%% · Y %+.0f%% · %.2f× · %.0f° · %.0f%%",
                                 kf.offsetX * 100f,
                                 kf.offsetY * 100f,
                                 kf.scale,
-                                kf.rotation
+                                kf.rotation,
+                                kf.opacity * 100f
                             ),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -261,6 +274,20 @@ fun KeyframesPanelContent(
                     }
                 }
             }
+        }
+    }
+
+    Text(tr("تأثيرات الكاميرا والحركة (Ken Burns)", "Zoom & Motion Presets"), style = MaterialTheme.typography.titleSmall)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
+        verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+    ) {
+        MotionPreset.entries.forEach { preset ->
+            VmChip(
+                label = preset.localizedLabel(isArabic),
+                selected = clip.motionPreset == preset,
+                onClick = { updateClip(clip.copy(motionPreset = preset)) }
+            )
         }
     }
 

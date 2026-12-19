@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import com.example.videomix.domain.AudioEqSettings
 import com.example.videomix.domain.AudioTrackItem
 import com.example.videomix.domain.EditorDraft
+import com.example.videomix.domain.EqPreset
 import com.example.videomix.domain.VoiceEffect
 import com.example.videomix.domain.formatDuration
 import com.example.videomix.ui.designsystem.VmAudioWaveform
@@ -272,40 +273,80 @@ fun AudioPanelContent(
         onCheckedChange = { onDraftChange(draft.copy(noiseReduction = it)) }
     )
 
-    // 3-Band Biquad EQ
+    // Frequency / Pitch Shift control (SonicAudioProcessor)
+    VmValueSlider(
+        label = tr("تردد الصوت / النغمة (Pitch)", "Pitch / Frequency"),
+        value = draft.audioPitchSemitones,
+        valueRange = -12f..12f,
+        valueText = String.format(Locale.US, "%+.0f st", draft.audioPitchSemitones),
+        onValueChange = { onDraftChange(draft.copy(audioPitchSemitones = it)) }
+    )
+
+    // 5-Band Biquad EQ + Presets
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(tr("المعادل الصوتي (3-Band EQ)", "3-Band EQ"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        Text(
+            text = tr("المعادل الصوتي (5-Band EQ)", "5-Band Equalizer"),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold
+        )
         if (!draft.audioEq.isNeutral) {
             TextButton(onClick = { onDraftChange(draft.copy(audioEq = AudioEqSettings())) }) {
                 Text(tr("إعادة ضبط", "Reset"))
             }
         }
     }
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
+        verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+    ) {
+        EqPreset.entries.forEach { preset ->
+            val target = AudioEqSettings.fromPreset(preset)
+            VmChip(
+                label = preset.localizedLabel(isArabic),
+                selected = draft.audioEq == target,
+                onClick = { onDraftChange(draft.copy(audioEq = target)) }
+            )
+        }
+    }
     val eq = draft.audioEq
     VmValueSlider(
-        label = tr("البيس (120 Hz)", "Low (120 Hz)"),
+        label = "60 Hz",
+        value = eq.band60Db,
+        valueRange = -12f..12f,
+        valueText = String.format(Locale.US, "%+.1f dB", eq.band60Db),
+        onValueChange = { onDraftChange(draft.copy(audioEq = eq.copy(band60Db = it))) }
+    )
+    VmValueSlider(
+        label = "230 Hz",
         value = eq.lowGainDb,
         valueRange = -12f..12f,
         valueText = String.format(Locale.US, "%+.1f dB", eq.lowGainDb),
         onValueChange = { onDraftChange(draft.copy(audioEq = eq.copy(lowGainDb = it))) }
     )
     VmValueSlider(
-        label = tr("المتوسط (1 kHz)", "Mid (1 kHz)"),
+        label = "910 Hz",
         value = eq.midGainDb,
         valueRange = -12f..12f,
         valueText = String.format(Locale.US, "%+.1f dB", eq.midGainDb),
         onValueChange = { onDraftChange(draft.copy(audioEq = eq.copy(midGainDb = it))) }
     )
     VmValueSlider(
-        label = tr("الحدة (8 kHz)", "High (8 kHz)"),
+        label = "3.6 kHz",
         value = eq.highGainDb,
         valueRange = -12f..12f,
         valueText = String.format(Locale.US, "%+.1f dB", eq.highGainDb),
         onValueChange = { onDraftChange(draft.copy(audioEq = eq.copy(highGainDb = it))) }
+    )
+    VmValueSlider(
+        label = "14 kHz",
+        value = eq.band14kDb,
+        valueRange = -12f..12f,
+        valueText = String.format(Locale.US, "%+.1f dB", eq.band14kDb),
+        onValueChange = { onDraftChange(draft.copy(audioEq = eq.copy(band14kDb = it))) }
     )
 
     // Voice Changer FX

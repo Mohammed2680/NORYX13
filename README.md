@@ -1,38 +1,30 @@
-# VideoMix — Pro Mobile Video & Audio Studio
+# VideoMix — KineMaster-Class Mobile Video & Audio Studio
 
-A native Android video and audio editing studio built with **Kotlin**, **Jetpack Compose**, **Material 3**, and **Media3 Transformer**, designed with full Arabic (RTL) and English (LTR) support and 100% on-device local processing.
+A native Android video and audio editing studio built with **Kotlin**, **Jetpack Compose**, **Material 3**, **OpenGL ES 2.0**, and **Media3 Transformer**, featuring full Arabic (RTL) and English (LTR) support and 100% on-device local processing.
 
-## Key Features
+## Key Capabilities
 
-### Synchronized Multi-Track Studio Editor
-- **Synchronized timeline** with shared horizontal scroll, clickable time ruler (`tap-to-seek`), proportional clip widths, zoom controls (`0.6×–3.0×`), trim handles, **split at playhead**, **duplicate clip**, reorder, and **freeze frame** capture (still PNG clip via Media3 `setImageDurationMs`).
-- **Independent visual tracks**: Video track (with golden **keyframe diamond markers**, `RAMP` badges, and per-boundary transition connectors), Text & Captions track (tap block to jump), PIP Image Overlay track, and **draggable Audio Track lanes** displaying real extracted PCM waveforms (`MediaExtractor` + `MediaCodec`), mute toggles, and horizontal offset dragging.
-- **Frame-by-frame preview transport** (`-1s`, `-1f`, Play/Pause, `+1f`, `+1s`, live scrubber, speed badge) with **live keyframe transform preview** (`graphicsLayer`).
+### KineMaster-Inspired Studio Workflow
+- **New Project Setup (`NewProjectSheet`)**: Configure project name, **7 exact aspect ratios** with visual frame previews (`16:9`, `9:16`, `1:1`, `4:3`, `3:4`, `4:5`, `2.25:1`), **Image Display Mode** (`Auto` fit vs `Fill` crop with miniature visual preview), **Default Image Duration** (`4.5s` default, applied to freeze frames), **Default Transition Duration** (`1.5s` default), device-probed resolution (`480p`–`4K`), FPS (`24/30/60`), codec (`H.264`/`H.265` with `HW`/`SW` status), and canvas background color.
+- **Separate Save & Export Popups**:
+  - **Save Project Dialog (`SaveProjectDialog`)**: Instant JSON draft saving with project name editing and zero rendering.
+  - **Export Config Dialog (`ExportConfigDialog`)**: Resolution, FPS, codec (`HW`/`SW`), quality preset, custom bitrate, estimated file size, **estimated export duration**, and **Start Export** / **Cancel**.
+- **Background Foreground Service Export (`VideoExportService` + `ExportManager`)**: Play-Policy-compliant foreground service (`foregroundServiceType="mediaProcessing|dataSync"`, runtime `POST_NOTIFICATIONS` on API 33+) with persistent ongoing progress notification, **Cancel** notification action, duplicate-job guard, automatic project persistence, and in-app `ExportStatusBanner` / `ExportStatusSheet` on both Home and Editor screens (with **Open / Share / Cancel / Retry / Dismiss**).
+- **3-Tab Hub**: **Studio** (quick launch, active draft resume, recent exports), **Tools** (10 dedicated video/audio quick tools), and **Projects** (active draft, archived draft history with duplicate/resume/delete, exported media library).
+- **Full-Screen Multi-Track Workspace**: Synchronized horizontal scroll timeline with tap-to-seek ruler, proportional video clips, golden keyframe diamonds, `RAMP` badges, transition connectors, clickable caption blocks, PIP overlay indicator lane, and draggable audio track bars with real extracted PCM waveforms (`MediaExtractor` + `MediaCodec`).
 
-### Advanced Audio Studio
-- **Independent multi-track mixer**: Add multiple external audio files (`OpenDocument`) and recorded AAC voiceovers (`MediaRecorder` with runtime `RECORD_AUDIO` permission); per-track volume, speed, fade-in/out, mute, offset readout, and delete.
-- **3-Band Biquad EQ**: Real PCM 16-bit biquad filtering at `120 Hz` (Low shelf), `1 kHz` (Mid peak), and `8 kHz` (High shelf), `-12..+12 dB`.
-- **Noise Reduction**: Adaptive PCM **soft noise gate** (`SoftNoiseGateAudioProcessor`) to attenuate quiet background hiss on original audio and voiceovers.
-- **Auto Audio Ducking**: Smooth gain reduction (`AudioDuckingProcessor`) on music tracks during voiceover time windows.
-- **Voice Changer & Master Fades**: Pitch/tone presets powered by `SonicAudioProcessor` and custom PCM `FadeAudioProcessor`.
-
-### Keyframes, Speed Ramping, Effects & Subtitles
-- **GPU Keyframe Animations**: Per-clip position (`X`/`Y`), scale, and rotation keyframes with smoothstep easing rendered in preview and on export via `MatrixTransformation`.
-- **Speed Ramp Presets**: `Uniform`, `Montage`, `Hero Slow-Mo`, `Bullet`, and `Jump Cut`.
-- **Color & Visual Effects**: Color presets and sliders (Brightness, Contrast, Saturation, Temperature, Tint, Highlights, Shadows); Blur modes (`Full frame`, `Blurred canvas`, draggable `Selected region`); Effects (`Glitch`, `VHS`, `Film Grain`, `Vignette`, `Glow`, `Shake`, `Zoom`, `RGB Split`, `Pixelate`, `Mirror`, `Fade`).
-- **Overlays & SRT Subtitles**: Styled text (`Pill`, `Outline`, `Lower Third`, `Minimal`), bundled fonts (`Tajawal`, `Cairo`, `Amiri`), stickers, **PIP image overlay** via zero-permission `PickVisualMedia`, **animated captions** (`None`, `Fade in`, `Slide up`, `Pop`), and **`.srt` subtitle import & export** (`OpenDocument` / `CreateDocument`).
-
-### Export Engine & Capability Probing
-- Real `MediaCodecList` probing for `H.264` / `H.265` encoder names, **`HW` / `SW` hardware-acceleration status**, max resolution (`480p`, `720p`, `1080p`, `2K`, `4K`), and max FPS (`24`, `30`, `60 FPS`).
-- Quality presets (`Master`, `High`, `Balanced`, `Compact`), custom bitrate slider (`1–35 Mbps`), live estimated file size, export progress, and cancellation/cleanup.
-
-### Quick Tools & Hub
-- **Video & Audio Tools**: Trim, Split, Merge, Speed (`0.25×–4.0×`), Crop & Rotate/Flip, Compress, Extract Audio (`.m4a` AAC), Mute, Replace Audio, Voice Changer.
-- **3-Tab Hub**: **Studio**, **Tools**, and **Projects** (active draft auto-save/resume, archived draft history with duplicate/delete, recent exports with play/share/rename/delete).
+### Real Media3 / OpenGL ES / PCM Rendering Pipeline
+- **GPU Chroma Key (Green / Blue Screen)**: Real-time OpenGL ES 2.0 `CbCr` chrominance keying shader (`ChromaKeyAndOpacityEffect`) with **Eyedropper pixel sampling** (tap preview frame to read real `Bitmap.getPixel`), **Similarity**, **Smoothness**, **Spill Suppression** (`uSpill`), and **Background Image replacement** (`GL_TEXTURE_2D` via zero-permission `PickVisualMedia`) or solid canvas color.
+- **GPU Keyframe & Motion Effects (`Ken Burns`)**: Smoothstep-interpolated transform keyframes (`X`, `Y`, `Scale`, `Rotation`, `Opacity`) combined with `MotionPreset` (`NONE`, `KEN_BURNS_IN`, `KEN_BURNS_OUT`, `PAN_LEFT`, `PAN_RIGHT`, `BOUNCE_POP`, `CAMERA_SHAKE`, `SLOW_SPIN`) via `MatrixTransformation` on export and `graphicsLayer` on live preview.
+- **7 Bundled Arabic & English Fonts + Text Animations**: Exposes all 7 bundled `.ttf` fonts (`Tajawal` Regular/Medium/Bold/ExtraBold, `Cairo` Regular, `Amiri` Regular/Bold) grouped by category, plus alignment (`Start/Center/End`), letter spacing, outline width, Arabic RTL shaping (`FIRSTSTRONG_RTL`), and 7 frame-by-frame **text entrance animations** (`NONE`, `FADE_IN`, `SLIDE_UP`, `ZOOM_IN`, `BOUNCE`, `TYPEWRITER`, `SPIN_IN`) rendered via `TimedTitleOverlay`.
+- **Advanced Audio Studio**: **Frequency / Pitch shift** (`-12..+12 st` via `SonicAudioProcessor`), **5-Band Biquad PCM EQ** (`60Hz`, `230Hz`, `910Hz`, `3.6kHz`, `14kHz`) with **6 EQ Presets** (`FLAT`, `BASS_BOOST`, `VOCAL`, `PODCAST`, `TREBLE`, `CINEMA`), independent multi-track audio mixer, true mid-timeline PCM silence padding (`LeadingSilenceAudioProcessor`), **Soft Noise Gate**, **Auto Audio Ducking**, in-app AAC voiceover recorder (`RECORD_AUDIO`), Voice Changer, and master/per-track fades.
+- **On-Device Video Reversal (`VideoReverser`)**: Real reverse-order frame decoding via `MediaMetadataRetriever` and H.264 encoding via `MediaCodec` Input Surface + `MediaMuxer` with deterministic monotonic timestamps and restore-to-forward.
+- **Timed PIP Image Overlays & SRT Subtitles**: Zero-permission Photo Picker PIP with `[startMs, endMs]` visibility window; `.srt` import (`OpenDocument`) & export (`CreateDocument`) with entrance animations.
 
 ## Technical Limitations & Verification Notes
-- **Build vs. device testing**: This project compiles cleanly via Gradle (`compile_applet`), but has **not** been tested on a physical Android device or emulator inside this cloud build container.
-- **Audio track offset on export**: Track `offsetMs` positions audio bars visually and drives ducking windows, and trims the tail duration; leading silence-padding for mid-timeline starts is not yet implemented inside Media3 export sequences.
-- **Speed ramps**: Export applies each preset's average speed factor (`speedRamp.averageFactor()`) uniformly per clip rather than variable frame-by-frame time-warping.
-- **Noise reduction**: Uses a real PCM adaptive soft noise gate (hiss attenuation), not neural/ML voice isolation.
-- **Intentionally omitted features**: Reverse video playback, optical video stabilization, and green screen/chroma key are omitted rather than simulated.
+- **Build vs. physical device testing**: Compiles cleanly via Gradle (`compile_applet`). Because this cloud container has no Android emulator or ADB access, **real-device runtime testing** across physical Android devices, codecs, notifications, and OpenGL drivers has not been performed.
+- **Export Pause / Resume**: Media3 `Transformer` does not expose a native mid-encode pause/resume API, so VideoMix honestly provides **Cancel** and **Retry** instead of a simulated Pause button.
+- **Chroma Key compositing**: Replaces keyed pixels with a **static background image texture or canvas background color** (single-stream GPU shader). Multi-layer *moving video behind video* compositing is not yet supported.
+- **Reverse clip scope**: Video-only reversed clips capped at `20 s`, max `960 px` dimension, and `18 FPS` to prevent OOM across Android chipsets.
+- **Speed ramps**: Export applies each preset's average speed factor uniformly per clip rather than variable frame-by-frame time-warping.
+- **Noise reduction**: Uses an adaptive PCM soft noise gate for hiss attenuation rather than ML/neural voice isolation.

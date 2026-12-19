@@ -73,6 +73,11 @@ import com.example.videomix.domain.MediaProject
 import com.example.videomix.domain.ToolKind
 import com.example.videomix.domain.formatDuration
 import com.example.videomix.domain.readableSize
+import com.example.videomix.export.ExportManager
+import com.example.videomix.ui.screens.export.ExportStatusBanner
+import com.example.videomix.ui.screens.export.ExportStatusSheet
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.videomix.ui.designsystem.VmAudioWaveform
 import com.example.videomix.ui.designsystem.VmBadge
 import com.example.videomix.ui.designsystem.VmBottomSheet
@@ -126,10 +131,14 @@ fun HomeScreen(
     onChangeTheme: (AppThemePreference) -> Unit
 ) {
     val isArabic = LocalIsArabic.current
+    val context = LocalContext.current
     val vmColors = VideoMixTheme.colors
+    val exportJobs by ExportManager.jobs.collectAsStateWithLifecycle()
 
     var currentTab by rememberSaveable { mutableStateOf(HomeTab.STUDIO) }
     var showPrefsSheet by remember { mutableStateOf(false) }
+    var showNewProjectSheet by remember { mutableStateOf(false) }
+    var showExportSheet by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<MediaProject?>(null) }
     var renameInput by remember { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<MediaProject?>(null) }
@@ -213,11 +222,21 @@ fun HomeScreen(
                         HomeHeaderBar(onOpenPreferences = { showPrefsSheet = true })
                     }
 
+                    if (exportJobs.isNotEmpty()) {
+                        item {
+                            ExportStatusBanner(
+                                jobs = exportJobs,
+                                onClick = { showExportSheet = true },
+                                onCancelActive = { ExportManager.cancelActive(context) }
+                            )
+                        }
+                    }
+
                     when (currentTab) {
                         HomeTab.STUDIO -> {
                             item {
                                 Spacer(modifier = Modifier.height(VmSpacing.xxs))
-                                HeroEditorCard(onClick = onOpenFullEditor)
+                                HeroEditorCard(onClick = { showNewProjectSheet = true })
                             }
 
                             if (activeDraft != null && activeDraft.clips.isNotEmpty()) {
@@ -327,7 +346,7 @@ fun HomeScreen(
                                 VmButton(
                                     label = tr("مشروع جديد في المحرر", "New project in editor"),
                                     icon = VmIcons.Add,
-                                    onClick = onOpenFullEditor,
+                                    onClick = { showNewProjectSheet = true },
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             }
@@ -450,6 +469,33 @@ fun HomeScreen(
                 onChangeTheme = onChangeTheme
             )
         }
+    }
+
+    if (showNewProjectSheet) {
+        NewProjectSheet(
+            onDismiss = { showNewProjectSheet = false },
+            onCreate = { configuredDraft ->
+                showNewProjectSheet = false
+                onResumeDraft(configuredDraft)
+            }
+        )
+    }
+
+    if (showExportSheet) {
+        ExportStatusSheet(
+            jobs = exportJobs,
+            onCancel = { ExportManager.cancelJob(context, it) },
+            onRetry = { ExportManager.retryJob(context, it) },
+            onDismissJob = { ExportManager.dismissJob(it) },
+            onOpenProject = { proj ->
+                showExportSheet = false
+                onOpenProject(proj)
+            },
+            onShareProject = { proj ->
+                onShareProject(proj)
+            },
+            onDismiss = { showExportSheet = false }
+        )
     }
 
     val currentRename = renameTarget

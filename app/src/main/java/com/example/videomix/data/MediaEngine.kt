@@ -652,6 +652,19 @@ class MediaEngine(private val context: Context) {
         }
     }
 
+    suspend fun reverseClip(
+        clip: EditorClip,
+        targetFps: Int = 18,
+        onProgress: (Float) -> Unit
+    ): File = VideoReverser.reverseClipToMp4(
+        context = context,
+        uriString = clip.uriString,
+        trimStartMs = clip.safeTrimStartMs,
+        trimEndMs = clip.safeTrimEndMs,
+        targetFps = targetFps,
+        onProgress = onProgress
+    )
+
     private fun buildDraftComposition(draft: EditorDraft, forceHeight: Int?): Composition {
         var cumulativeMs = 0L
         val videoItems = draft.clips.map { clip ->
@@ -688,7 +701,8 @@ class MediaEngine(private val context: Context) {
                     fadeInSec = draft.audioFadeInSec,
                     fadeOutSec = draft.audioFadeOutSec,
                     eq = draft.audioEq,
-                    noiseReduction = draft.noiseReduction
+                    noiseReduction = draft.noiseReduction,
+                    pitchSemitones = draft.audioPitchSemitones
                 )
             }
             EditedMediaItem.Builder(mediaItem)
@@ -734,7 +748,9 @@ class MediaEngine(private val context: Context) {
                             fadeOutSec = track.fadeOutSec.toDouble(),
                             eq = if (track.isVoiceover) draft.audioEq else com.example.videomix.domain.AudioEqSettings(),
                             noiseReduction = track.isVoiceover && draft.noiseReduction,
-                            duckWindowsMs = if (!track.isVoiceover) duckWindows else emptyList()
+                            duckWindowsMs = if (!track.isVoiceover) duckWindows else emptyList(),
+                            leadingOffsetMs = track.offsetMs.coerceAtLeast(0L),
+                            pitchSemitones = if (track.isVoiceover) draft.audioPitchSemitones else 0f
                         ),
                         emptyList()
                     )

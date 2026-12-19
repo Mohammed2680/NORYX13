@@ -99,9 +99,52 @@ fun CanvasRatio.localizedLabel(isArabic: Boolean): String = when (this) {
     CanvasRatio.LANDSCAPE -> "16:9"
     CanvasRatio.PORTRAIT -> "9:16"
     CanvasRatio.SQUARE -> "1:1"
+    CanvasRatio.CLASSIC -> "4:3"
+    CanvasRatio.PORTRAIT_THREE_FOUR -> "3:4"
     CanvasRatio.PORTRAIT_FOUR_FIVE -> "4:5"
     CanvasRatio.CINEMA -> "21:9"
-    CanvasRatio.CLASSIC -> "4:3"
+    CanvasRatio.CINEMA_WIDE -> "2.25:1"
+}
+
+fun com.example.videomix.domain.ImageDisplayMode.localizedLabel(isArabic: Boolean): String = when (this) {
+    com.example.videomix.domain.ImageDisplayMode.AUTO -> trSync(isArabic, "تلقائي (ملاءمة)", "Auto (Fit)")
+    com.example.videomix.domain.ImageDisplayMode.FILL -> trSync(isArabic, "ملء الإطار (قص)", "Fill (Crop)")
+}
+
+fun com.example.videomix.domain.EqPreset.localizedLabel(isArabic: Boolean): String = when (this) {
+    com.example.videomix.domain.EqPreset.FLAT -> trSync(isArabic, "متوازن", "Flat")
+    com.example.videomix.domain.EqPreset.BASS_BOOST -> trSync(isArabic, "تعزيز البيس", "Bass Boost")
+    com.example.videomix.domain.EqPreset.VOCAL -> trSync(isArabic, "صوت بشري", "Vocal")
+    com.example.videomix.domain.EqPreset.PODCAST -> trSync(isArabic, "بودكاست", "Podcast")
+    com.example.videomix.domain.EqPreset.TREBLE -> trSync(isArabic, "حدة واضحة", "Treble")
+    com.example.videomix.domain.EqPreset.CINEMA -> trSync(isArabic, "سينمائي", "Cinema")
+}
+
+fun com.example.videomix.domain.OverlayAnimation.localizedLabel(isArabic: Boolean): String = when (this) {
+    com.example.videomix.domain.OverlayAnimation.NONE -> trSync(isArabic, "بدون", "None")
+    com.example.videomix.domain.OverlayAnimation.FADE_IN -> trSync(isArabic, "تلاشي", "Fade in")
+    com.example.videomix.domain.OverlayAnimation.SLIDE_UP -> trSync(isArabic, "انزلاق", "Slide up")
+    com.example.videomix.domain.OverlayAnimation.ZOOM_IN -> trSync(isArabic, "تكبير", "Zoom in")
+    com.example.videomix.domain.OverlayAnimation.BOUNCE -> trSync(isArabic, "ارتداد", "Bounce")
+    com.example.videomix.domain.OverlayAnimation.TYPEWRITER -> trSync(isArabic, "آلة كاتبة", "Typewriter")
+    com.example.videomix.domain.OverlayAnimation.SPIN_IN -> trSync(isArabic, "دوران", "Spin in")
+}
+
+fun com.example.videomix.domain.MotionPreset.localizedLabel(isArabic: Boolean): String = when (this) {
+    com.example.videomix.domain.MotionPreset.NONE -> trSync(isArabic, "ثابت", "None")
+    com.example.videomix.domain.MotionPreset.KEN_BURNS_IN -> trSync(isArabic, "تقريب سينمائي", "Ken Burns In")
+    com.example.videomix.domain.MotionPreset.KEN_BURNS_OUT -> trSync(isArabic, "إبعاد سينمائي", "Ken Burns Out")
+    com.example.videomix.domain.MotionPreset.PAN_LEFT -> trSync(isArabic, "تحريك يسار", "Pan Left")
+    com.example.videomix.domain.MotionPreset.PAN_RIGHT -> trSync(isArabic, "تحريك يمين", "Pan Right")
+    com.example.videomix.domain.MotionPreset.BOUNCE_POP -> trSync(isArabic, "نبضة حركة", "Bounce Pop")
+    com.example.videomix.domain.MotionPreset.CAMERA_SHAKE -> trSync(isArabic, "اهتزاز كاميرا", "Camera Shake")
+    com.example.videomix.domain.MotionPreset.SLOW_SPIN -> trSync(isArabic, "دوران بطيء", "Slow Spin")
+}
+
+fun com.example.videomix.domain.TextAlignMode.localizedLabel(isArabic: Boolean): String = when (this) {
+    com.example.videomix.domain.TextAlignMode.START -> trSync(isArabic, "بداية", "Start")
+    com.example.videomix.domain.TextAlignMode.CENTER -> trSync(isArabic, "وسط", "Center")
+    com.example.videomix.domain.TextAlignMode.END -> trSync(isArabic, "نهاية", "End")
 }
 
 fun OverlayTextStyle.localizedLabel(isArabic: Boolean): String = when (this) {

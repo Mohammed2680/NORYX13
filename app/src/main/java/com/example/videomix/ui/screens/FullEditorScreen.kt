@@ -76,6 +76,13 @@ import com.example.videomix.domain.EditorTransitionOverride
 import com.example.videomix.domain.MediaProject
 import com.example.videomix.domain.formatDuration
 import com.example.videomix.domain.readableSize
+import com.example.videomix.export.ExportJobStatus
+import com.example.videomix.export.ExportManager
+import com.example.videomix.ui.screens.export.ExportConfigDialog
+import com.example.videomix.ui.screens.export.ExportStatusBanner
+import com.example.videomix.ui.screens.export.ExportStatusSheet
+import com.example.videomix.ui.screens.export.SaveProjectDialog
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.videomix.ui.designsystem.VmButton
 import com.example.videomix.ui.designsystem.VmCenteredContainer
 import com.example.videomix.ui.designsystem.VmChip
@@ -106,13 +113,17 @@ fun FullEditorScreen(
     initialDraft: EditorDraft? = null,
     onBack: () -> Unit,
     onExported: (MediaProject) -> Unit,
-    onShare: (PublishedMedia) -> Unit
+    onOpenExportedProject: (MediaProject) -> Unit = {},
+    onShare: (PublishedMedia) -> Unit,
+    onShareProject: (MediaProject) -> Unit = {}
 ) {
     val context = LocalContext.current
     val isArabic = LocalIsArabic.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
+    val exportJobs by ExportManager.jobs.collectAsStateWithLifecycle()
+    val fgExportRunning = exportJobs.any { it.status == ExportJobStatus.RUNNING }
 
     var draft by remember { mutableStateOf(initialDraft ?: EditorDraft()) }
     val undoStack = remember { mutableStateListOf<EditorDraft>() }
@@ -120,6 +131,11 @@ fun FullEditorScreen(
 
     var showRestoreDialog by remember { mutableStateOf<EditorDraft?>(null) }
     var showHistoryDialog by remember { mutableStateOf<List<ArchivedDraft>?>(null) }
+    var showNewProjectSheet by remember { mutableStateOf(false) }
+    var showExportDialog by remember { mutableStateOf(false) }
+    var showSaveDialog by remember { mutableStateOf(false) }
+    var showExportSheet by remember { mutableStateOf(false) }
+    var eyedropperActive by remember { mutableStateOf(false) }
     var showOptionsMenu by remember { mutableStateOf(false) }
     var transitionBoundaryIndex by remember { mutableStateOf<Int?>(null) }
 
@@ -433,6 +449,19 @@ fun FullEditorScreen(
         }
     }
 
+    // Zero-permission Photo Picker for Chroma Key background replacement image
+    val chromaBgPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val clip = draft.selectedClip ?: return@rememberLauncherForActivityResult
+        val nextClips = draft.clips.toMutableList()
+        val idx = draft.selectedClipIndex.coerceIn(0, nextClips.lastIndex)
+        nextClips[idx] = clip.copy(chromaKey = clip.chromaKey.copy(backgroundImageUri = uri.toString()))
+        commitDraft(draft.copy(clips = nextClips), true)
+        notify(trSync(isArabic, "تم تعيين صورة خلفية الكروما.", "Chroma background image set."))
+    }
+
     val startVoiceoverRecording: () -> Unit = {
         val result = voiceRecorder.start()
         if (result.isSuccess) {
@@ -500,53 +529,59 @@ fun FullEditorScreen(
         }
     }
 
-    val runExportInternal: () -> Unit = {
-        if (draft.clips.isNotEmpty() && !exporting && !previewBusy) {
-            val snapshot = draft
-            exporting = true
-            progress = 0f
-            busyLabel = trSync(isArabic, "يُصدّر الفيديو…", "Exporting video…")
-            activeJob = scope.launch {
-                try {
-                    val result = mediaEngine.exportEditorDraft(snapshot) { progress = it }
-                    val media = result.outputs.first()
-                    onExported(
-                        MediaProject(
-                            path = media.filePath,
-                            contentUri = media.contentUri.toString(),
-                            name = media.displayName,
-                            createdAtEpochMs = System.currentTimeMillis(),
-                            isAudio = false,
-                            durationMs = snapshot.outputDurationMs,
-                            sizeBytes = media.sizeBytes
-                        )
-                    )
-                    exportSuccess = Triple(media, result.encoderLabel, result.elapsedMs)
-                } catch (_: CancellationException) {
-                    notify(trSync(isArabic, "أُلغي التصدير.", "Export cancelled."))
-                } catch (error: Exception) {
-                    notify(error.localizedMessage ?: trSync(isArabic, "تعذّر تصدير الفيديو.", "Video export failed."))
-                } finally {
-                    exporting = false
-                    activeJob = null
-                }
-            }
+    val launchForegroundExport: () -> Unit = {
+        val started = ExportManager.startExport(context, draft)
+        if (started) {
+            showExportDialog = false
+            notify(
+                trSync(
+                    isArabic,
+                    "بدأ التصدير في الخلفية مع إشعار تقدم مباشر.",
+                    "Export started in the background with live progress notification."
+                )
+            )
+        } else {
+            notify(
+                trSync(
+                    isArabic,
+                    "هناك عملية تصدير جارية حاليًا بالفعل.",
+                    "An export is already running in the background."
+                )
+            )
         }
     }
 
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        // Proceed with foreground service export even if notification permission is declined
+        launchForegroundExport()
+    }
+
     val legacyStoragePerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) runExportInternal()
+        if (granted) launchForegroundExport()
         else notify(trSync(isArabic, "يرجى السماح بإذن التخزين لحفظ الفيديو.", "Please allow storage permission to save exports."))
     }
 
+    val triggerExportWithPermissions: () -> Unit = {
+        when {
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+                PackageManager.PERMISSION_GRANTED -> {
+                legacyStoragePerm.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            }
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED -> {
+                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            else -> launchForegroundExport()
+        }
+    }
+
     val startExport: () -> Unit = {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            legacyStoragePerm.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-        } else {
-            runExportInternal()
+        if (draft.clips.isNotEmpty() && !previewBusy) {
+            showExportDialog = true
         }
     }
 
@@ -616,11 +651,12 @@ fun FullEditorScreen(
                 runCatching {
                     mediaEngine.captureFreezeFrame(clip.uriString, t)
                 }.onSuccess { png ->
+                    val freezeDurMs = (draft.defaultImageDurationSec.coerceIn(1.0f, 15.0f) * 1000f).toLong()
                     val freezeClip = EditorClip(
                         id = "freeze-${UUID.randomUUID().toString().take(8)}",
                         uriString = Uri.fromFile(png).toString(),
                         name = trSync(isArabic, "إطار مجمد", "Freeze"),
-                        durationMs = 2500L,
+                        durationMs = freezeDurMs,
                         width = clip.width,
                         height = clip.height,
                         hasAudio = false,
@@ -630,9 +666,65 @@ fun FullEditorScreen(
                     val insertIdx = (draft.selectedClipIndex + 1).coerceAtMost(nextClips.size)
                     nextClips.add(insertIdx, freezeClip)
                     commitDraft(draft.copy(clips = nextClips, selectedClipIndex = insertIdx), true)
-                    notify(trSync(isArabic, "أُضيف إطار مجمد لمدة 2.5 ثانية.", "Added a 2.5s freeze frame."))
+                    notify(
+                        trSync(
+                            isArabic,
+                            "أُضيف إطار مجمد لمدة ${String.format(java.util.Locale.US, "%.1f", draft.defaultImageDurationSec)} ثانية.",
+                            "Added a ${String.format(java.util.Locale.US, "%.1f", draft.defaultImageDurationSec)}s freeze frame."
+                        )
+                    )
                 }.onFailure { err ->
                     notify(err.localizedMessage ?: trSync(isArabic, "تعذر التقاط الإطار.", "Failed to capture frame."))
+                }
+            }
+        }
+    }
+
+    val handleReverseClip: () -> Unit = {
+        val clip = draft.selectedClip
+        if (clip != null && !clip.isStillImage && !exporting && !previewBusy) {
+            if (clip.reversed && !clip.originalUriString.isNullOrBlank()) {
+                val restored = clip.copy(
+                    uriString = clip.originalUriString,
+                    originalUriString = null,
+                    reversed = false
+                )
+                val nextClips = draft.clips.toMutableList()
+                val idx = draft.selectedClipIndex.coerceIn(0, nextClips.lastIndex)
+                nextClips[idx] = restored
+                commitDraft(draft.copy(clips = nextClips), true)
+                notify(trSync(isArabic, "استُعيد الاتجاه الأصلي للمقطع.", "Original forward clip restored."))
+            } else {
+                exporting = true
+                progress = 0f
+                busyLabel = trSync(isArabic, "جارٍ عكس المقطع…", "Reversing clip…")
+                activeJob = scope.launch {
+                    try {
+                        val reversedFile = mediaEngine.reverseClip(clip) { progress = it }
+                        val meta = mediaEngine.probeVideo(Uri.fromFile(reversedFile))
+                        val nextClip = clip.copy(
+                            uriString = Uri.fromFile(reversedFile).toString(),
+                            originalUriString = clip.uriString,
+                            durationMs = meta.durationMs.coerceAtLeast(300L),
+                            trimStartMs = 0L,
+                            trimEndMs = meta.durationMs.coerceAtLeast(300L),
+                            hasAudio = false,
+                            reversed = true
+                        )
+                        val nextClips = draft.clips.toMutableList()
+                        val idx = draft.selectedClipIndex.coerceIn(0, nextClips.lastIndex)
+                        nextClips[idx] = nextClip
+                        draft = draft.copy(clips = nextClips)
+                        invalidatePreview()
+                        notify(trSync(isArabic, "تم عكس المقطع (حتى 20 ثانية، بلا صوت).", "Clip reversed (up to 20s, video-only)."))
+                    } catch (_: CancellationException) {
+                        notify(trSync(isArabic, "أُلغي عكس المقطع.", "Reverse cancelled."))
+                    } catch (err: Exception) {
+                        notify(err.localizedMessage ?: trSync(isArabic, "تعذر عكس المقطع.", "Failed to reverse clip."))
+                    } finally {
+                        exporting = false
+                        activeJob = null
+                    }
                 }
             }
         }
@@ -698,13 +790,11 @@ fun FullEditorScreen(
                             horizontalArrangement = Arrangement.spacedBy(VmSpacing.sm)
                         ) {
                             FilledTonalIconButton(
-                                onClick = {
-                                    prefs.saveActiveDraft(draft)
-                                    notify(trSync(isArabic, "حُفظت المسودة على الجهاز.", "Draft saved on this device."))
-                                },
-                                enabled = draft.clips.isNotEmpty()
+                                onClick = { showSaveDialog = true },
+                                enabled = draft.clips.isNotEmpty(),
+                                modifier = Modifier.testTag("full_editor_save_button")
                             ) {
-                                Icon(VmIcons.Save, contentDescription = tr("حفظ المسودة", "Save draft"))
+                                Icon(VmIcons.Save, contentDescription = tr("حفظ المشروع", "Save project"))
                             }
                             VmButton(
                                 label = tr("تصدير الفيديو", "Export video"),
@@ -786,14 +876,11 @@ fun FullEditorScreen(
                             onDismissRequest = { showOptionsMenu = false }
                         ) {
                             DropdownMenuItem(
-                                text = { Text(tr("حفظ المسودة", "Save draft")) },
+                                text = { Text(tr("حفظ المشروع", "Save project")) },
                                 leadingIcon = { Icon(VmIcons.Save, contentDescription = null) },
                                 onClick = {
                                     showOptionsMenu = false
-                                    if (draft.clips.isNotEmpty()) {
-                                        prefs.saveActiveDraft(draft)
-                                        notify(trSync(isArabic, "حُفظت المسودة على الجهاز.", "Draft saved on this device."))
-                                    }
+                                    if (draft.clips.isNotEmpty()) showSaveDialog = true
                                 }
                             )
                             DropdownMenuItem(
@@ -801,11 +888,7 @@ fun FullEditorScreen(
                                 leadingIcon = { Icon(VmIcons.Add, contentDescription = null) },
                                 onClick = {
                                     showOptionsMenu = false
-                                    if (draft.clips.isNotEmpty()) prefs.archiveDraft(draft)
-                                    undoStack.clear()
-                                    redoStack.clear()
-                                    draft = EditorDraft()
-                                    invalidatePreview()
+                                    showNewProjectSheet = true
                                 }
                             )
                             DropdownMenuItem(
@@ -828,6 +911,16 @@ fun FullEditorScreen(
                     contentPadding = PaddingValues(horizontal = VmSpacing.md, vertical = VmSpacing.xs),
                     verticalArrangement = Arrangement.spacedBy(VmSpacing.md)
                 ) {
+                    if (exportJobs.isNotEmpty()) {
+                        item {
+                            ExportStatusBanner(
+                                jobs = exportJobs,
+                                onClick = { showExportSheet = true },
+                                onCancelActive = { ExportManager.cancelActive(context) }
+                            )
+                        }
+                    }
+
                     item {
                         EditorPreviewCard(
                             player = player,
@@ -851,7 +944,34 @@ fun FullEditorScreen(
                                 player.seekTo(nextPos)
                             },
                             onRenderPreview = startRenderPreview,
-                            onRegionMoved = { l, t -> commitDraft(draft.copy(regionLeft = l, regionTop = t), false) }
+                            onRegionMoved = { l, t -> commitDraft(draft.copy(regionLeft = l, regionTop = t), false) },
+                            eyedropperActive = eyedropperActive,
+                            onEyedropperTap = { normX, normY ->
+                                val clip = draft.selectedClip ?: return@EditorPreviewCard
+                                eyedropperActive = false
+                                scope.launch {
+                                    val bmp = mediaEngine.getThumbnail(clip.uriString, positionMs, 360)
+                                    if (bmp != null) {
+                                        val px = (normX * (bmp.width - 1)).toInt().coerceIn(0, bmp.width - 1)
+                                        val py = (normY * (bmp.height - 1)).toInt().coerceIn(0, bmp.height - 1)
+                                        val sampledArgb = bmp.getPixel(px, py)
+                                        val solidHex = (0xFF000000L or (sampledArgb.toLong() and 0x00FFFFFFL))
+                                        val nextClips = draft.clips.toMutableList()
+                                        val idx = draft.selectedClipIndex.coerceIn(0, nextClips.lastIndex)
+                                        nextClips[idx] = clip.copy(chromaKey = clip.chromaKey.copy(keyColorHex = solidHex))
+                                        commitDraft(draft.copy(clips = nextClips), true)
+                                        notify(
+                                            trSync(
+                                                isArabic,
+                                                "تم التقاط اللون #${String.format("%06X", solidHex and 0xFFFFFFL)}.",
+                                                "Sampled Chroma color #${String.format("%06X", solidHex and 0xFFFFFFL)}."
+                                            )
+                                        )
+                                    } else {
+                                        notify(trSync(isArabic, "تعذر قراءة بكسل الإطار.", "Could not sample frame pixel."))
+                                    }
+                                }
+                            }
                         )
                     }
 
@@ -982,6 +1102,7 @@ fun FullEditorScreen(
                                 }
                             },
                             onFreezeFrame = handleFreezeFrame,
+                            onReverseClip = handleReverseClip,
                             onRemoveClip = {
                                 if (draft.clips.isNotEmpty()) {
                                     val next = draft.clips.toMutableList().apply {
@@ -1003,6 +1124,18 @@ fun FullEditorScreen(
                                 imageOverlayPicker.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
+                            },
+                            onPickChromaBgImage = {
+                                chromaBgPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            eyedropperActive = eyedropperActive,
+                            onToggleEyedropper = {
+                                eyedropperActive = !eyedropperActive
+                                if (eyedropperActive) {
+                                    player.pause()
+                                }
                             },
                             onImportSrt = { srtImportLauncher.launch(arrayOf("*/*")) },
                             onExportSrt = {
@@ -1030,6 +1163,62 @@ fun FullEditorScreen(
                 }
             }
         }
+    }
+
+    if (showNewProjectSheet) {
+        NewProjectSheet(
+            onDismiss = { showNewProjectSheet = false },
+            onCreate = { configuredDraft ->
+                showNewProjectSheet = false
+                if (draft.clips.isNotEmpty()) prefs.archiveDraft(draft)
+                undoStack.clear()
+                redoStack.clear()
+                draft = configuredDraft
+                invalidatePreview()
+            }
+        )
+    }
+
+    if (showExportDialog) {
+        ExportConfigDialog(
+            draft = draft,
+            exportRunning = fgExportRunning,
+            onDraftChange = { commitDraft(it, false) },
+            onStartExport = triggerExportWithPermissions,
+            onDismiss = { showExportDialog = false }
+        )
+    }
+
+    if (showSaveDialog) {
+        SaveProjectDialog(
+            initialName = draft.name,
+            clipCount = draft.clips.size,
+            durationMs = draft.outputDurationMs,
+            onConfirmSave = { newName ->
+                val savedDraft = draft.copy(name = newName)
+                draft = savedDraft
+                prefs.saveActiveDraft(savedDraft)
+                prefs.archiveDraft(savedDraft)
+                showSaveDialog = false
+                notify(trSync(isArabic, "تم حفظ المشروع «$newName» بنجاح.", "Saved project \"$newName\"."))
+            },
+            onDismiss = { showSaveDialog = false }
+        )
+    }
+
+    if (showExportSheet) {
+        ExportStatusSheet(
+            jobs = exportJobs,
+            onCancel = { ExportManager.cancelJob(context, it) },
+            onRetry = { ExportManager.retryJob(context, it) },
+            onDismissJob = { ExportManager.dismissJob(it) },
+            onOpenProject = { proj ->
+                showExportSheet = false
+                onOpenExportedProject(proj)
+            },
+            onShareProject = { proj -> onShareProject(proj) },
+            onDismiss = { showExportSheet = false }
+        )
     }
 
     val pendingRestore = showRestoreDialog

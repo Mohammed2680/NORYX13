@@ -50,19 +50,43 @@ data class EditorTransitionOverride(
 
 @Serializable
 enum class CanvasRatio {
-    ORIGINAL, LANDSCAPE, PORTRAIT, SQUARE, PORTRAIT_FOUR_FIVE, CINEMA, CLASSIC
+    ORIGINAL, LANDSCAPE, PORTRAIT, SQUARE, CLASSIC, PORTRAIT_THREE_FOUR, PORTRAIT_FOUR_FIVE, CINEMA, CINEMA_WIDE
 }
 
 @Serializable
-enum class OverlayFont(val familyName: String) {
-    TAJAWAL("Tajawal"),
-    CAIRO("Cairo"),
-    AMIRI("Amiri")
+enum class ImageDisplayMode {
+    AUTO, FILL
+}
+
+@Serializable
+enum class TextAlignMode {
+    START, CENTER, END
+}
+
+@Serializable
+enum class OverlayFont(val familyName: String, val category: String) {
+    TAJAWAL_REGULAR("Tajawal Regular", "Modern"),
+    TAJAWAL_MEDIUM("Tajawal Medium", "Modern"),
+    TAJAWAL_BOLD("Tajawal Bold", "Display"),
+    TAJAWAL("Tajawal ExtraBold", "Display"),
+    CAIRO("Cairo", "Modern"),
+    AMIRI_REGULAR("Amiri Regular", "Serif"),
+    AMIRI("Amiri Bold", "Serif")
 }
 
 @Serializable
 enum class OverlayTextStyle {
     PILL, OUTLINE, LOWER_THIRD, MINIMAL
+}
+
+@Serializable
+enum class OverlayAnimation {
+    NONE, FADE_IN, SLIDE_UP, ZOOM_IN, BOUNCE, TYPEWRITER, SPIN_IN
+}
+
+@Serializable
+enum class MotionPreset {
+    NONE, KEN_BURNS_IN, KEN_BURNS_OUT, PAN_LEFT, PAN_RIGHT, BOUNCE_POP, CAMERA_SHAKE, SLOW_SPIN
 }
 
 @Serializable
@@ -117,20 +141,32 @@ enum class SpeedRampPreset {
 }
 
 @Serializable
+data class ChromaKeySettings(
+    val enabled: Boolean = false,
+    val keyColorHex: Long = 0xFF00C853,
+    val similarity: Float = 0.36f,
+    val smoothness: Float = 0.14f,
+    val spillSuppression: Float = 0.35f,
+    val backgroundImageUri: String? = null
+)
+
+@Serializable
 data class Keyframe(
     val id: String = "kf-${UUID.randomUUID().toString().take(8)}",
     val timeMs: Long,
     val offsetX: Float = 0f, // normalized [-0.5..0.5]
     val offsetY: Float = 0f, // normalized [-0.5..0.5]
     val scale: Float = 1.0f, // [0.5..2.5]
-    val rotation: Float = 0f // degrees [-180..180]
+    val rotation: Float = 0f, // degrees [-180..180]
+    val opacity: Float = 1.0f // [0.0..1.0]
 )
 
 data class SampledTransform(
     val offsetX: Float = 0f,
     val offsetY: Float = 0f,
     val scale: Float = 1.0f,
-    val rotation: Float = 0f
+    val rotation: Float = 0f,
+    val opacity: Float = 1.0f
 )
 
 fun sampleKeyframes(keyframes: List<Keyframe>, timeMs: Long): SampledTransform {
@@ -138,11 +174,11 @@ fun sampleKeyframes(keyframes: List<Keyframe>, timeMs: Long): SampledTransform {
     val sorted = keyframes.sortedBy { it.timeMs }
     if (timeMs <= sorted.first().timeMs) {
         val k = sorted.first()
-        return SampledTransform(k.offsetX, k.offsetY, k.scale, k.rotation)
+        return SampledTransform(k.offsetX, k.offsetY, k.scale, k.rotation, k.opacity.coerceIn(0f, 1f))
     }
     if (timeMs >= sorted.last().timeMs) {
         val k = sorted.last()
-        return SampledTransform(k.offsetX, k.offsetY, k.scale, k.rotation)
+        return SampledTransform(k.offsetX, k.offsetY, k.scale, k.rotation, k.opacity.coerceIn(0f, 1f))
     }
     for (i in 0 until sorted.lastIndex) {
         val a = sorted[i]
@@ -156,7 +192,8 @@ fun sampleKeyframes(keyframes: List<Keyframe>, timeMs: Long): SampledTransform {
                 offsetX = a.offsetX + (b.offsetX - a.offsetX) * e,
                 offsetY = a.offsetY + (b.offsetY - a.offsetY) * e,
                 scale = a.scale + (b.scale - a.scale) * e,
-                rotation = a.rotation + (b.rotation - a.rotation) * e
+                rotation = a.rotation + (b.rotation - a.rotation) * e,
+                opacity = (a.opacity + (b.opacity - a.opacity) * e).coerceIn(0f, 1f)
             )
         }
     }
@@ -164,15 +201,36 @@ fun sampleKeyframes(keyframes: List<Keyframe>, timeMs: Long): SampledTransform {
 }
 
 @Serializable
+enum class EqPreset(val gains: List<Float>) {
+    FLAT(listOf(0f, 0f, 0f, 0f, 0f)),
+    BASS_BOOST(listOf(6f, 4f, 0f, 0f, 1f)),
+    VOCAL(listOf(-2f, 0f, 3.5f, 4.5f, 1.5f)),
+    PODCAST(listOf(-4f, 1f, 3f, 3.5f, 1f)),
+    TREBLE(listOf(-1f, 0f, 1f, 4f, 6f)),
+    CINEMA(listOf(5f, 2f, -1f, 2.5f, 4f))
+}
+
+@Serializable
 data class AudioEqSettings(
-    val lowGainDb: Float = 0f,  // -12..+12 dB (120 Hz shelf)
-    val midGainDb: Float = 0f,  // -12..+12 dB (1000 Hz peak)
-    val highGainDb: Float = 0f  // -12..+12 dB (8000 Hz shelf)
+    val band60Db: Float = 0f,     // 60 Hz low shelf
+    val lowGainDb: Float = 0f,    // 230 Hz peak (backward-compat name)
+    val midGainDb: Float = 0f,    // 910 Hz peak
+    val highGainDb: Float = 0f,   // 3.6 kHz peak
+    val band14kDb: Float = 0f     // 14 kHz high shelf
 ) {
     val isNeutral: Boolean
-        get() = kotlin.math.abs(lowGainDb) < 0.25f &&
+        get() = kotlin.math.abs(band60Db) < 0.25f &&
+            kotlin.math.abs(lowGainDb) < 0.25f &&
             kotlin.math.abs(midGainDb) < 0.25f &&
-            kotlin.math.abs(highGainDb) < 0.25f
+            kotlin.math.abs(highGainDb) < 0.25f &&
+            kotlin.math.abs(band14kDb) < 0.25f
+
+    companion object {
+        fun fromPreset(preset: EqPreset): AudioEqSettings {
+            val g = preset.gains
+            return AudioEqSettings(g[0], g[1], g[2], g[3], g[4])
+        }
+    }
 }
 
 @Serializable
@@ -230,8 +288,12 @@ data class EditorClip(
     val flipVertical: Boolean = false,
     val cropZoom: Float = 1.0f,
     val isStillImage: Boolean = false,
+    val reversed: Boolean = false,
+    val originalUriString: String? = null,
     val speedRamp: SpeedRampPreset = SpeedRampPreset.UNIFORM,
-    val keyframes: List<Keyframe> = emptyList()
+    val motionPreset: MotionPreset = MotionPreset.NONE,
+    val keyframes: List<Keyframe> = emptyList(),
+    val chromaKey: ChromaKeySettings = ChromaKeySettings()
 ) {
     val safeDurationMs: Long get() = durationMs.coerceAtLeast(1L)
     val safeTrimStartMs: Long get() = trimStartMs.coerceIn(0L, safeDurationMs - 1L)
@@ -277,9 +339,12 @@ data class EditorDraft(
     val regionWidth: Double = 0.5,
     val regionHeight: Double = 0.5,
     val transition: EditorTransition = EditorTransition.FADE,
-    val transitionSeconds: Double = 0.6,
+    val transitionSeconds: Double = 1.5,
     val transitionOverrides: List<EditorTransitionOverride> = emptyList(),
     val canvasRatio: CanvasRatio = CanvasRatio.ORIGINAL,
+    val imageDisplayMode: ImageDisplayMode = ImageDisplayMode.AUTO,
+    val defaultImageDurationSec: Float = 4.5f,
+    val defaultTransitionDurationSec: Float = 1.5f,
     val backgroundColorHex: Long = 0xFF0E1018,
     val outputHeight: Int = 1080,
     val fps: Int = 30,
@@ -291,6 +356,7 @@ data class EditorDraft(
     val audioFadeInSec: Double = 0.0,
     val audioFadeOutSec: Double = 0.0,
     val voiceEffect: VoiceEffect = VoiceEffect.NONE,
+    val audioPitchSemitones: Float = 0f,
     val audioEq: AudioEqSettings = AudioEqSettings(),
     val noiseReduction: Boolean = false,
     val audioDucking: Boolean = false,
@@ -306,6 +372,11 @@ data class EditorDraft(
     val overlayFont: OverlayFont = OverlayFont.TAJAWAL,
     val overlayTextColorHex: Long = 0xFFFFFFFF,
     val overlayTextStyle: OverlayTextStyle = OverlayTextStyle.PILL,
+    val overlayTextAlign: TextAlignMode = TextAlignMode.CENTER,
+    val overlayLetterSpacing: Float = 0f,
+    val overlayOutlineWidth: Float = 1.0f,
+    val overlayAnimation: OverlayAnimation = OverlayAnimation.NONE,
+    val overlayAnimDurationSec: Float = 0.65f,
     val stickerKey: String = "",
     val stickerAnimated: Boolean = false,
     val overlayX: Double = 0.5,
@@ -434,9 +505,11 @@ data class EditorDraft(
             CanvasRatio.LANDSCAPE -> safeH.toDouble() * 16.0 / 9.0
             CanvasRatio.PORTRAIT -> safeH.toDouble() * 9.0 / 16.0
             CanvasRatio.SQUARE -> safeH.toDouble()
+            CanvasRatio.CLASSIC -> safeH.toDouble() * 4.0 / 3.0
+            CanvasRatio.PORTRAIT_THREE_FOUR -> safeH.toDouble() * 3.0 / 4.0
             CanvasRatio.PORTRAIT_FOUR_FIVE -> safeH.toDouble() * 4.0 / 5.0
             CanvasRatio.CINEMA -> safeH.toDouble() * 21.0 / 9.0
-            CanvasRatio.CLASSIC -> safeH.toDouble() * 4.0 / 3.0
+            CanvasRatio.CINEMA_WIDE -> safeH.toDouble() * 2.25
         }
         return evenDimension(rawW.roundToInt().coerceAtLeast(2)) to safeH
     }
