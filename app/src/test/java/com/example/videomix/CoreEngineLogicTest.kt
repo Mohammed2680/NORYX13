@@ -4,6 +4,7 @@ import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import com.example.videomix.data.AnimatedGifDecoder
 import com.example.videomix.data.AnimatedStickerStore
+import com.example.videomix.data.ChromaKeyProcessor
 import com.example.videomix.data.DecodedGifFrame
 import com.example.videomix.data.DecodedGifSequence
 import com.example.videomix.data.SpectralDenoiseAudioProcessor
@@ -16,6 +17,9 @@ import com.example.videomix.domain.ChromaKeySettings
 import com.example.videomix.domain.EditorClip
 import com.example.videomix.domain.EditorDraft
 import com.example.videomix.domain.EditorLayer
+import com.example.videomix.domain.EditorPanel
+import com.example.videomix.domain.Keyframe
+import com.example.videomix.domain.LayerBlendMode
 import com.example.videomix.domain.LayerDrawingStroke
 import com.example.videomix.domain.LayerEffectStyle
 import com.example.videomix.domain.LayerInAnimation
@@ -24,12 +28,21 @@ import com.example.videomix.domain.LayerOverallAnimation
 import com.example.videomix.domain.LayerStrokePoint
 import com.example.videomix.domain.LayerType
 import com.example.videomix.domain.NoiseReductionMode
+import com.example.videomix.domain.computePinchZoomAroundCentroid
+import com.example.videomix.domain.computeSingleFingerHandleTransform
+import com.example.videomix.domain.removeLayerKeyframeById
 import com.example.videomix.domain.sampleLayerAnimation
 import com.example.videomix.domain.sliceByTypewriterProgress
+import com.example.videomix.domain.slipLayerSource
+import com.example.videomix.domain.slipLayerWindow
+import com.example.videomix.domain.splitLayerAtTime
+import com.example.videomix.domain.upsertLayerKeyframe
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
@@ -323,6 +336,396 @@ class CoreEngineLogicTest {
         val inRms = rms(inputSamples, tailStart, outSamples.size)
         val outRms = rms(outSamples, tailStart, outSamples.size)
         assertTrue("Expected spectral denoiser to reduce noise RMS (in=$inRms, out=$outRms)", outRms < inRms)
+    }
+
+    @Test
+    fun chromaKeyProcessor_removesGreenAndBlueScreensAndSuppressesSpill() {
+        val pureGreen = 0xFF00C853.toInt()
+        val pureBlue = 0xFF0070F3.toInt()
+        val skinTone = 0xFFD99B78.toInt()
+        val spillEdge = 0xFF60B86A.toInt()
+
+        val fgPixels = intArrayOf(pureGreen, pureBlue, skinTone, spillEdge)
+        val outGreen = IntArray(fgPixels.size)
+        val greenSettings = ChromaKeySettings(
+            enabled = true,
+            keyColorHex = 0xFF00C853L,
+            similarity = 0.25f,
+            tolerance = 0.05f,
+            smoothness = 0.12f,
+            feathering = 0.05f,
+            spillSuppression = 0.8f
+        )
+        ChromaKeyProcessor.applyChromaKeyPixels(fgPixels, outGreen, greenSettings)
+        // Pure green becomes transparent
+        assertEquals(0, (outGreen[0] ushr 24) and 0xFF)
+        // Blue and skin remain opaque
+        assertTrue("Blue should stay visible under green key", ((outGreen[1] ushr 24) and 0xFF) > 220)
+        assertTrue("Skin tone should stay visible under green key", ((outGreen[2] ushr 24) and 0xFF) > 220)
+        // Spill suppression keeps green channel lower than original on semi-edge pixel
+        val edgeG = (outGreen[3] ushr 8) and 0xFF
+        assertTrue("Expected green spill suppression on edge pixel (got g=$edgeG)", edgeG < 0xB8)
+
+        // Blue screen keying test
+        val blueFg = intArrayOf(pureBlue, skinTone)
+        val outBlue = IntArray(blueFg.size)
+        val blueSettings = ChromaKeySettings(
+            enabled = true,
+            keyColorHex = 0xFF0070F3L,
+            similarity = 0.28f,
+            smoothness = 0.1f,
+            spillSuppression = 0.5f
+        )
+        ChromaKeyProcessor.applyChromaKeyPixels(blueFg, outBlue, blueSettings)
+        assertEquals("Keyed blue pixel should become transparent", 0, (outBlue[0] ushr 24) and 0xFF)
+        assertEquals("Foreground skin pixel should remain intact", skinTone, outBlue[1])
+
+        // Disabled chroma key preserves original foreground untouched
+        val outDisabled = IntArray(fgPixels.size)
+        ChromaKeyProcessor.applyChromaKeyPixels(fgPixels, outDisabled, ChromaKeySettings(enabled = false))
+        assertEquals(pureGreen, outDisabled[0])
+        assertEquals(skinTone, outDisabled[2])
+    }
+
+    @Test
+    fun computePinchZoomAroundCentroid_anchorsCentroidAndClampsScale() {
+        // Zooming 2x centered right on the layer keeps x,y anchored
+        val centered = computePinchZoomAroundCentroid(
+            currentX = 0.5f,
+            currentY = 0.5f,
+            currentScale = 1.0f,
+            centroidX = 0.5f,
+            centroidY = 0.5f,
+            panDeltaX = 0.0f,
+            panDeltaY = 0.0f,
+            zoomFactor = 2.0f
+        )
+        assertEquals(0.5f, centered.x, 0.001f)
+        assertEquals(0.5f, centered.y, 0.001f)
+        assertEquals(2.0f, centered.scale, 0.001f)
+
+        // Zooming 2x around an off-center point shifts layer away from centroid proportionally
+        val offCenter = computePinchZoomAroundCentroid(
+            currentX = 0.5f,
+            currentY = 0.5f,
+            currentScale = 1.0f,
+            centroidX = 0.2f,
+            centroidY = 0.5f,
+            panDeltaX = 0.0f,
+            panDeltaY = 0.0f,
+            zoomFactor = 2.0f
+        )
+        assertEquals(0.8f, offCenter.x, 0.001f)
+        assertEquals(0.5f, offCenter.y, 0.001f)
+
+        // Scale clamps cleanly and pan delta shifts position
+        val clamped = computePinchZoomAroundCentroid(
+            currentX = 0.4f,
+            currentY = 0.4f,
+            currentScale = 3.0f,
+            centroidX = 0.4f,
+            centroidY = 0.4f,
+            panDeltaX = 0.1f,
+            panDeltaY = -0.1f,
+            zoomFactor = 5.0f,
+            minScale = 0.25f,
+            maxScale = 3.5f
+        )
+        assertEquals(3.5f, clamped.scale, 0.001f)
+        assertEquals(0.5f, clamped.x, 0.001f)
+        assertEquals(0.3f, clamped.y, 0.001f)
+    }
+
+    @Test
+    fun unifiedToolbar_hasTwelveCategoriesAndPersistsLayerChromaAndPan() {
+        assertEquals(12, EditorPanel.entries.size)
+
+        val draft = EditorDraft(
+            clips = listOf(
+                EditorClip(
+                    id = "c_pan",
+                    uriString = "content://media/main.mp4",
+                    name = "main.mp4",
+                    durationMs = 5000L,
+                    cropZoom = 1.8f,
+                    panX = -0.12f,
+                    panY = 0.08f
+                )
+            ),
+            layers = listOf(
+                EditorLayer(
+                    id = "lv_ck",
+                    name = "Green Screen Overlay",
+                    type = LayerType.VIDEO,
+                    mediaUri = "content://media/gs.mp4",
+                    chromaKey = ChromaKeySettings(
+                        enabled = true,
+                        keyColorHex = 0xFF00C853L,
+                        similarity = 0.34f,
+                        tolerance = 0.14f,
+                        smoothness = 0.18f,
+                        feathering = 0.22f,
+                        spillSuppression = 0.65f,
+                        backgroundVideoUri = "content://media/bg_loop.mp4"
+                    )
+                )
+            )
+        )
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val decoded = json.decodeFromString<EditorDraft>(json.encodeToString(draft))
+
+        assertEquals(-0.12f, decoded.clips.first().panX, 0.001f)
+        assertEquals(0.08f, decoded.clips.first().panY, 0.001f)
+        val ck = decoded.layers.first().chromaKey
+        assertTrue(ck.enabled)
+        assertEquals(0.14f, ck.tolerance, 0.001f)
+        assertEquals(0.22f, ck.feathering, 0.001f)
+        assertEquals("content://media/bg_loop.mp4", ck.backgroundVideoUri)
+    }
+
+    @Test
+    fun splitLayerAtTime_splitsVideoContinuouslyAndRejectsEdges() {
+        val videoLayer = EditorLayer(
+            id = "lyr_vid",
+            name = "Overlay",
+            type = LayerType.VIDEO,
+            startMs = 1000L,
+            endMs = 5000L,
+            sourceStartMs = 500L,
+            sourceEndMs = 6500L,
+            sourceDurationMs = 8000L,
+            clipSpeed = 1.5f
+        )
+        // Edge splits rejected (< 200ms margin)
+        assertNull(splitLayerAtTime(videoLayer, 1100L, "r"))
+        assertNull(splitLayerAtTime(videoLayer, 4900L, "r"))
+
+        val split = splitLayerAtTime(videoLayer, 3000L, "lyr_vid_r")
+        assertNotNull(split)
+        val (left, right) = split!!
+        assertEquals(1000L, left.startMs)
+        assertEquals(3000L, left.endMs)
+        assertEquals(3000L, right.startMs)
+        assertEquals(5000L, right.endMs)
+        assertEquals("lyr_vid_r", right.id)
+        // Source time continuous: 500 + 2000 * 1.5 = 3500
+        assertEquals(3500L, left.sourceEndMs)
+        assertEquals(3500L, right.sourceStartMs)
+        assertEquals(6500L, right.sourceEndMs)
+    }
+
+    @Test
+    fun slipLayerWindowAndSource_preserveSpanAndClampBounds() {
+        val layer = EditorLayer(
+            id = "lyr_slip",
+            name = "Clip",
+            type = LayerType.VIDEO,
+            startMs = 2000L,
+            endMs = 5000L,
+            sourceStartMs = 1000L,
+            sourceEndMs = 4000L,
+            sourceDurationMs = 6000L
+        )
+        // Window shift clamped at start=0 and end=totalDuration
+        val clampedStart = slipLayerWindow(layer, -5000L, totalDurationMs = 8000L)
+        assertEquals(0L, clampedStart.startMs)
+        assertEquals(3000L, clampedStart.endMs)
+
+        val clampedEnd = slipLayerWindow(layer, 5000L, totalDurationMs = 8000L)
+        assertEquals(5000L, clampedEnd.startMs)
+        assertEquals(8000L, clampedEnd.endMs)
+
+        // Source slip preserves 3000ms span inside [0..6000]
+        val slippedFwd = slipLayerSource(layer, 4000L)
+        assertEquals(3000L, slippedFwd.sourceStartMs)
+        assertEquals(6000L, slippedFwd.sourceEndMs)
+
+        val slippedBack = slipLayerSource(layer, -4000L)
+        assertEquals(0L, slippedBack.sourceStartMs)
+        assertEquals(3000L, slippedBack.sourceEndMs)
+
+        // Non-video layers ignore slipLayerSource
+        val textLayer = EditorLayer(id = "t", name = "T", type = LayerType.TEXT)
+        assertEquals(textLayer, slipLayerSource(textLayer, 500L))
+    }
+
+    @Test
+    fun singleFingerHandleTransform_andLayerFlipSerialization() {
+        // Scaling out doubles distance -> doubles scale, clamped to maxScale
+        val scaled = computeSingleFingerHandleTransform(
+            centerX = 100f,
+            centerY = 100f,
+            prevPointerX = 150f,
+            prevPointerY = 100f,
+            nextPointerX = 200f,
+            nextPointerY = 100f,
+            currentScale = 1.0f,
+            currentRotationDeg = 0f,
+            updateScale = true,
+            updateRotation = false
+        )
+        assertEquals(2.0f, scaled.scale, 0.001f)
+        assertEquals(0f, scaled.rotationDeg, 0.001f)
+
+        // Rotation from +90° (100,150) to 180° (50,100) wraps cleanly into -180..180
+        val rotated = computeSingleFingerHandleTransform(
+            centerX = 100f,
+            centerY = 100f,
+            prevPointerX = 100f,
+            prevPointerY = 150f,
+            nextPointerX = 50f,
+            nextPointerY = 100f,
+            currentScale = 1.2f,
+            currentRotationDeg = 160f,
+            updateScale = false,
+            updateRotation = true
+        )
+        assertEquals(1.2f, rotated.scale, 0.001f)
+        assertEquals(-110f, rotated.rotationDeg, 0.5f)
+
+        // Flip horizontal / vertical JSON round-trip
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val original = EditorLayer(
+            id = "flip_1",
+            name = "Flipped",
+            type = LayerType.IMAGE,
+            flipHorizontal = true,
+            flipVertical = true
+        )
+        val restored = json.decodeFromString<EditorLayer>(json.encodeToString(original))
+        assertTrue(restored.flipHorizontal)
+        assertTrue(restored.flipVertical)
+    }
+
+    @Test
+    fun blendModes_glIdsExportSupportAndJsonBackwardCompatibility() {
+        val expectedIds = listOf(0, 1, 2, 3, 4, 5, 6)
+        assertEquals(expectedIds, LayerBlendMode.entries.map { it.glModeId })
+        assertTrue(LayerBlendMode.entries.all { it.isExportSupported })
+        assertEquals(7, LayerBlendMode.entries.size)
+
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val clip = EditorClip(
+            id = "c_blend",
+            uriString = "content://media/v.mp4",
+            name = "v.mp4",
+            durationMs = 4000L,
+            blendMode = LayerBlendMode.OVERLAY
+        )
+        val layer = EditorLayer(
+            id = "l_blend",
+            name = "Title",
+            type = LayerType.TEXT,
+            blendMode = LayerBlendMode.SCREEN
+        )
+        assertEquals(LayerBlendMode.OVERLAY, json.decodeFromString<EditorClip>(json.encodeToString(clip)).blendMode)
+        assertEquals(LayerBlendMode.SCREEN, json.decodeFromString<EditorLayer>(json.encodeToString(layer)).blendMode)
+
+        // Legacy drafts without blendMode or keyframes default safely
+        val legacyClipJson = """{"id":"old_c","uriString":"content://x","name":"x.mp4","durationMs":1000}"""
+        val legacyLayerJson = """{"id":"old_l","name":"Legacy","type":"TEXT"}"""
+        val legacyClip = json.decodeFromString<EditorClip>(legacyClipJson)
+        val legacyLayer = json.decodeFromString<EditorLayer>(legacyLayerJson)
+        assertEquals(LayerBlendMode.NORMAL, legacyClip.blendMode)
+        assertEquals(LayerBlendMode.NORMAL, legacyLayer.blendMode)
+        assertTrue(legacyLayer.keyframes.isEmpty())
+    }
+
+    @Test
+    fun layerKeyframes_upsertRemoveSamplingAndSlipAttachment() {
+        var layer = EditorLayer(
+            id = "lyr_kf",
+            name = "Logo",
+            type = LayerType.IMAGE,
+            startMs = 2000L,
+            endMs = 6000L,
+            opacity = 1.0f
+        )
+
+        // Insert start & end keyframes in global timeline coordinates
+        layer = upsertLayerKeyframe(
+            layer = layer,
+            timelineMs = 2000L,
+            offsetX = -0.2f,
+            offsetY = 0.0f,
+            scale = 1.0f,
+            rotation = 0f,
+            opacity = 0.2f,
+            newId = "kf_start"
+        )
+        layer = upsertLayerKeyframe(
+            layer = layer,
+            timelineMs = 6000L,
+            offsetX = 0.2f,
+            offsetY = 0.1f,
+            scale = 2.0f,
+            rotation = 90f,
+            opacity = 1.0f,
+            newId = "kf_end"
+        )
+        assertEquals(2, layer.keyframes.size)
+        assertEquals(0L, layer.keyframes[0].timeMs)
+        assertEquals(4000L, layer.keyframes[1].timeMs)
+
+        // Snaps & updates existing keyframe within 150ms instead of duplicating
+        layer = upsertLayerKeyframe(
+            layer = layer,
+            timelineMs = 2100L,
+            offsetX = -0.2f,
+            offsetY = 0.0f,
+            scale = 1.0f,
+            rotation = 0f,
+            opacity = 0.4f,
+            newId = "kf_dup"
+        )
+        assertEquals(2, layer.keyframes.size)
+        assertEquals(0.4f, layer.keyframes[0].opacity, 0.001f)
+
+        // Midpoint interpolation (smoothstep at t=0.5 -> e=0.5)
+        val midSample = sampleLayerAnimation(layer, 4000L)
+        assertEquals(0.0f, midSample.offsetX, 0.01f)
+        assertEquals(0.05f, midSample.offsetY, 0.01f)
+        assertEquals(1.5f, midSample.scale, 0.01f)
+        assertEquals(45f, midSample.rotation, 0.5f)
+        assertEquals(0.7f, midSample.alpha, 0.01f)
+
+        // Slipping layer forward by +1000ms keeps keyframes attached in local time
+        val slipped = slipLayerWindow(layer, deltaMs = 1000L, totalDurationMs = 10000L)
+        assertEquals(3000L, slipped.startMs)
+        assertEquals(7000L, slipped.endMs)
+        val slippedMid = sampleLayerAnimation(slipped, 5000L)
+        assertEquals(1.5f, slippedMid.scale, 0.01f)
+        assertEquals(45f, slippedMid.rotation, 0.5f)
+
+        // Remove by id
+        val removed = removeLayerKeyframeById(layer, "kf_start")
+        assertEquals(1, removed.keyframes.size)
+        assertEquals("kf_end", removed.keyframes.first().id)
+    }
+
+    @Test
+    fun splitLayerAtTime_rebasesKeyframesForLeftAndRight() {
+        val layer = EditorLayer(
+            id = "lyr_kf_split",
+            name = "Animated",
+            type = LayerType.TEXT,
+            startMs = 1000L,
+            endMs = 5000L,
+            keyframes = listOf(
+                Keyframe(id = "k0", timeMs = 0L, offsetX = -0.2f),
+                Keyframe(id = "k1", timeMs = 2000L, offsetX = 0.0f, scale = 1.5f),
+                Keyframe(id = "k2", timeMs = 4000L, offsetX = 0.2f, scale = 2.0f)
+            )
+        )
+        val split = splitLayerAtTime(layer, 3000L, newRightId = "lyr_kf_right")
+        assertNotNull(split)
+        val (left, right) = split!!
+        // left covers 1000..3000 -> local 0..2000 (keeps k0, k1)
+        assertEquals(listOf(0L, 2000L), left.keyframes.map { it.timeMs })
+        // right covers 3000..5000 -> rebased local 0..2000 (keeps k1@0, k2@2000)
+        assertEquals(listOf(0L, 2000L), right.keyframes.map { it.timeMs })
+        assertEquals(1.5f, right.keyframes[0].scale, 0.001f)
+        assertEquals(2.0f, right.keyframes[1].scale, 0.001f)
     }
 
     private fun rms(samples: ShortArray, from: Int, to: Int): Double {

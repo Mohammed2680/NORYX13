@@ -1,6 +1,7 @@
 package com.example.videomix.ui.screens
 
 import android.graphics.Bitmap
+import android.graphics.Paint
 import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -37,7 +38,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,10 +50,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -63,6 +69,7 @@ import com.example.videomix.data.OverlayRenderer
 import com.example.videomix.domain.AudioTrackItem
 import com.example.videomix.domain.EditorClip
 import com.example.videomix.domain.EditorDraft
+import com.example.videomix.domain.EditorSelectionMode
 import com.example.videomix.domain.LayerType
 import com.example.videomix.domain.SpeedRampPreset
 import com.example.videomix.domain.formatDuration
@@ -73,16 +80,20 @@ import com.example.videomix.ui.designsystem.VmSpacing
 import com.example.videomix.ui.l10n.tr
 import com.example.videomix.ui.theme.VideoMixTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 @Composable
 fun EditorTimeline(
     draft: EditorDraft,
+    selectionMode: EditorSelectionMode,
     playheadMs: Long,
     mediaEngine: MediaEngine,
     onSelectClip: (Int) -> Unit,
@@ -93,16 +104,20 @@ fun EditorTimeline(
     onToggleAudioTrackMute: (trackId: String) -> Unit,
     onAddVideo: () -> Unit,
     onEditTransition: (Int) -> Unit,
-    onSelectLayer: (String) -> Unit = {}
+    onSelectLayer: (String) -> Unit = {},
+    onDeselectAll: () -> Unit = {},
+    onStepMs: (Long) -> Unit = {}
 ) {
     val selected = draft.selectedClip
+    val isMainClipSelected = selectionMode is EditorSelectionMode.MainClip
+    val selectedLayerId = (selectionMode as? EditorSelectionMode.Layer)?.layerId
     val vmColors = VideoMixTheme.colors
     val zoom = draft.timelineZoom.coerceIn(0.6f, 3.0f)
     val totalMs = draft.outputDurationMs.coerceAtLeast(1000L)
     val pixelsPerSecDp = (52f * zoom).dp
     val density = LocalDensity.current
     val pixelsPerSecPx = with(density) { pixelsPerSecDp.toPx() }.coerceAtLeast(1f)
-    val totalWidthDp = ((totalMs / 1000f) * pixelsPerSecDp.value).coerceAtLeast(300f).dp
+    val totalWidthDp = ((totalMs / 1000f) * pixelsPerSecDp.value).coerceAtLeast(180f).dp
     val scrollState = rememberScrollState()
 
     val clipTimelineOffsetMs = remember(draft.clips, draft.selectedClipIndex) {
@@ -114,31 +129,79 @@ fun EditorTimeline(
     }
     val globalPlayheadMs = (clipTimelineOffsetMs + (playheadMs - (selected?.safeTrimStartMs ?: 0L)).coerceAtLeast(0L))
         .coerceIn(0L, totalMs)
-    val playheadXDp = ((globalPlayheadMs / 1000f) * pixelsPerSecDp.value).dp
 
     val audioTracks = draft.effectiveAudioTracks
+    val currentOnSeek by rememberUpdatedState(onSeekTimeline)
+    val currentTotalMs by rememberUpdatedState(totalMs)
+    val currentPxPerSec by rememberUpdatedState(pixelsPerSecPx)
+
+    // Bidirectional sync: manual scroll scrubs playhead without fighting programmatic playback scroll
+    var programmaticScrolling by remember { mutableStateOf(false) }
+    LaunchedEffect(scrollState) {
+        snapshotFlow { scrollState.value to scrollState.isScrollInProgress }
+            .filter { (_, scrolling) -> scrolling && !programmaticScrolling }
+            .distinctUntilChanged()
+            .collect { (scrollX, _) ->
+                val targetMs = ((scrollX / currentPxPerSec) * 1000f)
+                    .roundToLong()
+                    .coerceIn(0L, currentTotalMs)
+                currentOnSeek(targetMs)
+            }
+    }
+
+    LaunchedEffect(globalPlayheadMs, pixelsPerSecPx) {
+        if (!scrollState.isScrollInProgress) {
+            val targetPx = ((globalPlayheadMs / 1000f) * pixelsPerSecPx).roundToInt()
+                .coerceIn(0, scrollState.maxValue)
+            if (abs(scrollState.value - targetPx) > 4) {
+                programmaticScrolling = true
+                try {
+                    scrollState.scrollTo(targetPx)
+                } finally {
+                    programmaticScrolling = false
+                }
+            }
+        }
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
     ) {
-        // Header toolbar
+        // Compact Timeline Header: exact playhead timecode, frame-step shortcuts, zoom, add media
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = tr("الخط الزمني متعدد المسارات", "Multi-track timeline"),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                text = formatExactTimecode(globalPlayheadMs),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
             )
+            Text(
+                text = " / ${formatDuration(draft.outputDurationMs)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            IconButton(
+                onClick = { onStepMs(-100L) },
+                modifier = Modifier.testTag("timeline_step_back")
+            ) {
+                Icon(VmIcons.StepBack, contentDescription = tr("إطار للخلف", "Previous frame"), modifier = Modifier.size(18.dp))
+            }
+            IconButton(
+                onClick = { onStepMs(100L) },
+                modifier = Modifier.testTag("timeline_step_forward")
+            ) {
+                Icon(VmIcons.StepForward, contentDescription = tr("إطار للأمام", "Next frame"), modifier = Modifier.size(18.dp))
+            }
             IconButton(
                 onClick = { onZoomChanged((zoom - 0.35f).coerceAtLeast(0.6f)) },
                 enabled = zoom > 0.61f
             ) {
-                Icon(VmIcons.ZoomOut, contentDescription = tr("تصغير المسار", "Zoom out"), modifier = Modifier.size(20.dp))
+                Icon(VmIcons.ZoomOut, contentDescription = tr("تصغير المسار", "Zoom out"), modifier = Modifier.size(18.dp))
             }
             Text(
                 text = String.format(Locale.US, "%.1f×", zoom),
@@ -149,14 +212,8 @@ fun EditorTimeline(
                 onClick = { onZoomChanged((zoom + 0.35f).coerceAtMost(3.0f)) },
                 enabled = zoom < 2.99f
             ) {
-                Icon(VmIcons.ZoomIn, contentDescription = tr("تكبير المسار", "Zoom in"), modifier = Modifier.size(20.dp))
+                Icon(VmIcons.ZoomIn, contentDescription = tr("تكبير المسار", "Zoom in"), modifier = Modifier.size(18.dp))
             }
-            Text(
-                text = formatDuration(draft.outputDurationMs),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Spacer(modifier = Modifier.width(VmSpacing.xxs))
             FilledTonalIconButton(onClick = onAddVideo) {
                 Icon(VmIcons.Add, contentDescription = tr("إضافة فيديو", "Add video"))
             }
@@ -190,140 +247,114 @@ fun EditorTimeline(
                 }
             }
         } else {
-            // Synchronized multi-track scroll area
-            Box(
+            // Fixed-center-playhead synchronized multi-track timeline
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(VmRadius.sm))
                     .background(vmColors.surfaceSunken)
                     .border(1.dp, vmColors.cardBorderSubtle, RoundedCornerShape(VmRadius.sm))
-                    .padding(vertical = VmSpacing.xs)
             ) {
+                val viewportWidthDp = maxWidth
+                val halfViewportDp = viewportWidthDp / 2f
+                val viewportWidthPx = with(density) { viewportWidthDp.toPx() }
+
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(scrollState)
-                        .padding(horizontal = VmSpacing.sm)
+                        .pointerInput(Unit) {
+                            detectTapGestures {
+                                // Tapping empty space returns cleanly to Global Hub
+                                onDeselectAll()
+                            }
+                        }
+                        .padding(horizontal = halfViewportDp, vertical = VmSpacing.xs)
                 ) {
-                    Box(modifier = Modifier.width(totalWidthDp)) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            // Time Ruler (tap to seek!)
-                            TimelineRuler(
-                                totalMs = totalMs,
-                                pixelsPerSecDp = pixelsPerSecDp,
-                                onSeekMs = onSeekTimeline
-                            )
+                    Column(
+                        modifier = Modifier.width(totalWidthDp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        // Canvas-drawn Time Ruler (culled to visible viewport for fast 3.0× zoom)
+                        CanvasTimelineRuler(
+                            totalMs = totalMs,
+                            pixelsPerSecDp = pixelsPerSecDp,
+                            scrollXPx = scrollState.value.toFloat(),
+                            viewportWidthPx = viewportWidthPx,
+                            onSeekMs = onSeekTimeline
+                        )
 
-                            // Track 1: Video Clips
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.height(64.dp)
+                        // Track 1: Main Sequential Video / Image Clips
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.height(64.dp)
+                        ) {
+                            draft.clips.forEachIndexed { index, clip ->
+                                val tileW = ((clip.outputDurationMs / 1000f) * pixelsPerSecDp.value)
+                                    .coerceAtLeast(56f).dp
+                                TimelineClipTile(
+                                    index = index,
+                                    clip = clip,
+                                    width = tileW,
+                                    selected = isMainClipSelected && index == draft.selectedClipIndex,
+                                    mediaEngine = mediaEngine,
+                                    onClick = { onSelectClip(index) }
+                                )
+                                if (index < draft.clips.lastIndex) {
+                                    val boundarySettings = draft.transitionForBoundary(index)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (boundarySettings.isEnabled) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.surfaceContainerHighest
+                                            )
+                                            .clickable { onEditTransition(index) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (boundarySettings.isEnabled) VmIcons.Swap else VmIcons.Add,
+                                            contentDescription = tr("تعديل الانتقال", "Edit transition"),
+                                            tint = if (boundarySettings.isEnabled) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Track 2: Text & Timed Captions
+                        if (draft.captions.isNotEmpty() || draft.overlayText.isNotBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(26.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.08f))
                             ) {
-                                draft.clips.forEachIndexed { index, clip ->
-                                    val tileW = ((clip.outputDurationMs / 1000f) * pixelsPerSecDp.value)
-                                        .coerceAtLeast(56f).dp
-                                    TimelineClipTile(
-                                        index = index,
-                                        clip = clip,
-                                        width = tileW,
-                                        selected = index == draft.selectedClipIndex,
-                                        mediaEngine = mediaEngine,
-                                        onClick = { onSelectClip(index) }
-                                    )
-                                    if (index < draft.clips.lastIndex) {
-                                        val boundarySettings = draft.transitionForBoundary(index)
-                                        Box(
-                                            modifier = Modifier
-                                                .size(28.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    if (boundarySettings.isEnabled) MaterialTheme.colorScheme.primary
-                                                    else MaterialTheme.colorScheme.surfaceContainerHighest
-                                                )
-                                                .clickable { onEditTransition(index) },
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = if (boundarySettings.isEnabled) VmIcons.Swap else VmIcons.Add,
-                                                contentDescription = tr("تعديل الانتقال", "Edit transition"),
-                                                tint = if (boundarySettings.isEnabled) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                        }
+                                if (draft.overlayText.isNotBlank()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 2.dp, vertical = 2.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        Text(
+                                            text = "T  ${draft.overlayText}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 6.dp)
+                                        )
                                     }
                                 }
-                            }
-
-                            // Track 2: Text & Timed Captions
-                            if (draft.captions.isNotEmpty() || draft.overlayText.isNotBlank()) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(26.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.08f))
-                                ) {
-                                    if (draft.overlayText.isNotBlank()) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .padding(horizontal = 2.dp, vertical = 2.dp)
-                                                .clip(RoundedCornerShape(4.dp))
-                                                .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
-                                            contentAlignment = Alignment.CenterStart
-                                        ) {
-                                            Text(
-                                                text = "T  ${draft.overlayText}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = Color.White,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.padding(horizontal = 6.dp)
-                                            )
-                                        }
-                                    }
-                                    draft.captions.forEach { cap ->
-                                        val startDp = ((cap.startMs / 1000f) * pixelsPerSecDp.value).dp
-                                        val wDp = (((cap.endMs - cap.startMs).coerceAtLeast(350L) / 1000f) * pixelsPerSecDp.value).dp
-                                        Box(
-                                            modifier = Modifier
-                                                .offset(x = startDp)
-                                                .width(wDp)
-                                                .fillMaxHeight()
-                                                .padding(vertical = 2.dp)
-                                                .clip(RoundedCornerShape(4.dp))
-                                                .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.85f))
-                                                .clickable { onSeekTimeline(cap.startMs) }
-                                                .padding(horizontal = 4.dp),
-                                            contentAlignment = Alignment.CenterStart
-                                        ) {
-                                            Text(
-                                                text = cap.text,
-                                                fontSize = 10.sp,
-                                                color = Color.White,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Track 3: Image Overlay (PIP)
-                            if (!draft.overlayImageUri.isNullOrBlank()) {
-                                val ovStart = draft.overlayImageStartMs.coerceIn(0L, totalMs)
-                                val ovEnd = if (draft.overlayImageEndMs > ovStart) {
-                                    draft.overlayImageEndMs.coerceAtMost(totalMs)
-                                } else totalMs
-                                val startDp = ((ovStart / 1000f) * pixelsPerSecDp.value).dp
-                                val wDp = (((ovEnd - ovStart).coerceAtLeast(500L) / 1000f) * pixelsPerSecDp.value).dp
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(22.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.08f))
-                                ) {
+                                draft.captions.forEach { cap ->
+                                    val startDp = ((cap.startMs / 1000f) * pixelsPerSecDp.value).dp
+                                    val wDp = (((cap.endMs - cap.startMs).coerceAtLeast(350L) / 1000f) * pixelsPerSecDp.value).dp
                                     Box(
                                         modifier = Modifier
                                             .offset(x = startDp)
@@ -331,12 +362,13 @@ fun EditorTimeline(
                                             .fillMaxHeight()
                                             .padding(vertical = 2.dp)
                                             .clip(RoundedCornerShape(4.dp))
-                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.72f))
-                                            .padding(horizontal = 6.dp),
+                                            .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.85f))
+                                            .clickable { onSeekTimeline(cap.startMs) }
+                                            .padding(horizontal = 4.dp),
                                         contentAlignment = Alignment.CenterStart
                                     ) {
                                         Text(
-                                            text = "PIP · ${draft.overlayImageName ?: "Image"}",
+                                            text = cap.text,
                                             fontSize = 10.sp,
                                             color = Color.White,
                                             maxLines = 1,
@@ -345,100 +377,153 @@ fun EditorTimeline(
                                     }
                                 }
                             }
+                        }
 
-                            // Track 3b+: Independent Layer Tracks (Line, Image, Sticker, Drawing, Effect, Text Layers)
-                            draft.layers.sortedByDescending { it.zIndex }.forEach { layer ->
-                                val lStart = layer.startMs.coerceIn(0L, totalMs)
-                                val lEnd = layer.endMs.coerceIn(lStart + 100L, totalMs)
-                                val startDp = ((lStart / 1000f) * pixelsPerSecDp.value).dp
-                                val wDp = (((lEnd - lStart).coerceAtLeast(350L) / 1000f) * pixelsPerSecDp.value).dp
-                                val isSelected = layer.id == draft.selectedLayerId
-                                val accent = when (layer.type) {
-                                    LayerType.TEXT -> Color(0xFF38BDF8)
-                                    LayerType.IMAGE -> vmColors.accentTeal
-                                    LayerType.VIDEO -> Color(0xFF6366F1)
-                                    LayerType.STICKER -> Color(0xFFFFB703)
-                                    LayerType.LINE -> vmColors.accentPrimary
-                                    LayerType.DRAWING -> vmColors.accentRose
-                                    LayerType.EFFECT -> vmColors.accentAmber
-                                }
-                                val layerIcon = when (layer.type) {
-                                    LayerType.TEXT -> VmIcons.Text
-                                    LayerType.IMAGE -> VmIcons.Image
-                                    LayerType.VIDEO -> VmIcons.VideoLibrary
-                                    LayerType.STICKER -> VmIcons.forSticker(layer.stickerKey)
-                                    LayerType.LINE -> VmIcons.Line
-                                    LayerType.DRAWING -> VmIcons.Brush
-                                    LayerType.EFFECT -> VmIcons.MagicFx
-                                }
+                        // Track 3: Legacy Image Overlay (PIP)
+                        if (!draft.overlayImageUri.isNullOrBlank()) {
+                            val ovStart = draft.overlayImageStartMs.coerceIn(0L, totalMs)
+                            val ovEnd = if (draft.overlayImageEndMs > ovStart) {
+                                draft.overlayImageEndMs.coerceAtMost(totalMs)
+                            } else totalMs
+                            val startDp = ((ovStart / 1000f) * pixelsPerSecDp.value).dp
+                            val wDp = (((ovEnd - ovStart).coerceAtLeast(500L) / 1000f) * pixelsPerSecDp.value).dp
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(22.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.08f))
+                            ) {
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(26.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(accent.copy(alpha = 0.08f))
+                                        .offset(x = startDp)
+                                        .width(wDp)
+                                        .fillMaxHeight()
+                                        .padding(vertical = 2.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.72f))
+                                        .padding(horizontal = 6.dp),
+                                    contentAlignment = Alignment.CenterStart
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .offset(x = startDp)
-                                            .width(wDp)
-                                            .fillMaxHeight()
-                                            .padding(vertical = 2.dp)
-                                            .clip(RoundedCornerShape(5.dp))
-                                            .background(accent.copy(alpha = if (layer.visible) (if (isSelected) 0.92f else 0.58f) else 0.22f))
-                                            .border(
-                                                width = if (isSelected) 1.5.dp else 0.dp,
-                                                color = if (isSelected) Color.White else Color.Transparent,
-                                                shape = RoundedCornerShape(5.dp)
-                                            )
-                                            .clickable {
-                                                onSelectLayer(layer.id)
-                                                onSeekTimeline(lStart)
-                                            }
-                                            .padding(horizontal = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                    ) {
-                                        Icon(layerIcon, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
-                                        Text(
-                                            text = layer.name,
-                                            fontSize = 10.sp,
-                                            color = Color.White,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                        if (layer.locked) {
-                                            Icon(VmIcons.Lock, contentDescription = null, tint = Color.White, modifier = Modifier.size(10.dp))
-                                        }
-                                        if (!layer.visible) {
-                                            Icon(VmIcons.Hidden, contentDescription = null, tint = Color.White, modifier = Modifier.size(10.dp))
-                                        }
-                                    }
+                                    Text(
+                                        text = "PIP · ${draft.overlayImageName ?: "Image"}",
+                                        fontSize = 10.sp,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
-                            }
-
-                            // Track 4+: Independent Audio Tracks with Real Extracted PCM Waveforms + Horizontal Drag Offset!
-                            audioTracks.forEach { track ->
-                                DraggableAudioTrackBar(
-                                    track = track,
-                                    totalMs = totalMs,
-                                    pixelsPerSecDp = pixelsPerSecDp,
-                                    pixelsPerSecPx = pixelsPerSecPx,
-                                    accent = if (track.isVoiceover) MaterialTheme.colorScheme.secondary else vmColors.accentTeal,
-                                    onOffsetChange = { nextOffset -> onAudioTrackOffsetChange(track.id, nextOffset) },
-                                    onToggleMute = { onToggleAudioTrackMute(track.id) }
-                                )
                             }
                         }
 
-                        // Global playhead line spanning across ALL synchronized tracks
+                        // Track 3b+: Independent Layer Tracks
+                        draft.layers.sortedByDescending { it.zIndex }.forEach { layer ->
+                            val lStart = layer.startMs.coerceIn(0L, totalMs)
+                            val lEnd = layer.endMs.coerceIn(lStart + 100L, totalMs)
+                            val startDp = ((lStart / 1000f) * pixelsPerSecDp.value).dp
+                            val wDp = (((lEnd - lStart).coerceAtLeast(350L) / 1000f) * pixelsPerSecDp.value).dp
+                            val isSelected = layer.id == selectedLayerId
+                            val accent = when (layer.type) {
+                                LayerType.TEXT -> Color(0xFF38BDF8)
+                                LayerType.IMAGE -> vmColors.accentTeal
+                                LayerType.VIDEO -> Color(0xFF6366F1)
+                                LayerType.STICKER -> Color(0xFFFFB703)
+                                LayerType.LINE -> vmColors.accentPrimary
+                                LayerType.DRAWING -> vmColors.accentRose
+                                LayerType.EFFECT -> vmColors.accentAmber
+                            }
+                            val layerIcon = when (layer.type) {
+                                LayerType.TEXT -> VmIcons.Text
+                                LayerType.IMAGE -> VmIcons.Image
+                                LayerType.VIDEO -> VmIcons.VideoLibrary
+                                LayerType.STICKER -> VmIcons.forSticker(layer.stickerKey)
+                                LayerType.LINE -> VmIcons.Line
+                                LayerType.DRAWING -> VmIcons.Brush
+                                LayerType.EFFECT -> VmIcons.MagicFx
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(28.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(accent.copy(alpha = 0.08f))
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .offset(x = startDp)
+                                        .width(wDp)
+                                        .fillMaxHeight()
+                                        .padding(vertical = 2.dp)
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(accent.copy(alpha = if (layer.visible) (if (isSelected) 0.96f else 0.6f) else 0.22f))
+                                        .border(
+                                            width = if (isSelected) 2.dp else 0.dp,
+                                            color = if (isSelected) Color.White else Color.Transparent,
+                                            shape = RoundedCornerShape(5.dp)
+                                        )
+                                        .clickable {
+                                            onSelectLayer(layer.id)
+                                        }
+                                        .padding(horizontal = 6.dp)
+                                        .testTag("timeline_layer_${layer.id}"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(layerIcon, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                                    Text(
+                                        text = layer.name,
+                                        fontSize = 10.sp,
+                                        color = Color.White,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (layer.locked) {
+                                        Icon(VmIcons.Lock, contentDescription = null, tint = Color.White, modifier = Modifier.size(10.dp))
+                                    }
+                                    if (!layer.visible) {
+                                        Icon(VmIcons.Hidden, contentDescription = null, tint = Color.White, modifier = Modifier.size(10.dp))
+                                    }
+                                }
+                            }
+                        }
+
+                        // Track 4+: Independent Audio Tracks with Waveform Visualization
+                        audioTracks.forEach { track ->
+                            DraggableAudioTrackBar(
+                                track = track,
+                                totalMs = totalMs,
+                                pixelsPerSecDp = pixelsPerSecDp,
+                                pixelsPerSecPx = pixelsPerSecPx,
+                                accent = if (track.isVoiceover) MaterialTheme.colorScheme.secondary else vmColors.accentTeal,
+                                onOffsetChange = { nextOffset -> onAudioTrackOffsetChange(track.id, nextOffset) },
+                                onToggleMute = { onToggleAudioTrackMute(track.id) }
+                            )
+                        }
+                    }
+                }
+
+                // Fixed Center Vertical Playhead Indicator (pinned over scrolling tracks)
+                Box(
+                    modifier = Modifier
+                        .matchParentSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxHeight(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
                         Box(
                             modifier = Modifier
-                                .offset(x = playheadXDp)
-                                .width(2.dp)
-                                .matchParentSize()
+                                .size(width = 10.dp, height = 6.dp)
+                                .clip(RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp))
+                                .background(MaterialTheme.colorScheme.primary)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(2.5.dp)
+                                .weight(1f)
                                 .background(Color.White)
                         )
                     }
@@ -446,15 +531,15 @@ fun EditorTimeline(
             }
         }
 
-        // Precision Trim Filmstrip for currently selected video clip
-        if (selected != null && !selected.isStillImage) {
+        // Precision Trim Filmstrip ONLY renders when MAIN_CLIP is actively selected (no stray blank box otherwise)
+        if (isMainClipSelected && selected != null && !selected.isStillImage) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(formatDuration(selected.safeTrimStartMs), style = MaterialTheme.typography.labelSmall)
                 Text(
-                    text = tr("قص دقيق للمقطع المحدد", "Precision trim selected clip"),
+                    text = tr("قص دقيق للمقطع الأساسي", "Precision trim main clip"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -470,19 +555,42 @@ fun EditorTimeline(
     }
 }
 
+private fun formatExactTimecode(ms: Long): String {
+    val safe = ms.coerceAtLeast(0L)
+    val totalSec = safe / 1000L
+    val m = totalSec / 60L
+    val s = totalSec % 60L
+    val tenth = (safe % 1000L) / 100L
+    return String.format(Locale.US, "%02d:%02d.%d", m, s, tenth)
+}
+
+/**
+ * High-performance Canvas-rendered timeline ruler. Draws both ticks and timecode labels
+ * directly onto nativeCanvas, culling offscreen labels outside the visible scroll window.
+ */
 @Composable
-private fun TimelineRuler(
+private fun CanvasTimelineRuler(
     totalMs: Long,
     pixelsPerSecDp: Dp,
+    scrollXPx: Float,
+    viewportWidthPx: Float,
     onSeekMs: (Long) -> Unit
 ) {
     val totalSec = ceil(totalMs / 1000.0).toInt().coerceAtLeast(1)
     val tickStep = if (pixelsPerSecDp >= 80.dp) 1 else if (pixelsPerSecDp >= 45.dp) 2 else 5
     val density = LocalDensity.current
     val pxPerSec = with(density) { pixelsPerSecDp.toPx() }.coerceAtLeast(1f)
-    val tickColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+    val tickColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+    val textColorArgb = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
+    val textSizePx = with(density) { 9.5.sp.toPx() }
+    val textPaint = remember(textColorArgb, textSizePx) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = textColorArgb
+            textSize = textSizePx
+        }
+    }
 
-    Box(
+    Canvas(
         modifier = Modifier
             .fillMaxWidth()
             .height(22.dp)
@@ -493,25 +601,28 @@ private fun TimelineRuler(
                 }
             }
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            for (s in 0..totalSec) {
-                val x = s * pxPerSec
-                val major = s % tickStep == 0
-                drawLine(
-                    color = tickColor,
-                    start = Offset(x, if (major) 2f else size.height * 0.55f),
-                    end = Offset(x, size.height),
-                    strokeWidth = if (major) 2f else 1f
+        // Cull drawing strictly to visible horizontal range (plus generous half-viewport margin)
+        val marginPx = viewportWidthPx.coerceAtLeast(240f)
+        val visStartSec = floor(((scrollXPx - marginPx) / pxPerSec).toDouble()).toInt().coerceAtLeast(0)
+        val visEndSec = ceil(((scrollXPx + marginPx) / pxPerSec).toDouble()).toInt().coerceAtMost(totalSec)
+
+        for (s in visStartSec..visEndSec) {
+            val x = s * pxPerSec
+            val major = s % tickStep == 0
+            drawLine(
+                color = tickColor,
+                start = Offset(x, if (major) 2f else size.height * 0.55f),
+                end = Offset(x, size.height),
+                strokeWidth = if (major) 2f else 1f
+            )
+            if (major) {
+                drawContext.canvas.nativeCanvas.drawText(
+                    if (s >= 60) String.format(Locale.US, "%d:%02d", s / 60, s % 60) else "${s}s",
+                    x + 5f,
+                    textSizePx + 1f,
+                    textPaint
                 )
             }
-        }
-        for (s in 0..totalSec step tickStep) {
-            Text(
-                text = "${s}s",
-                fontSize = 9.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.offset(x = (s * pixelsPerSecDp.value + 3f).dp)
-            )
         }
     }
 }
@@ -562,7 +673,6 @@ private fun DraggableAudioTrackBar(
                     }
                 }
         ) {
-            // Real decoded waveform peaks
             if (peaks.isNotEmpty()) {
                 Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 3.dp)) {
                     val step = size.width / peaks.size
@@ -638,6 +748,7 @@ private fun TimelineClipTile(
                 shape = RoundedCornerShape(VmRadius.xs)
             )
             .clickable(onClick = onClick)
+            .testTag("timeline_clip_$index")
     ) {
         if (thumb != null) {
             Image(
@@ -655,7 +766,6 @@ private fun TimelineClipTile(
             )
         }
 
-        // Keyframe diamond indicators along the bottom edge of the clip
         if (clip.keyframes.isNotEmpty()) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val clipDur = clip.outputDurationMs.coerceAtLeast(1L).toFloat()
@@ -676,7 +786,6 @@ private fun TimelineClipTile(
             }
         }
 
-        // Badges
         Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)

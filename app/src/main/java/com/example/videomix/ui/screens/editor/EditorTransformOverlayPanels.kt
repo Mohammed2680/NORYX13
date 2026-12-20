@@ -127,6 +127,16 @@ fun TransformPanelContent(
                 onDraftChange(draft.copy(clips = updated))
             }
         )
+        BlendModeSelectorRow(
+            selected = clip.blendMode,
+            onSelect = { nextMode ->
+                val updated = draft.clips.toMutableList()
+                val idx = draft.selectedClipIndex.coerceIn(0, updated.lastIndex)
+                updated[idx] = clip.copy(blendMode = nextMode)
+                onDraftChange(draft.copy(clips = updated))
+            },
+            showSurfaceViewNote = true
+        )
     }
 
     Text(tr("نسبة الإطار", "Aspect Ratio"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)

@@ -8,8 +8,14 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -45,8 +51,11 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import com.example.videomix.domain.LayerBlendMode
+import com.example.videomix.ui.screens.editor.applyComposeBlendMode
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -54,6 +63,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -121,7 +131,14 @@ fun EditorPreviewCard(
     activeEraser: Boolean = false,
     onSelectLayer: (String) -> Unit = {},
     onMoveLayer: (id: String, nextX: Float, nextY: Float) -> Unit = { _, _, _ -> },
-    onCommitStroke: (com.example.videomix.domain.LayerDrawingStroke) -> Unit = {}
+    onCommitStroke: (com.example.videomix.domain.LayerDrawingStroke) -> Unit = {},
+    onTransformLayer: (id: String, nextScale: Float, nextRotation: Float) -> Unit = { _, _, _ -> },
+    onToggleFlipLayer: (id: String) -> Unit = {},
+    onFlipScreen: (() -> Unit)? = null,
+    onPinchZoom: (centroidX: Float, centroidY: Float, panDx: Float, panDy: Float, zoomFactor: Float) -> Unit = { _, _, _, _, _ -> },
+    onPinchZoomEnd: () -> Unit = {},
+    onResetTransform: () -> Unit = {},
+    stageHeight: Dp = VmSizes.previewHeight + 16.dp
 ) {
     val context = LocalContext.current
     val isArabic = LocalIsArabic.current
@@ -176,6 +193,13 @@ fun EditorPreviewCard(
     val clipFlipV = selectedClip?.flipVertical ?: false
     val clipRot = (selectedClip?.safeRotation ?: 0).toFloat()
     val clipZoom = selectedClip?.safeCropZoom ?: 1.0f
+    val clipPanX = selectedClip?.panX ?: 0f
+    val clipPanY = selectedClip?.panY ?: 0f
+    val selectedLayer = draft.selectedLayer
+    val hasModifiedTransform = (selectedLayer != null && (abs(selectedLayer.scale - 1f) > 0.02f || abs(selectedLayer.x - 0.5f) > 0.02f || abs(selectedLayer.y - 0.5f) > 0.02f || abs(selectedLayer.rotation) > 0.5f)) ||
+        (selectedLayer == null && selectedClip != null && (abs(clipZoom - 1f) > 0.02f || abs(clipPanX) > 0.01f || abs(clipPanY) > 0.01f))
+    val currentOnPinchZoom by rememberUpdatedState(onPinchZoom)
+    val currentOnPinchZoomEnd by rememberUpdatedState(onPinchZoomEnd)
     val kfOffsetMs = (positionMs - (selectedClip?.safeTrimStartMs ?: 0L)).coerceAtLeast(0L)
     val kfSample = remember(selectedClip?.keyframes, kfOffsetMs) {
         if (selectedClip != null && selectedClip.keyframes.isNotEmpty()) {
@@ -189,7 +213,7 @@ fun EditorPreviewCard(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(VmSizes.previewHeight + 16.dp)
+                .height(stageHeight)
                 .clip(RoundedCornerShape(VmRadius.lg))
                 .background(Color(0xFF0A0C12))
                 .border(1.dp, vmColors.studioCanvasBorder, RoundedCornerShape(VmRadius.lg))
@@ -240,7 +264,43 @@ fun EditorPreviewCard(
                     )
                 }
             } else {
-                // Centered dynamic aspect-ratio project canvas
+                // Centered dynamic aspect-ratio project canvas with real 2-finger pinch-to-zoom & pan
+                val pinchModifier = if (!enginePreviewActive && !drawingModeActive && !eyedropperActive) {
+                    Modifier.pointerInput(containerW, containerH) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            var multiTouchStarted = false
+                            do {
+                                val event = awaitPointerEvent()
+                                val pressedCount = event.changes.count { it.pressed }
+                                if (pressedCount >= 2) {
+                                    multiTouchStarted = true
+                                    val zoom = event.calculateZoom()
+                                    val pan = event.calculatePan()
+                                    val centroid = event.calculateCentroid(useCurrent = false)
+                                    if (centroid != Offset.Unspecified && (abs(zoom - 1f) > 0.002f || abs(pan.x) > 0.5f || abs(pan.y) > 0.5f)) {
+                                        currentOnPinchZoom(
+                                            (centroid.x / containerW).coerceIn(0f, 1f),
+                                            (centroid.y / containerH).coerceIn(0f, 1f),
+                                            pan.x / containerW,
+                                            pan.y / containerH,
+                                            zoom
+                                        )
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                }
+                            } while (event.changes.any { it.pressed })
+                            if (multiTouchStarted) {
+                                currentOnPinchZoomEnd()
+                            }
+                        }
+                    }
+                } else Modifier
+
+                val needsOffscreenBlend = !enginePreviewActive && (
+                    (selectedClip?.blendMode != null && selectedClip.blendMode != LayerBlendMode.NORMAL) ||
+                        draft.layers.any { it.visible && it.blendMode != LayerBlendMode.NORMAL }
+                    )
                 Box(
                     modifier = Modifier
                         .size(width = canvasW, height = canvasH)
@@ -248,6 +308,12 @@ fun EditorPreviewCard(
                         .clip(RoundedCornerShape(VmRadius.xs))
                         .background(canvasBg)
                         .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(VmRadius.xs))
+                        .then(
+                            if (needsOffscreenBlend) {
+                                Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                            } else Modifier
+                        )
+                        .then(pinchModifier)
                 ) {
                 val transformModifier = if (!enginePreviewActive) {
                     val clipDur = (selectedClip?.selectedDurationMs ?: 1L).coerceAtLeast(1L).toFloat()
@@ -298,8 +364,8 @@ fun EditorPreviewCard(
                             rotationZ = clipRot + kfSample.rotation + mRot
                             scaleX = (if (clipFlipH) -combinedZoom else combinedZoom)
                             scaleY = (if (clipFlipV) -combinedZoom else combinedZoom)
-                            translationX = (kfSample.offsetX + mTx) * containerW
-                            translationY = (kfSample.offsetY + mTy) * containerH
+                            translationX = (clipPanX + kfSample.offsetX + mTx) * containerW
+                            translationY = (clipPanY + kfSample.offsetY + mTy) * containerH
                             alpha = kfSample.opacity.coerceIn(0f, 1f)
                         }
                 } else {
@@ -327,7 +393,7 @@ fun EditorPreviewCard(
                             bitmap = stillBitmap!!.asImageBitmap(),
                             contentDescription = tr("صورة / إطار مجمد", "Image / freeze frame"),
                             contentScale = mediaContentScale,
-                            modifier = transformModifier
+                            modifier = transformModifier.applyComposeBlendMode(selectedClip.blendMode)
                         )
                     } else if (player != null) {
                         AndroidView(
@@ -551,7 +617,9 @@ fun EditorPreviewCard(
                         activeEraser = activeEraser,
                         onSelectLayer = onSelectLayer,
                         onMoveLayer = onMoveLayer,
-                        onCommitStroke = onCommitStroke
+                        onCommitStroke = onCommitStroke,
+                        onTransformLayer = onTransformLayer,
+                        onToggleFlipLayer = onToggleFlipLayer
                     )
                 }
 
@@ -650,6 +718,32 @@ fun EditorPreviewCard(
                         style = MaterialTheme.typography.labelSmall
                     )
                 }
+
+                // Quick Reset Transform pill when zoomed/panned via 2-finger pinch or sliders
+                if (hasClip && hasModifiedTransform && !enginePreviewActive) {
+                    TextButton(
+                        onClick = onResetTransform,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(VmSpacing.xxs)
+                            .clip(RoundedCornerShape(VmRadius.pill))
+                            .background(vmColors.scrimDark)
+                    ) {
+                        Icon(
+                            imageVector = VmIcons.Replay,
+                            contentDescription = tr("إعادة الضبط", "Reset Transform"),
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = tr("إعادة الضبط", "Reset"),
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             }
         }
 
@@ -689,6 +783,16 @@ fun EditorPreviewCard(
                     Icon(VmIcons.Forward, contentDescription = tr("تقديم ثانية", "Forward 1s"), modifier = Modifier.size(20.dp))
                 }
                 Spacer(modifier = Modifier.weight(1f))
+                if (onFlipScreen != null) {
+                    IconButton(onClick = onFlipScreen, enabled = hasClip) {
+                        Icon(
+                            imageVector = VmIcons.Flip,
+                            contentDescription = tr("قلب الشاشة (Mirror)", "Flip Screen (Mirror)"),
+                            tint = if (clipFlipH) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
                 TextButton(
                     onClick = onRenderPreview,
                     enabled = hasClip && !previewBusy
@@ -706,7 +810,7 @@ fun EditorPreviewCard(
                     Text(tr("تجربة", "Render"))
                 }
             }
-        } else {
+        } else if (hasClip) {
             Spacer(modifier = Modifier.height(VmSpacing.xxs))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -723,7 +827,7 @@ fun EditorPreviewCard(
                 )
                 TextButton(
                     onClick = onRenderPreview,
-                    enabled = hasClip && !previewBusy
+                    enabled = !previewBusy
                 ) {
                     if (previewBusy) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)

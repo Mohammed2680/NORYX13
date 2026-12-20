@@ -7,7 +7,19 @@ import kotlin.math.roundToLong
 
 @Serializable
 enum class EditorPanel {
-    CLIPS, AUDIO, TEXT, ANIMATION, CHROMA_KEY, COLOR, EFFECTS, OVERLAYS
+    CLIPS, AUDIO, TEXT, OVERLAYS, ANIMATION, EFFECTS, CHROMA_KEY, STICKERS, DRAWING, TRANSITIONS, COLOR, BACKGROUND
+}
+
+/**
+ * Explicit 3-level contextual state machine for the VideoMix editor workspace:
+ * - [GlobalHub]: Nothing selected (Add mode / KineMaster-style Radial Wheel)
+ * - [MainClip]: Primary video/image clip selected on the main timeline track
+ * - [Layer]: Independent overlay layer selected (video, image, text, sticker, drawing, line, effect)
+ */
+sealed interface EditorSelectionMode {
+    data object GlobalHub : EditorSelectionMode
+    data class MainClip(val clipIndex: Int) : EditorSelectionMode
+    data class Layer(val layerId: String) : EditorSelectionMode
 }
 
 @Serializable
@@ -155,7 +167,9 @@ data class ChromaKeySettings(
     val enabled: Boolean = false,
     val keyColorHex: Long = 0xFF00C853,
     val similarity: Float = 0.36f,
+    val tolerance: Float = 0.0f,
     val smoothness: Float = 0.14f,
+    val feathering: Float = 0.0f,
     val spillSuppression: Float = 0.35f,
     val backgroundImageUri: String? = null,
     val backgroundVideoUri: String? = null
@@ -305,13 +319,16 @@ data class EditorClip(
     val flipHorizontal: Boolean = false,
     val flipVertical: Boolean = false,
     val cropZoom: Float = 1.0f,
+    val panX: Float = 0.0f,
+    val panY: Float = 0.0f,
     val isStillImage: Boolean = false,
     val reversed: Boolean = false,
     val originalUriString: String? = null,
     val speedRamp: SpeedRampPreset = SpeedRampPreset.UNIFORM,
     val motionPreset: MotionPreset = MotionPreset.NONE,
     val keyframes: List<Keyframe> = emptyList(),
-    val chromaKey: ChromaKeySettings = ChromaKeySettings()
+    val chromaKey: ChromaKeySettings = ChromaKeySettings(),
+    val blendMode: LayerBlendMode = LayerBlendMode.NORMAL
 ) {
     val safeDurationMs: Long get() = durationMs.coerceAtLeast(1L)
     val safeTrimStartMs: Long get() = trimStartMs.coerceIn(0L, safeDurationMs - 1L)

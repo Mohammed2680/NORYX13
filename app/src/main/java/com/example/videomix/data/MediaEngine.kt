@@ -530,6 +530,10 @@ class MediaEngine(private val context: Context) {
                 encoderLabel = "$codecLabel ($hwTag) ${canvasW}×${canvasH} · ${draft.fps}fps",
                 elapsedMs = System.currentTimeMillis() - started
             )
+        } catch (oom: OutOfMemoryError) {
+            runCatching { if (out.exists()) out.delete() }
+            LayersOverlayRenderer.clearImageCache()
+            throw IllegalStateException("Export ran out of memory. Try lowering resolution or disabling extra layers.", oom)
         } catch (error: Exception) {
             runCatching { if (out.exists()) out.delete() }
             throw error
@@ -569,6 +573,10 @@ class MediaEngine(private val context: Context) {
                 onProgress = onProgress
             )
             return out
+        } catch (oom: OutOfMemoryError) {
+            runCatching { if (out.exists()) out.delete() }
+            LayersOverlayRenderer.clearImageCache()
+            throw IllegalStateException("Preview ran out of memory. Try reducing active video layers.", oom)
         } catch (error: Exception) {
             runCatching { if (out.exists()) out.delete() }
             throw error
@@ -613,6 +621,8 @@ class MediaEngine(private val context: Context) {
         } catch (error: Exception) {
             runCatching { if (out.exists()) out.delete() }
             throw error
+        } finally {
+            LayersOverlayRenderer.releaseVideoSamplers()
         }
     }
 

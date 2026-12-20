@@ -1,6 +1,11 @@
 package com.example.videomix.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,11 +55,15 @@ import com.example.videomix.ui.l10n.LocalIsArabic
 import com.example.videomix.ui.l10n.localizedLabel
 import com.example.videomix.ui.l10n.tr
 import com.example.videomix.ui.screens.editor.AudioPanelContent
+import com.example.videomix.ui.screens.editor.BackgroundPanelContent
 import com.example.videomix.ui.screens.editor.ChromaKeyPanelContent
+import com.example.videomix.ui.screens.editor.DrawingPanelContent
 import com.example.videomix.ui.screens.editor.KeyframesPanelContent
 import com.example.videomix.ui.screens.editor.OverlaysPanelContent
+import com.example.videomix.ui.screens.editor.StickersPanelContent
 import com.example.videomix.ui.screens.editor.TextAndSubtitlesPanelContent
 import com.example.videomix.ui.screens.editor.TransformPanelContent
+import com.example.videomix.ui.screens.editor.TransitionsPanelContent
 import java.util.Locale
 import kotlin.math.abs
 
@@ -118,12 +127,24 @@ fun EditorSettingsPanel(
     onChangeEraser: (Boolean) -> Unit = {},
     onUndoStroke: () -> Unit = {},
     onRedoStroke: () -> Unit = {},
-    onClearStrokes: () -> Unit = {}
+    onClearStrokes: () -> Unit = {},
+    onAddStickerLayer: () -> Unit = {},
+    onAddDrawingLayer: () -> Unit = {},
+    onAddVideoLayer: () -> Unit = {},
+    onSelectVideoTarget: () -> Unit = {},
+    onOpenChromaForLayer: () -> Unit = {}
 ) {
     val isArabic = LocalIsArabic.current
 
     VmCard {
-        AnimatedContent(targetState = draft.panel, label = "editor_panel") { panel ->
+        AnimatedContent(
+            targetState = draft.panel,
+            transitionSpec = {
+                (fadeIn(tween(150)) + slideInVertically(tween(150)) { it / 16 }) togetherWith
+                    fadeOut(tween(110))
+            },
+            label = "editor_panel"
+        ) { panel ->
             Column(verticalArrangement = Arrangement.spacedBy(VmSpacing.sm)) {
                 PanelHeading(panel = panel, title = panel.localizedLabel(isArabic))
 
@@ -331,10 +352,63 @@ fun EditorSettingsPanel(
                             draft = draft,
                             eyedropperActive = eyedropperActive,
                             onDraftChange = onDraftChange,
+                            onUpdateLayer = onUpdateLayer,
                             onToggleEyedropper = onToggleEyedropper,
                             onPickChromaBgImage = onPickChromaBgImage,
                             onPickChromaBgVideo = onPickChromaBgVideo,
-                            onRefreshPreview = onRefreshPreview
+                            onRefreshPreview = onRefreshPreview,
+                            onSelectVideoTarget = onSelectVideoTarget,
+                            onAddVideoLayer = onAddVideoLayer
+                        )
+                    }
+
+                    EditorPanel.STICKERS -> {
+                        StickersPanelContent(
+                            draft = draft,
+                            onAddStickerLayer = onAddStickerLayer,
+                            onUpdateLayer = onUpdateLayer,
+                            onImportAnimatedSticker = onImportAnimatedSticker,
+                            onDuplicateLayer = onDuplicateLayer,
+                            onDeleteLayer = onDeleteLayer
+                        )
+                    }
+
+                    EditorPanel.DRAWING -> {
+                        DrawingPanelContent(
+                            draft = draft,
+                            drawingModeActive = drawingModeActive,
+                            activeBrushStyle = activeBrushStyle,
+                            activeBrushColorHex = activeBrushColorHex,
+                            activeBrushSize = activeBrushSize,
+                            activeBrushOpacity = activeBrushOpacity,
+                            activeEraser = activeEraser,
+                            canUndoStroke = canUndoStroke,
+                            canRedoStroke = canRedoStroke,
+                            onAddDrawingLayer = onAddDrawingLayer,
+                            onToggleDrawingMode = onToggleDrawingMode,
+                            onChangeBrushStyle = onChangeBrushStyle,
+                            onChangeBrushColor = onChangeBrushColor,
+                            onChangeBrushSize = onChangeBrushSize,
+                            onChangeBrushOpacity = onChangeBrushOpacity,
+                            onChangeEraser = onChangeEraser,
+                            onUndoStroke = onUndoStroke,
+                            onRedoStroke = onRedoStroke,
+                            onClearStrokes = onClearStrokes,
+                            onUpdateLayer = onUpdateLayer
+                        )
+                    }
+
+                    EditorPanel.TRANSITIONS -> {
+                        TransitionsPanelContent(
+                            draft = draft,
+                            onDraftChange = onDraftChange
+                        )
+                    }
+
+                    EditorPanel.BACKGROUND -> {
+                        BackgroundPanelContent(
+                            draft = draft,
+                            onDraftChange = onDraftChange
                         )
                     }
 
@@ -510,7 +584,8 @@ fun EditorSettingsPanel(
                             onUndoStroke = onUndoStroke,
                             onRedoStroke = onRedoStroke,
                             onClearStrokes = onClearStrokes,
-                            onImportAnimatedSticker = onImportAnimatedSticker
+                            onImportAnimatedSticker = onImportAnimatedSticker,
+                            onOpenChromaForLayer = onOpenChromaForLayer
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         OverlaysPanelContent(

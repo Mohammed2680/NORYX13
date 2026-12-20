@@ -43,15 +43,18 @@ import kotlin.random.Random
 object LayersOverlayRenderer {
 
     private val imageCache = object : LruCache<String, Bitmap>(8) {}
+    private val keyedFrameCache = object : LruCache<String, Bitmap>(6) {}
     private val videoSamplers = ConcurrentHashMap<String, VideoFrameSampler>()
 
     fun clearImageCache() {
         imageCache.evictAll()
+        keyedFrameCache.evictAll()
     }
 
     fun releaseVideoSamplers() {
         videoSamplers.values.forEach { it.release() }
         videoSamplers.clear()
+        keyedFrameCache.evictAll()
     }
 
     fun renderLayersBitmap(
@@ -93,7 +96,11 @@ object LayersOverlayRenderer {
             canvas.save()
             canvas.translate(cx, cy)
             if (kotlin.math.abs(totalRot) > 0.1f) canvas.rotate(totalRot)
-            if (kotlin.math.abs(totalScale - 1f) > 0.005f) canvas.scale(totalScale, totalScale)
+            val sx = totalScale * if (layer.flipHorizontal) -1f else 1f
+            val sy = totalScale * if (layer.flipVertical) -1f else 1f
+            if (kotlin.math.abs(sx - 1f) > 0.005f || kotlin.math.abs(sy - 1f) > 0.005f) {
+                canvas.scale(sx, sy)
+            }
 
             when (layer.type) {
                 LayerType.TEXT -> drawTextLayer(context, canvas, layer, importedFonts, sample.alpha, sample.typewriterProgress, w, h)
@@ -327,7 +334,39 @@ object LayersOverlayRenderer {
             VideoFrameSampler(context.applicationContext, uriStr, maxDimension = maxDim, cacheCapacity = 4)
         }
         val sourceTime = layer.videoSourceTimeMs(timelineMs)
-        val bmp = sampler.frameAt(sourceTime, loop = false, exactScrub = false) ?: return
+        val rawBmp = sampler.frameAt(sourceTime, loop = false, exactScrub = false) ?: return
+        if (rawBmp.isRecycled) return
+
+        val bmp = if (layer.chromaKey.enabled) {
+            val bucket = sourceTime / 40L
+            val ckHash = ChromaKeyProcessor.settingsHash(layer.chromaKey)
+            val cacheKey = "${layer.id}@$bucket@$ckHash@$maxDim"
+            keyedFrameCache.get(cacheKey)?.takeUnless { it.isRecycled } ?: run {
+                val bgBmp: Bitmap? = when {
+                    !layer.chromaKey.backgroundVideoUri.isNullOrBlank() -> {
+                        val bgUri = layer.chromaKey.backgroundVideoUri!!
+                        val bgSamplerKey = "bg_${layer.id}@$bgUri@$maxDim"
+                        val bgSampler = videoSamplers.getOrPut(bgSamplerKey) {
+                            VideoFrameSampler(context.applicationContext, bgUri, maxDimension = maxDim, cacheCapacity = 4)
+                        }
+                        bgSampler.frameAt(timelineMs, loop = true, exactScrub = false)
+                    }
+                    !layer.chromaKey.backgroundImageUri.isNullOrBlank() -> {
+                        val imgUri = layer.chromaKey.backgroundImageUri!!
+                        imageCache.get(imgUri)?.takeUnless { it.isRecycled }
+                            ?: OverlayRenderer.decodeScaledBitmap(context, Uri.parse(imgUri), maxDim)?.also {
+                                imageCache.put(imgUri, it)
+                            }
+                    }
+                    else -> null
+                }
+                ChromaKeyProcessor.applyChromaKeyToBitmap(rawBmp, bgBmp, layer.chromaKey).also {
+                    if (it !== rawBmp) keyedFrameCache.put(cacheKey, it)
+                }
+            }
+        } else {
+            rawBmp
+        }
         if (bmp.isRecycled) return
 
         val aspect = if (bmp.height > 0) bmp.width.toFloat() / bmp.height else 16f / 9f

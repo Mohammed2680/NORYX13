@@ -92,7 +92,8 @@ fun EditorLayersPanel(
     onUndoStroke: () -> Unit,
     onRedoStroke: () -> Unit,
     onClearStrokes: () -> Unit,
-    onImportAnimatedSticker: () -> Unit = {}
+    onImportAnimatedSticker: () -> Unit = {},
+    onOpenChromaForLayer: () -> Unit = {}
 ) {
     val isArabic = LocalIsArabic.current
     val context = LocalContext.current
@@ -596,6 +597,16 @@ fun EditorLayersPanel(
                                         onUpdateLayer(selected.copy(clipSpeed = it))
                                     }
                                 )
+                                VmButton(
+                                    label = tr("فتح الكروما لطبقة الفيديو", "Open Chroma Key for Video Layer"),
+                                    icon = VmIcons.Eyedropper,
+                                    variant = if (selected.chromaKey.enabled) VmButtonVariant.Tonal else VmButtonVariant.Secondary,
+                                    compact = true,
+                                    onClick = onOpenChromaForLayer,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("video_layer_open_chroma_button")
+                                )
                             }
 
                             LayerType.EFFECT -> {
@@ -648,7 +659,7 @@ fun EditorLayersPanel(
                             label = tr("الحجم", "Scale"),
                             value = selected.scale,
                             valueText = String.format(Locale.US, "%.2f×", selected.scale),
-                            valueRange = 0.25f..2.5f,
+                            valueRange = 0.25f..3.5f,
                             onValueChange = { onUpdateLayer(selected.copy(scale = it)) }
                         )
                         VmValueSlider(

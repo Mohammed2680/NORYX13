@@ -6,12 +6,14 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +51,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.videomix.data.AnimatedStickerStore
+import com.example.videomix.data.ChromaKeyProcessor
 import com.example.videomix.data.FontManager
 import com.example.videomix.data.ImportedFontRecord
 import com.example.videomix.data.OverlayRenderer
@@ -57,15 +60,18 @@ import com.example.videomix.domain.AnimatedStickerType
 import com.example.videomix.domain.BrushStyle
 import com.example.videomix.domain.EditorEffect
 import com.example.videomix.domain.EditorLayer
+import com.example.videomix.domain.LayerBlendMode
 import com.example.videomix.domain.LayerDrawingStroke
 import com.example.videomix.domain.LayerStrokePoint
 import com.example.videomix.domain.LayerType
 import com.example.videomix.domain.TextAlignMode
+import com.example.videomix.domain.computeSingleFingerHandleTransform
 import com.example.videomix.domain.sampleLayerAnimation
 import com.example.videomix.domain.sliceByTypewriterProgress
 import com.example.videomix.ui.designsystem.VmIcons
 import com.example.videomix.ui.designsystem.VmRadius
 import com.example.videomix.ui.l10n.tr
+import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.min
@@ -87,7 +93,9 @@ fun EditorPreviewLayersOverlay(
     activeEraser: Boolean,
     onSelectLayer: (String) -> Unit,
     onMoveLayer: (id: String, nextX: Float, nextY: Float) -> Unit,
-    onCommitStroke: (LayerDrawingStroke) -> Unit
+    onCommitStroke: (LayerDrawingStroke) -> Unit,
+    onTransformLayer: (id: String, nextScale: Float, nextRotation: Float) -> Unit = { _, _, _ -> },
+    onToggleFlipLayer: (id: String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -132,6 +140,7 @@ fun EditorPreviewLayersOverlay(
                             scaleY = sample.scale
                             rotationZ = sample.rotation
                         }
+                        .applyComposeBlendMode(layer.blendMode)
                 )
                 continue
             }
@@ -155,6 +164,9 @@ fun EditorPreviewLayersOverlay(
                 }
             } else Modifier
 
+            val flipX = if (layer.flipHorizontal) -1f else 1f
+            val flipY = if (layer.flipVertical) -1f else 1f
+
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -170,20 +182,21 @@ fun EditorPreviewLayersOverlay(
                     )
                     .graphicsLayer {
                         alpha = sample.alpha
-                        scaleX = totalScale
-                        scaleY = totalScale
+                        scaleX = totalScale * flipX
+                        scaleY = totalScale * flipY
                         rotationZ = totalRot
                     }
                     .then(
                         if (isSelected) {
                             Modifier.border(
                                 1.5.dp,
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
                                 RoundedCornerShape(6.dp)
                             )
                         } else Modifier
                     )
-                    .then(dragModifier),
+                    .then(dragModifier)
+                    .applyComposeBlendMode(layer.blendMode),
                 contentAlignment = Alignment.Center
             ) {
                 when (layer.type) {
@@ -278,12 +291,38 @@ fun EditorPreviewLayersOverlay(
                             DisposableEffect(sampler) {
                                 onDispose { sampler.release() }
                             }
+                            val bgVideoUri = layer.chromaKey.backgroundVideoUri?.takeIf { layer.chromaKey.enabled && it.isNotBlank() }
+                            val bgVideoSampler = remember(layer.id, bgVideoUri) {
+                                bgVideoUri?.let { VideoFrameSampler(context, it, maxDimension = 420, cacheCapacity = 4) }
+                            }
+                            DisposableEffect(bgVideoSampler) {
+                                onDispose { bgVideoSampler?.release() }
+                            }
+                            val bgImageUri = layer.chromaKey.backgroundImageUri?.takeIf { layer.chromaKey.enabled && it.isNotBlank() && bgVideoUri == null }
+                            var bgImageBmp by remember(bgImageUri) { mutableStateOf<Bitmap?>(null) }
+                            LaunchedEffect(bgImageUri) {
+                                bgImageBmp = bgImageUri?.let {
+                                    withContext(Dispatchers.IO) {
+                                        OverlayRenderer.decodeScaledBitmap(context, Uri.parse(it), 420)
+                                    }
+                                }
+                            }
+
                             val sourceMs = layer.videoSourceTimeMs(currentTimelineMs)
                             val bucket = sourceMs / 40L
+                            val ckHash = remember(layer.chromaKey) { ChromaKeyProcessor.settingsHash(layer.chromaKey) }
                             var frameBmp by remember(layer.id, uriStr) { mutableStateOf<Bitmap?>(null) }
-                            LaunchedEffect(sampler, bucket) {
+                            DisposableEffect(layer.id, uriStr) {
+                                onDispose { frameBmp = null }
+                            }
+                            LaunchedEffect(sampler, bgVideoSampler, bgImageBmp, bucket, ckHash) {
                                 frameBmp = withContext(Dispatchers.IO) {
-                                    sampler.frameAt(sourceMs, loop = false, exactScrub = false)
+                                    val raw = sampler.frameAt(sourceMs, loop = false, exactScrub = false)
+                                        ?: return@withContext null
+                                    if (!layer.chromaKey.enabled) return@withContext raw
+                                    val bg = bgVideoSampler?.frameAt(currentTimelineMs, loop = true, exactScrub = false)
+                                        ?: bgImageBmp
+                                    ChromaKeyProcessor.applyChromaKeyToBitmap(raw, bg, layer.chromaKey)
                                 }
                             }
                             if (frameBmp != null && !frameBmp!!.isRecycled) {
@@ -388,6 +427,161 @@ fun EditorPreviewLayersOverlay(
                     else -> Unit
                 }
             }
+
+            // Visible single-finger Resize / Rotate / Flip handles positioned around selected unlocked layer
+            if (isSelected && !layer.locked) {
+                val latestScale by rememberUpdatedState(layer.scale)
+                val latestRot by rememberUpdatedState(layer.rotation)
+                val boxHalfW = containerW * 0.25f * totalScale
+                val boxHalfH = containerH * 0.14f * totalScale
+                val rad = Math.toRadians(totalRot.toDouble())
+                val cosR = kotlin.math.cos(rad).toFloat()
+                val sinR = kotlin.math.sin(rad).toFloat()
+                fun cornerPx(lx: Float, ly: Float): Offset = Offset(
+                    centerX + lx * cosR - ly * sinR,
+                    centerY + lx * sinR + ly * cosR
+                )
+                val rotCorner = cornerPx(boxHalfW, -boxHalfH)
+                val scaleCorner = cornerPx(boxHalfW, boxHalfH)
+                val flipCorner = cornerPx(-boxHalfW, boxHalfH)
+                val latestRotCorner by rememberUpdatedState(rotCorner)
+                val latestScaleCorner by rememberUpdatedState(scaleCorner)
+                val handleTouchPx = with(density) { 48.dp.toPx() }
+
+                // Top-End: Single-finger Rotate handle
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .offset {
+                            IntOffset(
+                                (rotCorner.x - handleTouchPx / 2f).roundToInt(),
+                                (rotCorner.y - handleTouchPx / 2f).roundToInt()
+                            )
+                        }
+                        .size(48.dp)
+                        .pointerInput(layer.id, centerX, centerY) {
+                            detectDragGestures { change, drag ->
+                                change.consume()
+                                val prevX = latestRotCorner.x
+                                val prevY = latestRotCorner.y
+                                val nextDelta = computeSingleFingerHandleTransform(
+                                    centerX = centerX,
+                                    centerY = centerY,
+                                    prevPointerX = prevX,
+                                    prevPointerY = prevY,
+                                    nextPointerX = prevX + drag.x,
+                                    nextPointerY = prevY + drag.y,
+                                    currentScale = latestScale,
+                                    currentRotationDeg = latestRot,
+                                    updateScale = false,
+                                    updateRotation = true
+                                )
+                                onTransformLayer(layer.id, nextDelta.scale, nextDelta.rotationDeg)
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                            .border(1.5.dp, Color.White, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            VmIcons.Rotate,
+                            contentDescription = tr("تدوير الطبقة", "Rotate layer"),
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+
+                // Bottom-End: Single-finger Scale / Resize handle
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .offset {
+                            IntOffset(
+                                (scaleCorner.x - handleTouchPx / 2f).roundToInt(),
+                                (scaleCorner.y - handleTouchPx / 2f).roundToInt()
+                            )
+                        }
+                        .size(48.dp)
+                        .pointerInput(layer.id, centerX, centerY) {
+                            detectDragGestures { change, drag ->
+                                change.consume()
+                                val prevX = latestScaleCorner.x
+                                val prevY = latestScaleCorner.y
+                                val nextDelta = computeSingleFingerHandleTransform(
+                                    centerX = centerX,
+                                    centerY = centerY,
+                                    prevPointerX = prevX,
+                                    prevPointerY = prevY,
+                                    nextPointerX = prevX + drag.x,
+                                    nextPointerY = prevY + drag.y,
+                                    currentScale = latestScale,
+                                    currentRotationDeg = latestRot,
+                                    updateScale = true,
+                                    updateRotation = false
+                                )
+                                onTransformLayer(layer.id, nextDelta.scale, nextDelta.rotationDeg)
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.tertiary)
+                            .border(1.5.dp, Color.White, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            VmIcons.ZoomIn,
+                            contentDescription = tr("تحجيم الطبقة", "Resize layer"),
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+
+                // Bottom-Start: Quick Mirror / Flip horizontal toggle
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .offset {
+                            IntOffset(
+                                (flipCorner.x - handleTouchPx / 2f).roundToInt(),
+                                (flipCorner.y - handleTouchPx / 2f).roundToInt()
+                            )
+                        }
+                        .size(48.dp)
+                        .clickable { onToggleFlipLayer(layer.id) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (layer.flipHorizontal) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.surfaceContainerHighest
+                            )
+                            .border(1.5.dp, Color.White, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            VmIcons.Flip,
+                            contentDescription = tr("عكس الطبقة أفقيًا", "Flip layer horizontally"),
+                            tint = if (layer.flipHorizontal) Color.White else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
         }
 
         // Interactive Freehand Drawing Surface when drawingModeActive is true
@@ -460,8 +654,9 @@ fun EditorPreviewLayersOverlay(
 private fun EffectLayerPreview(layer: EditorLayer, alphaFactor: Float) {
     val fx = layer.style.visualEffect ?: return
     val intensity = (layer.style.effectIntensity * alphaFactor).coerceIn(0f, 1f)
+    val blendMod = Modifier.fillMaxSize().applyComposeBlendMode(layer.blendMode)
     when (fx) {
-        EditorEffect.VIGNETTE -> Canvas(modifier = Modifier.fillMaxSize()) {
+        EditorEffect.VIGNETTE -> Canvas(modifier = blendMod) {
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(Color.Transparent, Color.Black.copy(alpha = intensity * 0.68f)),
@@ -469,7 +664,7 @@ private fun EffectLayerPreview(layer: EditorLayer, alphaFactor: Float) {
                 )
             )
         }
-        EditorEffect.GLOW -> Canvas(modifier = Modifier.fillMaxSize()) {
+        EditorEffect.GLOW -> Canvas(modifier = blendMod) {
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(Color(layer.style.glowColorHex).copy(alpha = intensity * 0.35f), Color.Transparent),
@@ -478,11 +673,10 @@ private fun EffectLayerPreview(layer: EditorLayer, alphaFactor: Float) {
             )
         }
         EditorEffect.FADE -> Box(
-            modifier = Modifier
-                .fillMaxSize()
+            modifier = blendMod
                 .background(Color.White.copy(alpha = intensity * 0.25f))
         )
-        EditorEffect.VHS -> Canvas(modifier = Modifier.fillMaxSize()) {
+        EditorEffect.VHS -> Canvas(modifier = blendMod) {
             var y = 0f
             while (y < size.height) {
                 drawLine(Color.Black.copy(alpha = 0.14f + intensity * 0.16f), Offset(0f, y), Offset(size.width, y), 1.5f)
@@ -490,8 +684,7 @@ private fun EffectLayerPreview(layer: EditorLayer, alphaFactor: Float) {
             }
         }
         EditorEffect.FILM_GRAIN -> Box(
-            modifier = Modifier
-                .fillMaxSize()
+            modifier = blendMod
                 .background(Color.White.copy(alpha = intensity * 0.06f))
         )
         else -> Unit

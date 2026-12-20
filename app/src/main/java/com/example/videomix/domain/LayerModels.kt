@@ -3,12 +3,25 @@ package com.example.videomix.domain
 import kotlinx.serialization.Serializable
 import java.util.UUID
 import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 @Serializable
 enum class LayerType {
     TEXT, IMAGE, VIDEO, STICKER, LINE, DRAWING, EFFECT
+}
+
+@Serializable
+enum class LayerBlendMode(val glModeId: Int, val isExportSupported: Boolean = true) {
+    NORMAL(0),
+    MULTIPLY(1),
+    SCREEN(2),
+    OVERLAY(3),
+    DARKEN(4),
+    LIGHTEN(5),
+    ADD(6)
 }
 
 @Serializable
@@ -116,6 +129,8 @@ data class EditorLayer(
     val y: Float = 0.5f,
     val scale: Float = 1.0f,
     val rotation: Float = 0f,
+    val flipHorizontal: Boolean = false,
+    val flipVertical: Boolean = false,
     val opacity: Float = 1.0f,
     val visible: Boolean = true,
     val locked: Boolean = false,
@@ -143,6 +158,7 @@ data class EditorLayer(
     val sourceDurationMs: Long = 0L,
     val clipSpeed: Float = 1.0f,
     val muteVideoAudio: Boolean = true,
+    val chromaKey: ChromaKeySettings = ChromaKeySettings(),
     // Sticker layer fields (vector + real animated GIF / Lottie)
     val stickerKey: String = "star",
     val animatedStickerType: AnimatedStickerType = AnimatedStickerType.VECTOR,
@@ -155,7 +171,10 @@ data class EditorLayer(
     val lineColorHex: Long = 0xFFFFFFFF,
     val lineDashed: Boolean = false,
     // Drawing layer fields
-    val strokes: List<LayerDrawingStroke> = emptyList()
+    val strokes: List<LayerDrawingStroke> = emptyList(),
+    // Blend Mode & Layer Keyframes (Update 2)
+    val blendMode: LayerBlendMode = LayerBlendMode.NORMAL,
+    val keyframes: List<Keyframe> = emptyList()
 ) {
     /**
      * Maps global timeline timestamp into the video layer's source media timestamp,
@@ -227,6 +246,16 @@ fun sampleLayerAnimation(layer: EditorLayer, timelineMs: Long): LayerAnimSample 
     var sc = envScale
     var rot = 0f
     var typewriter = 1f
+
+    // 0. Per-layer keyframes (timeMs relative to layer.startMs so slipping keeps them attached)
+    if (layer.keyframes.isNotEmpty()) {
+        val kf = sampleKeyframes(layer.keyframes, localMs)
+        tx += kf.offsetX
+        ty += kf.offsetY
+        sc *= kf.scale.coerceIn(0.1f, 4.0f)
+        rot += kf.rotation
+        alpha *= kf.opacity.coerceIn(0f, 1f)
+    }
 
     // 1. In animation
     val inDurMs = (layer.inDurationSec.coerceIn(0.15f, 3.0f) * 1000f).toLong().coerceAtMost(durMs)
@@ -378,3 +407,212 @@ fun sliceByTypewriterProgress(text: String, progress: Float): String {
     val endIdx = text.offsetByCodePoints(0, target)
     return text.substring(0, endIdx)
 }
+
+data class PinchTransformResult(
+    val x: Float,
+    val y: Float,
+    val scale: Float
+)
+
+/**
+ * Pure math helper for two-finger pinch-to-zoom + two-finger pan anchored at the
+ * gesture centroid (midpoint between fingers). Coordinates are normalized [0..1].
+ */
+fun computePinchZoomAroundCentroid(
+    currentX: Float,
+    currentY: Float,
+    currentScale: Float,
+    centroidX: Float,
+    centroidY: Float,
+    panDeltaX: Float,
+    panDeltaY: Float,
+    zoomFactor: Float,
+    minScale: Float = 0.25f,
+    maxScale: Float = 3.5f,
+    minPos: Float = 0.05f,
+    maxPos: Float = 0.95f
+): PinchTransformResult {
+    val safeZoom = if (zoomFactor.isFinite() && zoomFactor > 0f) zoomFactor else 1f
+    val nextScale = (currentScale * safeZoom).coerceIn(minScale, maxScale)
+    val effectiveZoom = if (currentScale > 0.0001f) nextScale / currentScale else 1f
+    val nextX = (centroidX + (currentX - centroidX) * effectiveZoom + panDeltaX).coerceIn(minPos, maxPos)
+    val nextY = (centroidY + (currentY - centroidY) * effectiveZoom + panDeltaY).coerceIn(minPos, maxPos)
+    return PinchTransformResult(x = nextX, y = nextY, scale = nextScale)
+}
+
+/**
+ * Splits an EditorLayer cleanly at [timelineMs] into two independent contiguous layers.
+ * For VIDEO layers, preserves source trim offsets using clipSpeed so playback stays continuous.
+ * Returns null if [timelineMs] is too close to either boundary (< 200ms).
+ */
+fun splitLayerAtTime(
+    layer: EditorLayer,
+    timelineMs: Long,
+    newRightId: String = "lyr-${UUID.randomUUID().toString().take(8)}"
+): Pair<EditorLayer, EditorLayer>? {
+    val minPartMs = 200L
+    if (timelineMs <= layer.startMs + minPartMs || timelineMs >= layer.endMs - minPartMs) return null
+    val leftDurMs = timelineMs - layer.startMs
+    val safeSpeed = layer.clipSpeed.coerceIn(0.25f, 4.0f)
+    val leftSourceEnd = if (layer.type == LayerType.VIDEO) {
+        val rawSplit = layer.sourceStartMs + (leftDurMs * safeSpeed).toLong()
+        val maxEnd = if (layer.sourceEndMs > layer.sourceStartMs) layer.sourceEndMs else maxOf(layer.sourceDurationMs, rawSplit)
+        rawSplit.coerceIn(layer.sourceStartMs + 100L, maxEnd.coerceAtLeast(layer.sourceStartMs + 100L))
+    } else layer.sourceEndMs
+
+    val leftKeyframes = layer.keyframes
+        .filter { it.timeMs <= leftDurMs }
+        .sortedBy { it.timeMs }
+    val rightKeyframes = layer.keyframes
+        .filter { it.timeMs >= leftDurMs }
+        .map { it.copy(id = "kf-${UUID.randomUUID().toString().take(8)}", timeMs = it.timeMs - leftDurMs) }
+        .sortedBy { it.timeMs }
+
+    val left = layer.copy(
+        endMs = timelineMs,
+        sourceEndMs = leftSourceEnd,
+        keyframes = leftKeyframes
+    )
+    val right = layer.copy(
+        id = newRightId,
+        name = "${layer.name} 2",
+        startMs = timelineMs,
+        sourceStartMs = if (layer.type == LayerType.VIDEO) leftSourceEnd else layer.sourceStartMs,
+        keyframes = rightKeyframes
+    )
+    return left to right
+}
+
+/**
+ * Adds or updates a keyframe on [layer] using [timelineMs] converted to layer-local time.
+ * If an existing keyframe lies within [snapWindowMs], it is updated in place.
+ */
+fun upsertLayerKeyframe(
+    layer: EditorLayer,
+    timelineMs: Long,
+    offsetX: Float,
+    offsetY: Float,
+    scale: Float,
+    rotation: Float,
+    opacity: Float,
+    snapWindowMs: Long = 150L,
+    newId: String = "kf-${UUID.randomUUID().toString().take(8)}"
+): EditorLayer {
+    val durMs = (layer.endMs - layer.startMs).coerceAtLeast(100L)
+    val localMs = (timelineMs - layer.startMs).coerceIn(0L, durMs)
+    val existing = layer.keyframes.firstOrNull { kotlin.math.abs(it.timeMs - localMs) <= snapWindowMs }
+    val clampedX = offsetX.coerceIn(-0.5f, 0.5f)
+    val clampedY = offsetY.coerceIn(-0.5f, 0.5f)
+    val clampedScale = scale.coerceIn(0.25f, 3.5f)
+    val clampedRot = rotation.coerceIn(-180f, 180f)
+    val clampedOpacity = opacity.coerceIn(0f, 1f)
+    val nextList = if (existing != null) {
+        layer.keyframes.map {
+            if (it.id == existing.id) {
+                it.copy(
+                    offsetX = clampedX,
+                    offsetY = clampedY,
+                    scale = clampedScale,
+                    rotation = clampedRot,
+                    opacity = clampedOpacity
+                )
+            } else it
+        }
+    } else {
+        layer.keyframes + Keyframe(
+            id = newId,
+            timeMs = localMs,
+            offsetX = clampedX,
+            offsetY = clampedY,
+            scale = clampedScale,
+            rotation = clampedRot,
+            opacity = clampedOpacity
+        )
+    }
+    return layer.copy(keyframes = nextList.sortedBy { it.timeMs })
+}
+
+/**
+ * Removes a single keyframe from [layer] by its identifier.
+ */
+fun removeLayerKeyframeById(layer: EditorLayer, keyframeId: String): EditorLayer =
+    layer.copy(keyframes = layer.keyframes.filterNot { it.id == keyframeId })
+
+/**
+ * Shifts a layer's timeline window [startMs..endMs] by [deltaMs] while keeping duration intact
+ * and clamping inside [0..totalDurationMs].
+ */
+fun slipLayerWindow(
+    layer: EditorLayer,
+    deltaMs: Long,
+    totalDurationMs: Long
+): EditorLayer {
+    val safeTotal = totalDurationMs.coerceAtLeast(500L)
+    val dur = (layer.endMs - layer.startMs).coerceIn(200L, safeTotal)
+    val nextStart = (layer.startMs + deltaMs).coerceIn(0L, (safeTotal - dur).coerceAtLeast(0L))
+    return layer.copy(startMs = nextStart, endMs = nextStart + dur)
+}
+
+/**
+ * Slips a VIDEO layer's internal source window [sourceStartMs..sourceEndMs] within [0..sourceDurationMs]
+ * without moving the layer on the timeline.
+ */
+fun slipLayerSource(
+    layer: EditorLayer,
+    deltaSourceMs: Long
+): EditorLayer {
+    if (layer.type != LayerType.VIDEO) return layer
+    val totalSrc = layer.sourceDurationMs.coerceAtLeast(layer.sourceEndMs).coerceAtLeast(500L)
+    val currentEnd = if (layer.sourceEndMs > layer.sourceStartMs) layer.sourceEndMs.coerceAtMost(totalSrc) else totalSrc
+    val span = (currentEnd - layer.sourceStartMs).coerceIn(200L, totalSrc)
+    val nextStart = (layer.sourceStartMs + deltaSourceMs).coerceIn(0L, (totalSrc - span).coerceAtLeast(0L))
+    return layer.copy(
+        sourceStartMs = nextStart,
+        sourceEndMs = nextStart + span,
+        sourceDurationMs = totalSrc
+    )
+}
+
+data class HandleTransformDelta(
+    val scale: Float,
+    val rotationDeg: Float
+)
+
+/**
+ * Computes new scale and rotation for a single-finger corner handle drag around a layer center.
+ */
+fun computeSingleFingerHandleTransform(
+    centerX: Float,
+    centerY: Float,
+    prevPointerX: Float,
+    prevPointerY: Float,
+    nextPointerX: Float,
+    nextPointerY: Float,
+    currentScale: Float,
+    currentRotationDeg: Float,
+    updateScale: Boolean,
+    updateRotation: Boolean,
+    minScale: Float = 0.25f,
+    maxScale: Float = 3.5f
+): HandleTransformDelta {
+    val prevDist = hypot((prevPointerX - centerX).toDouble(), (prevPointerY - centerY).toDouble()).toFloat()
+    val nextDist = hypot((nextPointerX - centerX).toDouble(), (nextPointerY - centerY).toDouble()).toFloat()
+    val newScale = if (updateScale && prevDist > 12f) {
+        (currentScale * (nextDist / prevDist)).coerceIn(minScale, maxScale)
+    } else currentScale
+
+    val newRotation = if (updateRotation && prevDist > 12f && nextDist > 12f) {
+        val prevAngle = Math.toDegrees(atan2((prevPointerY - centerY).toDouble(), (prevPointerX - centerX).toDouble())).toFloat()
+        val nextAngle = Math.toDegrees(atan2((nextPointerY - centerY).toDouble(), (nextPointerX - centerX).toDouble())).toFloat()
+        var delta = nextAngle - prevAngle
+        if (delta > 180f) delta -= 360f
+        if (delta < -180f) delta += 360f
+        var normalized = currentRotationDeg + delta
+        while (normalized > 180f) normalized -= 360f
+        while (normalized < -180f) normalized += 360f
+        normalized
+    } else currentRotationDeg
+
+    return HandleTransformDelta(scale = newScale, rotationDeg = newRotation)
+}
+

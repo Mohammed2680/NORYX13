@@ -28,6 +28,7 @@ import com.example.videomix.domain.EditorClip
 import com.example.videomix.domain.EditorDraft
 import com.example.videomix.domain.EditorEffect
 import com.example.videomix.domain.ImageDisplayMode
+import com.example.videomix.domain.LayerBlendMode
 import com.example.videomix.domain.MotionPreset
 import com.example.videomix.domain.NoiseReductionMode
 import com.example.videomix.domain.OverlayAnimation
@@ -94,9 +95,12 @@ object MediaEffectsFactory {
 
         // GPU-accelerated keyframe + MotionPreset (Ken Burns / Pan / Bounce / Shake / Spin) + Frame Padding
         val padScale = (1f - targetDraft.imagePaddingFraction.coerceIn(0f, 0.2f) * 2f).coerceIn(0.6f, 1f)
-        if (clip != null && (clip.keyframes.isNotEmpty() || clip.motionPreset != MotionPreset.NONE || padScale < 0.995f)) {
+        val hasPan = clip != null && (abs(clip.panX) > 0.002f || abs(clip.panY) > 0.002f)
+        if (clip != null && (clip.keyframes.isNotEmpty() || clip.motionPreset != MotionPreset.NONE || padScale < 0.995f || hasPan)) {
             val kfs = clip.keyframes
             val motion = clip.motionPreset
+            val basePanX = clip.panX.coerceIn(-0.8f, 0.8f)
+            val basePanY = clip.panY.coerceIn(-0.8f, 0.8f)
             val clipDurMs = clip.outputDurationMs.coerceAtLeast(1L)
             effects.add(
                 MatrixTransformation { presentationTimeUs ->
@@ -147,7 +151,7 @@ object MediaEffectsFactory {
                     AndroidMatrix().apply {
                         postScale(finalScale, finalScale)
                         postRotate(sample.rotation + mRot)
-                        postTranslate((sample.offsetX + mTx) * 2f, -(sample.offsetY + mTy) * 2f)
+                        postTranslate((basePanX + sample.offsetX + mTx) * 2f, -(basePanY + sample.offsetY + mTy) * 2f)
                     }
                 }
             )
@@ -185,12 +189,13 @@ object MediaEffectsFactory {
             )
         }
 
-        // GPU Chroma Key (green/blue screen) + Opacity keyframe animation shader
+        // GPU Chroma Key (green/blue screen) + Opacity keyframe animation + Main Clip Blend Mode shader
         if (clip != null) {
             val chromaOpacityEffect = ChromaKeyAndOpacityEffect(
                 chromaKey = clip.chromaKey,
                 keyframes = clip.keyframes,
-                backgroundColorHex = targetDraft.backgroundColorHex
+                backgroundColorHex = targetDraft.backgroundColorHex,
+                blendMode = clip.blendMode
             )
             if (!chromaOpacityEffect.isNoOp(targetW, targetH)) {
                 effects.add(chromaOpacityEffect)
@@ -261,23 +266,73 @@ object MediaEffectsFactory {
         }
 
         // Independent animated layer stack overlay (Text, Image, Sticker, Line, Drawing, Effect)
-        val activeLayers = targetDraft.layers.filter { it.visible && it.endMs > it.startMs }
+        // Preserves exact z-order when any layer uses a non-NORMAL GPU blend mode.
+        val activeLayers = targetDraft.layers
+            .filter { it.visible && it.endMs > it.startMs }
+            .sortedBy { it.zIndex }
         if (activeLayers.isNotEmpty()) {
             val importedFonts = runCatching { PreferencesRepository(context).loadImportedFonts() }
                 .getOrDefault(emptyList())
-            overlays.add(
-                TimedLayersOverlay(
-                    context = context,
-                    layers = activeLayers,
-                    importedFonts = importedFonts,
-                    clipOffsetMs = clipOffsetMs,
-                    width = targetW,
-                    height = targetH
+            val hasBlendedLayers = activeLayers.any { it.blendMode != LayerBlendMode.NORMAL }
+            if (!hasBlendedLayers) {
+                overlays.add(
+                    TimedLayersOverlay(
+                        context = context,
+                        layers = activeLayers,
+                        importedFonts = importedFonts,
+                        clipOffsetMs = clipOffsetMs,
+                        width = targetW,
+                        height = targetH
+                    )
                 )
-            )
-        }
-
-        if (overlays.isNotEmpty()) {
+                if (overlays.isNotEmpty()) {
+                    effects.add(OverlayEffect(ImmutableList.copyOf(overlays)))
+                }
+            } else {
+                // Flush base overlays (static/title/pip/captions) first so blended layers sample them
+                if (overlays.isNotEmpty()) {
+                    effects.add(OverlayEffect(ImmutableList.copyOf(overlays)))
+                    overlays.clear()
+                }
+                val normalRun = mutableListOf<com.example.videomix.domain.EditorLayer>()
+                fun flushNormalRun() {
+                    if (normalRun.isNotEmpty()) {
+                        effects.add(
+                            OverlayEffect(
+                                ImmutableList.of<TextureOverlay>(
+                                    TimedLayersOverlay(
+                                        context = context,
+                                        layers = normalRun.toList(),
+                                        importedFonts = importedFonts,
+                                        clipOffsetMs = clipOffsetMs,
+                                        width = targetW,
+                                        height = targetH
+                                    )
+                                )
+                            )
+                        )
+                        normalRun.clear()
+                    }
+                }
+                for (layer in activeLayers) {
+                    if (layer.blendMode == LayerBlendMode.NORMAL) {
+                        normalRun.add(layer)
+                    } else {
+                        flushNormalRun()
+                        effects.add(
+                            BlendedLayerGlEffect(
+                                layer = layer,
+                                importedFonts = importedFonts,
+                                clipOffsetMs = clipOffsetMs,
+                                canvasWidth = targetW,
+                                canvasHeight = targetH
+                            )
+                        )
+                    }
+                }
+                flushNormalRun()
+            }
+        } else if (overlays.isNotEmpty()) {
             effects.add(OverlayEffect(ImmutableList.copyOf(overlays)))
         }
 

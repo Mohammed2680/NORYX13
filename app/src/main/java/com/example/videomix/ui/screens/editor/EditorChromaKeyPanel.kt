@@ -27,6 +27,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.videomix.domain.ChromaKeySettings
 import com.example.videomix.domain.EditorDraft
+import com.example.videomix.domain.EditorLayer
+import com.example.videomix.domain.LayerType
 import com.example.videomix.ui.designsystem.VmButton
 import com.example.videomix.ui.designsystem.VmButtonVariant
 import com.example.videomix.ui.designsystem.VmChip
@@ -51,7 +53,9 @@ private val ChromaCanvasBgPalette = listOf(
 )
 
 /**
- * Dedicated Chroma Key (Green/Blue Screen) editing panel powered by OpenGL ES 2.0 CbCr shader.
+ * Layer-based Chroma Key (Green/Blue Screen) panel strictly restricted to VIDEO layers
+ * (selected LayerType.VIDEO overlay OR main timeline video clip when no non-video layer is focused).
+ * Never activates on image, text, sticker, drawing, line, or effect layers.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -59,52 +63,97 @@ fun ChromaKeyPanelContent(
     draft: EditorDraft,
     eyedropperActive: Boolean,
     onDraftChange: (EditorDraft) -> Unit,
+    onUpdateLayer: (EditorLayer) -> Unit = {},
     onToggleEyedropper: () -> Unit,
     onPickChromaBgImage: () -> Unit,
     onPickChromaBgVideo: () -> Unit = {},
-    onRefreshPreview: () -> Unit
+    onRefreshPreview: () -> Unit,
+    onSelectVideoTarget: () -> Unit = {},
+    onAddVideoLayer: () -> Unit = {}
 ) {
-    val clip = draft.selectedClip
-    if (clip == null) {
+    val selectedLayer = draft.selectedLayer
+    val videoLayerTarget = selectedLayer?.takeIf { it.type == LayerType.VIDEO }
+    val nonVideoLayerSelected = selectedLayer != null && selectedLayer.type != LayerType.VIDEO
+    val mainVideoClipTarget = if (selectedLayer == null) {
+        draft.selectedClip?.takeIf { !it.isStillImage }
+    } else null
+
+    // Strictly block Chroma Key on non-video elements
+    if (nonVideoLayerSelected || (videoLayerTarget == null && mainVideoClipTarget == null)) {
         VmStatusBanner(
-            tone = VmStatusTone.Info,
+            tone = VmStatusTone.Warning,
             text = tr(
-                "أضف مقطع فيديو أولًا لتفعيل إزالة الخلفية بالكروما.",
-                "Add a video clip first to enable Chroma Key background removal."
+                "الكروما متاحة لطبقات ومقاطع الفيديو فقط، وليست متاحة للصور أو النصوص أو الملصقات أو الرسم.",
+                "Chroma Key is available for video layers and video clips only — not for images, text, stickers, or drawings."
             )
         )
-        return
-    }
-    if (clip.isStillImage) {
-        VmStatusBanner(
-            tone = VmStatusTone.Info,
-            text = tr(
-                "مفتاح الكروما مخصص لمقاطع الفيديو عبر OpenGL ES 2.0. اختر مقطع فيديو لتطبيقه.",
-                "Chroma Key applies to video clips via OpenGL ES 2.0 shader. Select a video clip to enable it."
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
+            verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+        ) {
+            val hasMainVideo = draft.selectedClip?.isStillImage == false
+            val hasVideoLayer = draft.layers.any { it.type == LayerType.VIDEO }
+            if (hasMainVideo || hasVideoLayer) {
+                VmButton(
+                    label = tr("تحديد طبقة فيديو", "Select Video Layer"),
+                    icon = VmIcons.VideoLibrary,
+                    variant = VmButtonVariant.Secondary,
+                    compact = true,
+                    onClick = onSelectVideoTarget
+                )
+            }
+            VmButton(
+                label = tr("إضافة طبقة فيديو", "Add Video Layer"),
+                icon = VmIcons.Add,
+                compact = true,
+                onClick = onAddVideoLayer
             )
-        )
+        }
         return
     }
 
-    val ck = clip.chromaKey
-    val updateCk: (ChromaKeySettings) -> Unit = { nextCk ->
-        val nextClips = draft.clips.toMutableList()
-        val idx = draft.selectedClipIndex.coerceIn(0, nextClips.lastIndex)
-        nextClips[idx] = clip.copy(chromaKey = nextCk)
-        onDraftChange(draft.copy(clips = nextClips))
+    val isLayerTarget = videoLayerTarget != null
+    val ck = if (isLayerTarget) videoLayerTarget!!.chromaKey else mainVideoClipTarget!!.chromaKey
+    val targetLabel = if (isLayerTarget) {
+        tr("الهدف: طبقة الفيديو «${videoLayerTarget!!.name}»", "Target: Video layer \"${videoLayerTarget!!.name}\"")
+    } else {
+        tr("الهدف: مقطع الفيديو الرئيسي", "Target: Main video clip")
     }
+
+    val updateCk: (ChromaKeySettings) -> Unit = { nextCk ->
+        if (isLayerTarget) {
+            onUpdateLayer(videoLayerTarget!!.copy(chromaKey = nextCk))
+        } else {
+            val nextClips = draft.clips.toMutableList()
+            val idx = draft.selectedClipIndex.coerceIn(0, nextClips.lastIndex)
+            nextClips[idx] = mainVideoClipTarget!!.copy(chromaKey = nextCk)
+            onDraftChange(draft.copy(clips = nextClips))
+        }
+    }
+
+    VmStatusBanner(
+        tone = VmStatusTone.Info,
+        icon = VmIcons.VideoLibrary,
+        text = targetLabel
+    )
 
     VmSwitchRow(
         title = tr("تفعيل مفتاح الكروما", "Enable Chroma Key"),
-        subtitle = tr(
-            "يزيل اللون المحدد عبر شيدر OpenGL ES 2.0 ويستبدله بصورة أو فيديو متحرك أو لون.",
-            "Removes the key color via OpenGL ES 2.0 CbCr shader and replaces it with a background video, image, or color."
-        ),
+        subtitle = if (isLayerTarget) {
+            tr(
+                "يطبق على طبقة الفيديو المحددة فقط مع إبقاء الخلفية كطبقة مستقلة والأصل محفوظًا.",
+                "Applies to the selected foreground video layer only. Background stays separate and original video is preserved."
+            )
+        } else {
+            tr(
+                "يزيل اللون المحدد عبر شيدر OpenGL ES 2.0 ويستبدله بخلفية فيديو متحركة أو صورة أو لون مستقل.",
+                "Removes the key color via OpenGL ES 2.0 CbCr shader with a separate background video, image, or color."
+            )
+        },
         checked = ck.enabled,
         onCheckedChange = { updateCk(ck.copy(enabled = it)) }
     )
 
-    // Quick Screen Presets
     Text(tr("قالب الشاشة", "Screen Presets"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
@@ -113,12 +162,36 @@ fun ChromaKeyPanelContent(
         VmChip(
             label = tr("شاشة خضراء", "Green Screen"),
             selected = ck.enabled && ck.keyColorHex == 0xFF00C853L,
-            onClick = { updateCk(ck.copy(enabled = true, keyColorHex = 0xFF00C853L, similarity = 0.36f, smoothness = 0.14f, spillSuppression = 0.35f)) }
+            onClick = {
+                updateCk(
+                    ck.copy(
+                        enabled = true,
+                        keyColorHex = 0xFF00C853L,
+                        similarity = 0.36f,
+                        tolerance = 0.0f,
+                        smoothness = 0.14f,
+                        feathering = 0.0f,
+                        spillSuppression = 0.35f
+                    )
+                )
+            }
         )
         VmChip(
             label = tr("شاشة زرقاء", "Blue Screen"),
             selected = ck.enabled && ck.keyColorHex == 0xFF0070F3L,
-            onClick = { updateCk(ck.copy(enabled = true, keyColorHex = 0xFF0070F3L, similarity = 0.34f, smoothness = 0.14f, spillSuppression = 0.32f)) }
+            onClick = {
+                updateCk(
+                    ck.copy(
+                        enabled = true,
+                        keyColorHex = 0xFF0070F3L,
+                        similarity = 0.34f,
+                        tolerance = 0.0f,
+                        smoothness = 0.14f,
+                        feathering = 0.0f,
+                        spillSuppression = 0.32f
+                    )
+                )
+            }
         )
         VmChip(
             label = tr("سماوي", "Cyan"),
@@ -168,7 +241,6 @@ fun ChromaKeyPanelContent(
             )
         }
 
-        // Custom quick swatches
         Row(horizontalArrangement = Arrangement.spacedBy(VmSpacing.xxs)) {
             listOf(
                 0xFF00C853L, 0xFF00FF00L, 0xFF2E7D32L,
@@ -206,11 +278,25 @@ fun ChromaKeyPanelContent(
             onValueChange = { updateCk(ck.copy(similarity = it)) }
         )
         VmValueSlider(
+            label = tr("التفاوت / العتبة (Tolerance)", "Tolerance / Threshold"),
+            value = ck.tolerance,
+            valueRange = -0.25f..0.40f,
+            valueText = String.format(Locale.US, "%+d%%", (ck.tolerance * 100f).toInt()),
+            onValueChange = { updateCk(ck.copy(tolerance = it)) }
+        )
+        VmValueSlider(
             label = tr("تنعيم الحواف (Edge Smoothing)", "Edge Smoothing"),
             value = ck.smoothness,
             valueRange = 0.02f..0.40f,
             valueText = "${(ck.smoothness * 100f).toInt()}%",
             onValueChange = { updateCk(ck.copy(smoothness = it)) }
+        )
+        VmValueSlider(
+            label = tr("التدرج الريشي (Feathering)", "Feathering"),
+            value = ck.feathering,
+            valueRange = 0f..0.50f,
+            valueText = "${(ck.feathering * 100f).toInt()}%",
+            onValueChange = { updateCk(ck.copy(feathering = it)) }
         )
         VmValueSlider(
             label = tr("إزالة تسرب اللون (Spill Suppression)", "Spill Suppression"),
@@ -222,14 +308,18 @@ fun ChromaKeyPanelContent(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-        Text(tr("الخلفية البديلة", "Background Replacement"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        Text(
+            tr("طبقة الخلفية المستقلة", "Separate Background Layer"),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold
+        )
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
             verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
         ) {
             VmButton(
                 label = if (ck.backgroundVideoUri.isNullOrBlank()) {
-                    tr("اختيار فيديو خلفية", "Pick BG Video")
+                    tr("فيديو خلفية", "BG Video")
                 } else {
                     tr("تغيير فيديو الخلفية", "Change BG Video")
                 },
@@ -240,12 +330,12 @@ fun ChromaKeyPanelContent(
             )
             VmButton(
                 label = if (ck.backgroundImageUri.isNullOrBlank()) {
-                    tr("اختيار صورة خلفية", "Pick BG Image")
+                    tr("صورة خلفية", "BG Image")
                 } else {
                     tr("تغيير صورة الخلفية", "Change BG Image")
                 },
                 icon = VmIcons.Image,
-                variant = VmButtonVariant.Secondary,
+                variant = if (!ck.backgroundImageUri.isNullOrBlank()) VmButtonVariant.Primary else VmButtonVariant.Secondary,
                 compact = true,
                 onClick = onPickChromaBgImage
             )
@@ -264,47 +354,41 @@ fun ChromaKeyPanelContent(
             VmStatusBanner(
                 tone = VmStatusTone.Success,
                 text = tr(
-                    "فيديو خلفية متحرك مفعّل — يُدمج إطارًا بإطار عبر OpenGL ES 2.0 عند معاينة المحرك والتصدير النهائي (يتكرر تلقائيًا).",
-                    "Moving video background active — composited frame-by-frame via OpenGL ES 2.0 in render preview & export (auto-loops)."
+                    "فيديو خلفية متحرك نشط ومستقل — متزامن مع الخط الزمني في المعاينة والتصدير النهائي.",
+                    "Moving video background active — composited separately behind the foreground video layer in preview & export."
                 )
             )
         }
 
-        Text(tr("أو لون خلفية ثابت", "Or solid background color"), style = MaterialTheme.typography.labelLarge)
-        Row(horizontalArrangement = Arrangement.spacedBy(VmSpacing.xxs)) {
-            ChromaCanvasBgPalette.forEach { hex ->
-                val selected = ck.backgroundImageUri.isNullOrBlank() && ck.backgroundVideoUri.isNullOrBlank() && draft.backgroundColorHex == hex
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clickable {
-                            updateCk(ck.copy(backgroundImageUri = null, backgroundVideoUri = null))
-                            onDraftChange(draft.copy(backgroundColorHex = hex))
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
+        if (!isLayerTarget) {
+            Text(tr("أو لون خلفية ثابت", "Or solid background color"), style = MaterialTheme.typography.labelLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(VmSpacing.xxs)) {
+                ChromaCanvasBgPalette.forEach { hex ->
+                    val selected = ck.backgroundImageUri.isNullOrBlank() && ck.backgroundVideoUri.isNullOrBlank() && draft.backgroundColorHex == hex
                     Box(
                         modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(Color(hex))
-                            .border(
-                                width = if (selected) 3.dp else 1.dp,
-                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                shape = CircleShape
-                            )
-                    )
+                            .size(48.dp)
+                            .clickable {
+                                updateCk(ck.copy(backgroundImageUri = null, backgroundVideoUri = null))
+                                onDraftChange(draft.copy(backgroundColorHex = hex))
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(Color(hex))
+                                .border(
+                                    width = if (selected) 3.dp else 1.dp,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                    shape = CircleShape
+                                )
+                        )
+                    }
                 }
             }
         }
-
-        VmStatusBanner(
-            tone = VmStatusTone.Info,
-            text = tr(
-                "يدعم المحرك الخلفية الثابتة (صورة/لون) وفيديو الخلفية المتحرك عبر OpenGL ES 2.0 مع تنعيم الحواف وإزالة تسرب اللون.",
-                "Supports solid color, static image, and moving video backgrounds via OpenGL ES 2.0 shader with feathering & spill suppression."
-            )
-        )
 
         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
             TextButton(onClick = onRefreshPreview) {

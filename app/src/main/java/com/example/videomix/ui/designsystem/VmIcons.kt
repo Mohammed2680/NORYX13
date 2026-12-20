@@ -230,11 +230,15 @@ object VmIcons {
         EditorPanel.CLIPS -> Icons.Rounded.Movie
         EditorPanel.AUDIO -> Icons.Rounded.GraphicEq
         EditorPanel.TEXT -> Icons.Rounded.TextFields
-        EditorPanel.ANIMATION -> Icons.Rounded.ZoomIn
-        EditorPanel.CHROMA_KEY -> Icons.Rounded.Colorize
-        EditorPanel.COLOR -> Icons.Rounded.Palette
-        EditorPanel.EFFECTS -> Icons.Rounded.AutoAwesome
         EditorPanel.OVERLAYS -> Icons.Rounded.Layers
+        EditorPanel.ANIMATION -> Icons.Rounded.ZoomIn
+        EditorPanel.EFFECTS -> Icons.Rounded.AutoAwesome
+        EditorPanel.CHROMA_KEY -> Icons.Rounded.Colorize
+        EditorPanel.STICKERS -> Sticker
+        EditorPanel.DRAWING -> Brush
+        EditorPanel.TRANSITIONS -> Swap
+        EditorPanel.COLOR -> Icons.Rounded.Palette
+        EditorPanel.BACKGROUND -> AspectRatio
     }
 
     fun forSticker(key: String): ImageVector = when (key) {

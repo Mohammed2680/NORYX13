@@ -66,14 +66,18 @@ fun VoiceEffect.localizedLabel(isArabic: Boolean): String = when (this) {
 }
 
 fun EditorPanel.localizedLabel(isArabic: Boolean): String = when (this) {
-    EditorPanel.CLIPS -> trSync(isArabic, "المقاطع", "Clips")
+    EditorPanel.CLIPS -> trSync(isArabic, "الفيديو", "Clips")
     EditorPanel.AUDIO -> trSync(isArabic, "الصوت", "Audio")
     EditorPanel.TEXT -> trSync(isArabic, "النصوص", "Text")
-    EditorPanel.ANIMATION -> trSync(isArabic, "الحركة", "Animate")
-    EditorPanel.CHROMA_KEY -> trSync(isArabic, "الكروما", "Chroma")
-    EditorPanel.COLOR -> trSync(isArabic, "الألوان", "Color")
-    EditorPanel.EFFECTS -> trSync(isArabic, "التأثيرات", "Effects")
     EditorPanel.OVERLAYS -> trSync(isArabic, "الطبقات", "Layers")
+    EditorPanel.ANIMATION -> trSync(isArabic, "الحركة", "Animate")
+    EditorPanel.EFFECTS -> trSync(isArabic, "التأثيرات", "Effects")
+    EditorPanel.CHROMA_KEY -> trSync(isArabic, "الكروما", "Chroma")
+    EditorPanel.STICKERS -> trSync(isArabic, "الملصقات", "Stickers")
+    EditorPanel.DRAWING -> trSync(isArabic, "الرسم", "Drawing")
+    EditorPanel.TRANSITIONS -> trSync(isArabic, "الانتقالات", "Transitions")
+    EditorPanel.COLOR -> trSync(isArabic, "الفلاتر", "Filters")
+    EditorPanel.BACKGROUND -> trSync(isArabic, "الخلفية", "Background")
 }
 
 fun CaptionAnimation.localizedLabel(isArabic: Boolean): String = when (this) {
@@ -279,4 +283,14 @@ fun com.example.videomix.domain.BrushStyle.localizedLabel(isArabic: Boolean): St
     com.example.videomix.domain.BrushStyle.MARKER -> trSync(isArabic, "ماركر", "Marker")
     com.example.videomix.domain.BrushStyle.NEON -> trSync(isArabic, "نيون", "Neon")
     com.example.videomix.domain.BrushStyle.CALLIGRAPHY -> trSync(isArabic, "خط عربي", "Calligraphy")
+}
+
+fun com.example.videomix.domain.LayerBlendMode.localizedLabel(isArabic: Boolean): String = when (this) {
+    com.example.videomix.domain.LayerBlendMode.NORMAL -> trSync(isArabic, "عادي", "Normal")
+    com.example.videomix.domain.LayerBlendMode.MULTIPLY -> trSync(isArabic, "ضرب", "Multiply")
+    com.example.videomix.domain.LayerBlendMode.SCREEN -> trSync(isArabic, "شاشة", "Screen")
+    com.example.videomix.domain.LayerBlendMode.OVERLAY -> trSync(isArabic, "تراكب", "Overlay")
+    com.example.videomix.domain.LayerBlendMode.DARKEN -> trSync(isArabic, "تغميق", "Darken")
+    com.example.videomix.domain.LayerBlendMode.LIGHTEN -> trSync(isArabic, "تفتيح", "Lighten")
+    com.example.videomix.domain.LayerBlendMode.ADD -> trSync(isArabic, "إضافة", "Add")
 }
