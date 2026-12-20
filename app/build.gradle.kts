@@ -5,11 +5,11 @@ plugins {
 }
 
 android {
-    namespace = "com.example.videomix"
+    namespace = "com.videomix.android"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.aistudio.videomix.noryxq"
+        applicationId = "com.videomix.android"
         minSdk = 24
         targetSdk = 36
         versionCode = 7
