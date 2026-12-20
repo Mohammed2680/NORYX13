@@ -98,6 +98,7 @@ fun EditorBottomToolbar(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .padding(bottom = 12.dp)
         ) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 

@@ -1,9 +1,11 @@
 package com.example.videomix
 
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -23,6 +25,9 @@ import com.example.videomix.domain.AppThemePreference
 import com.example.videomix.domain.MediaProject
 import com.example.videomix.domain.ToolKind
 import com.example.videomix.export.ExportManager
+import com.example.videomix.play.AdMobManager
+import com.example.videomix.play.PlayInAppReviewManager
+import com.example.videomix.play.PlayInAppUpdateManager
 import com.example.videomix.ui.designsystem.VmMotion
 import com.example.videomix.ui.l10n.LocalIsArabic
 import com.example.videomix.ui.screens.FullEditorScreen
@@ -53,9 +58,31 @@ data class PreviewRoute(
 )
 
 class MainActivity : ComponentActivity() {
+    private var inAppUpdateManager: PlayInAppUpdateManager? = null
+
+    private val updateResultLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode != RESULT_OK) {
+            Log.d(TAG, "In-app update flow cancelled or failed (resultCode=${result.resultCode})")
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        // Non-blocking background initialization of AdMob SDK (uses test IDs during development)
+        AdMobManager.initialize(applicationContext)
+
+        // Safe Play In-App Update check scaffolding (no-op on emulators/sideloaded installs)
+        inAppUpdateManager = PlayInAppUpdateManager(this).also { manager ->
+            manager.checkForUpdate(
+                onFlexibleDownloaded = {
+                    Log.d(TAG, "Flexible update downloaded and ready for install")
+                }
+            )
+        }
 
         setContent {
             val vm: MainViewModel = viewModel()
@@ -169,7 +196,11 @@ class MainActivity : ComponentActivity() {
                                     vm.refreshDrafts()
                                     navController.popBackStack()
                                 },
-                                onExported = vm::addProject,
+                                onExported = { exported ->
+                                    vm.addProject(exported)
+                                    PlayInAppReviewManager.recordSuccessfulExport(this@MainActivity)
+                                    PlayInAppReviewManager.maybeRequestReview(this@MainActivity)
+                                },
                                 onOpenExportedProject = { project ->
                                     navController.navigate(
                                         PreviewRoute(
@@ -202,7 +233,11 @@ class MainActivity : ComponentActivity() {
                                 defaultBitrate = settings.defaultBitrate,
                                 mediaEngine = vm.mediaEngine,
                                 onBack = { navController.popBackStack() },
-                                onExported = vm::addProject,
+                                onExported = { exported ->
+                                    vm.addProject(exported)
+                                    PlayInAppReviewManager.recordSuccessfulExport(this@MainActivity)
+                                    PlayInAppReviewManager.maybeRequestReview(this@MainActivity)
+                                },
                                 onShare = { media ->
                                     val mime = if (media.isAudio) "audio/*" else "video/*"
                                     vm.shareMedia(media.contentUri.toString(), mime, media.displayName)
@@ -234,5 +269,25 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        inAppUpdateManager?.resumeIfInProgress(
+            launcher = updateResultLauncher,
+            onFlexibleDownloaded = {
+                Log.d(TAG, "Flexible update waiting to complete install")
+            }
+        )
+    }
+
+    override fun onDestroy() {
+        inAppUpdateManager?.dispose()
+        inAppUpdateManager = null
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val TAG = "MainActivity"
     }
 }

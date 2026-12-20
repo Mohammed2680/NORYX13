@@ -713,7 +713,7 @@ fun EditorPreviewCard(
                         .padding(horizontal = VmSpacing.sm, vertical = 3.dp)
                 ) {
                     Text(
-                        text = "${formatDuration(positionMs)} / ${formatDuration(durationMs)}",
+                        text = "\u2066${formatDuration(positionMs)} / ${formatDuration(durationMs)}\u2069",
                         color = Color.White,
                         style = MaterialTheme.typography.labelSmall
                     )
@@ -750,18 +750,44 @@ fun EditorPreviewCard(
         // Frame-by-frame transport & scrubber bar
         if (hasClip && selectedClip?.isStillImage != true) {
             val safeDur = durationMs.coerceAtLeast(1L).toFloat()
-            Slider(
-                value = positionMs.coerceIn(0L, durationMs.coerceAtLeast(1L)).toFloat(),
-                onValueChange = { onSeekTo(it.roundToLong()) },
-                valueRange = 0f..safeDur,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = VmSpacing.xxs)
-            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
+                horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+            ) {
+                Slider(
+                    value = positionMs.coerceIn(0L, durationMs.coerceAtLeast(1L)).toFloat(),
+                    onValueChange = { onSeekTo(it.roundToLong()) },
+                    valueRange = 0f..safeDur,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = VmSpacing.xxs)
+                )
+                TextButton(
+                    onClick = onRenderPreview,
+                    enabled = hasClip && !previewBusy
+                ) {
+                    if (previewBusy) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(
+                            imageVector = VmIcons.Layers,
+                            contentDescription = null,
+                            modifier = Modifier.size(VmSizes.iconSm)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = tr("تجربة", "Render"),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceEvenly
             ) {
                 val frameStepMs = (1000L / draft.fps.coerceAtLeast(24)).coerceAtLeast(16L)
                 IconButton(onClick = { onStepMs(-1000L) }) {
@@ -782,7 +808,6 @@ fun EditorPreviewCard(
                 IconButton(onClick = { onStepMs(1000L) }) {
                     Icon(VmIcons.Forward, contentDescription = tr("تقديم ثانية", "Forward 1s"), modifier = Modifier.size(20.dp))
                 }
-                Spacer(modifier = Modifier.weight(1f))
                 if (onFlipScreen != null) {
                     IconButton(onClick = onFlipScreen, enabled = hasClip) {
                         Icon(
@@ -792,22 +817,6 @@ fun EditorPreviewCard(
                             modifier = Modifier.size(20.dp)
                         )
                     }
-                }
-                TextButton(
-                    onClick = onRenderPreview,
-                    enabled = hasClip && !previewBusy
-                ) {
-                    if (previewBusy) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(
-                            imageVector = VmIcons.Layers,
-                            contentDescription = null,
-                            modifier = Modifier.size(VmSizes.iconSm)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(tr("تجربة", "Render"))
                 }
             }
         } else if (hasClip) {
@@ -834,8 +843,12 @@ fun EditorPreviewCard(
                     } else {
                         Icon(VmIcons.Layers, contentDescription = null, modifier = Modifier.size(VmSizes.iconSm))
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(tr("تجربة", "Render"))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = tr("تجربة", "Render"),
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }
