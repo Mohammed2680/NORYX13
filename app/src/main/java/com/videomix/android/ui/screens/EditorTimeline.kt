@@ -106,7 +106,10 @@ fun EditorTimeline(
     onEditTransition: (Int) -> Unit,
     onSelectLayer: (String) -> Unit = {},
     onDeselectAll: () -> Unit = {},
-    onStepMs: (Long) -> Unit = {}
+    onStepMs: (Long) -> Unit = {},
+    compactLandscape: Boolean = false,
+    showInlineTrim: Boolean = false,
+    onToggleInlineTrim: () -> Unit = {}
 ) {
     val selected = draft.selectedClip
     val isMainClipSelected = selectionMode is EditorSelectionMode.MainClip
@@ -166,16 +169,19 @@ fun EditorTimeline(
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+        verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 4.dp else VmSpacing.xs)
     ) {
-        // Compact Timeline Header: exact playhead timecode, frame-step shortcuts, zoom, add media
+        // Compact Timeline Header: merged controls in Landscape, full controls in Portrait
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(if (compactLandscape) 38.dp else 48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (compactLandscape) 2.dp else 0.dp)
         ) {
             Text(
                 text = formatExactTimecode(globalPlayheadMs),
-                style = MaterialTheme.typography.labelLarge,
+                style = if (compactLandscape) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary
             )
@@ -185,34 +191,77 @@ fun EditorTimeline(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(modifier = Modifier.weight(1f))
-            IconButton(
-                onClick = { onStepMs(-100L) },
-                modifier = Modifier.testTag("timeline_step_back")
-            ) {
-                Icon(VmIcons.StepBack, contentDescription = tr("إطار للخلف", "Previous frame"), modifier = Modifier.size(18.dp))
+            if (!compactLandscape) {
+                IconButton(
+                    onClick = { onStepMs(-100L) },
+                    modifier = Modifier.testTag("timeline_step_back")
+                ) {
+                    Icon(VmIcons.StepBack, contentDescription = tr("إطار للخلف", "Previous frame"), modifier = Modifier.size(18.dp))
+                }
+                IconButton(
+                    onClick = { onStepMs(100L) },
+                    modifier = Modifier.testTag("timeline_step_forward")
+                ) {
+                    Icon(VmIcons.StepForward, contentDescription = tr("إطار للأمام", "Next frame"), modifier = Modifier.size(18.dp))
+                }
+            } else if (isMainClipSelected && selected != null && !selected.isStillImage) {
+                IconButton(
+                    onClick = onToggleInlineTrim,
+                    modifier = Modifier.testTag("timeline_inline_trim_toggle")
+                ) {
+                    Icon(
+                        imageVector = VmIcons.Cut,
+                        contentDescription = tr("قص دقيق", "Fine trim"),
+                        tint = if (showInlineTrim) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
-            IconButton(
-                onClick = { onStepMs(100L) },
-                modifier = Modifier.testTag("timeline_step_forward")
-            ) {
-                Icon(VmIcons.StepForward, contentDescription = tr("إطار للأمام", "Next frame"), modifier = Modifier.size(18.dp))
-            }
-            IconButton(
-                onClick = { onZoomChanged((zoom - 0.35f).coerceAtLeast(0.6f)) },
-                enabled = zoom > 0.61f
-            ) {
-                Icon(VmIcons.ZoomOut, contentDescription = tr("تصغير المسار", "Zoom out"), modifier = Modifier.size(18.dp))
-            }
-            Text(
-                text = String.format(Locale.US, "%.1f×", zoom),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            IconButton(
-                onClick = { onZoomChanged((zoom + 0.35f).coerceAtMost(3.0f)) },
-                enabled = zoom < 2.99f
-            ) {
-                Icon(VmIcons.ZoomIn, contentDescription = tr("تكبير المسار", "Zoom in"), modifier = Modifier.size(18.dp))
+            if (compactLandscape) {
+                // Single compact merged zoom pill for Landscape
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(VmRadius.pill))
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .border(1.dp, vmColors.cardBorderSubtle, RoundedCornerShape(VmRadius.pill)),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = { onZoomChanged((zoom - 0.35f).coerceAtLeast(0.6f)) },
+                        enabled = zoom > 0.61f
+                    ) {
+                        Icon(VmIcons.ZoomOut, contentDescription = tr("تصغير المسار", "Zoom out"), modifier = Modifier.size(16.dp))
+                    }
+                    Text(
+                        text = String.format(Locale.US, "%.1f×", zoom),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    IconButton(
+                        onClick = { onZoomChanged((zoom + 0.35f).coerceAtMost(3.0f)) },
+                        enabled = zoom < 2.99f
+                    ) {
+                        Icon(VmIcons.ZoomIn, contentDescription = tr("تكبير المسار", "Zoom in"), modifier = Modifier.size(16.dp))
+                    }
+                }
+            } else {
+                IconButton(
+                    onClick = { onZoomChanged((zoom - 0.35f).coerceAtLeast(0.6f)) },
+                    enabled = zoom > 0.61f
+                ) {
+                    Icon(VmIcons.ZoomOut, contentDescription = tr("تصغير المسار", "Zoom out"), modifier = Modifier.size(18.dp))
+                }
+                Text(
+                    text = String.format(Locale.US, "%.1f×", zoom),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                IconButton(
+                    onClick = { onZoomChanged((zoom + 0.35f).coerceAtMost(3.0f)) },
+                    enabled = zoom < 2.99f
+                ) {
+                    Icon(VmIcons.ZoomIn, contentDescription = tr("تكبير المسار", "Zoom in"), modifier = Modifier.size(18.dp))
+                }
             }
             FilledTonalIconButton(onClick = onAddVideo) {
                 Icon(VmIcons.Add, contentDescription = tr("إضافة فيديو", "Add video"))
@@ -285,9 +334,10 @@ fun EditorTimeline(
                         )
 
                         // Track 1: Main Sequential Video / Image Clips
+                        val clipTileHeight = if (compactLandscape) 50.dp else 64.dp
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.height(64.dp)
+                            modifier = Modifier.height(clipTileHeight)
                         ) {
                             draft.clips.forEachIndexed { index, clip ->
                                 val tileW = ((clip.outputDurationMs / 1000f) * pixelsPerSecDp.value)
@@ -296,6 +346,7 @@ fun EditorTimeline(
                                     index = index,
                                     clip = clip,
                                     width = tileW,
+                                    height = clipTileHeight,
                                     selected = isMainClipSelected && index == draft.selectedClipIndex,
                                     mediaEngine = mediaEngine,
                                     onClick = { onSelectClip(index) }
@@ -469,7 +520,33 @@ fun EditorTimeline(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
-                                    Icon(layerIcon, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                                    if ((layer.type == LayerType.IMAGE || layer.type == LayerType.VIDEO) && !layer.mediaUri.isNullOrBlank()) {
+                                        val layerCtx = LocalContext.current
+                                        var layerThumb by remember(layer.mediaUri, layer.type) { mutableStateOf<Bitmap?>(null) }
+                                        LaunchedEffect(layer.mediaUri, layer.type) {
+                                            layerThumb = if (layer.type == LayerType.IMAGE) {
+                                                withContext(Dispatchers.IO) {
+                                                    OverlayRenderer.decodeScaledBitmap(layerCtx, Uri.parse(layer.mediaUri), 96)
+                                                }
+                                            } else {
+                                                mediaEngine.getThumbnail(layer.mediaUri, 300L, maxWidth = 96)
+                                            }
+                                        }
+                                        if (layerThumb != null) {
+                                            Image(
+                                                bitmap = layerThumb!!.asImageBitmap(),
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(20.dp)
+                                                    .clip(RoundedCornerShape(3.dp))
+                                            )
+                                        } else {
+                                            Icon(layerIcon, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                                        }
+                                    } else {
+                                        Icon(layerIcon, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                                    }
                                     Text(
                                         text = layer.name,
                                         fontSize = 10.sp,
@@ -531,26 +608,63 @@ fun EditorTimeline(
             }
         }
 
-        // Precision Trim Filmstrip ONLY renders when MAIN_CLIP is actively selected (no stray blank box otherwise)
-        if (isMainClipSelected && selected != null && !selected.isStillImage) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(formatDuration(selected.safeTrimStartMs), style = MaterialTheme.typography.labelSmall)
-                Text(
-                    text = tr("قص دقيق للمقطع الأساسي", "Precision trim main clip"),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+        // Precision Trim Filmstrip: inline compact in Landscape (only when toggled), always visible in Portrait when clip selected
+        val shouldShowTrim = isMainClipSelected && selected != null && !selected.isStillImage &&
+            (!compactLandscape || showInlineTrim)
+        if (shouldShowTrim) {
+            if (compactLandscape) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                ) {
+                    Text(
+                        text = formatDuration(selected.safeTrimStartMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Box(modifier = Modifier.weight(1f)) {
+                        TrimFilmstrip(
+                            clip = selected,
+                            playheadMs = playheadMs,
+                            mediaEngine = mediaEngine,
+                            onChanged = onTrimChanged,
+                            stripHeight = 36.dp
+                        )
+                    }
+                    Text(
+                        text = formatDuration(selected.safeTrimEndMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    IconButton(onClick = onToggleInlineTrim) {
+                        Icon(
+                            imageVector = VmIcons.Close,
+                            contentDescription = tr("إغلاق القص", "Close trim"),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(formatDuration(selected.safeTrimStartMs), style = MaterialTheme.typography.labelSmall)
+                    Text(
+                        text = tr("قص دقيق للمقطع الأساسي", "Precision trim main clip"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(formatDuration(selected.safeTrimEndMs), style = MaterialTheme.typography.labelSmall)
+                }
+                TrimFilmstrip(
+                    clip = selected,
+                    playheadMs = playheadMs,
+                    mediaEngine = mediaEngine,
+                    onChanged = onTrimChanged
                 )
-                Text(formatDuration(selected.safeTrimEndMs), style = MaterialTheme.typography.labelSmall)
             }
-            TrimFilmstrip(
-                clip = selected,
-                playheadMs = playheadMs,
-                mediaEngine = mediaEngine,
-                onChanged = onTrimChanged
-            )
         }
     }
 }
@@ -721,25 +835,31 @@ private fun TimelineClipTile(
     index: Int,
     clip: EditorClip,
     width: Dp,
+    height: Dp = 64.dp,
     selected: Boolean,
     mediaEngine: MediaEngine,
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
-    var thumb by remember(clip.uriString, clip.isStillImage) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(clip.uriString, clip.isStillImage) {
+    val sampleMs = remember(clip.safeTrimStartMs, clip.safeTrimEndMs, clip.safeDurationMs) {
+        val trimSpan = (clip.safeTrimEndMs - clip.safeTrimStartMs).coerceAtLeast(0L)
+        val offset = (trimSpan * 0.2f).toLong().coerceAtMost(800L)
+        (clip.safeTrimStartMs + offset).coerceIn(0L, (clip.safeDurationMs - 100L).coerceAtLeast(0L))
+    }
+    var thumb by remember(clip.uriString, clip.isStillImage, sampleMs) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(clip.uriString, clip.isStillImage, sampleMs) {
         thumb = if (clip.isStillImage) {
             withContext(Dispatchers.IO) {
                 OverlayRenderer.decodeScaledBitmap(context, Uri.parse(clip.uriString), 220)
             }
         } else {
-            mediaEngine.getThumbnail(clip.uriString, 700L, maxWidth = 220)
+            mediaEngine.getThumbnail(clip.uriString, sampleMs, maxWidth = 220)
         }
     }
 
     Box(
         modifier = Modifier
-            .size(width = width, height = 64.dp)
+            .size(width = width, height = height)
             .clip(RoundedCornerShape(VmRadius.xs))
             .background(VideoMixTheme.colors.surfaceSunken)
             .border(
@@ -847,7 +967,8 @@ private fun TrimFilmstrip(
     clip: EditorClip,
     playheadMs: Long,
     mediaEngine: MediaEngine,
-    onChanged: (startMs: Long, endMs: Long) -> Unit
+    onChanged: (startMs: Long, endMs: Long) -> Unit,
+    stripHeight: Dp = VmSizes.trimStripHeight
 ) {
     val vmColors = VideoMixTheme.colors
     val frameCount = 9
@@ -872,7 +993,7 @@ private fun TrimFilmstrip(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .height(VmSizes.trimStripHeight)
+            .height(stripHeight)
             .clip(RoundedCornerShape(VmRadius.sm))
             .background(vmColors.studioCanvas)
             .border(1.dp, vmColors.studioCanvasBorder, RoundedCornerShape(VmRadius.sm))
@@ -917,7 +1038,7 @@ private fun TrimFilmstrip(
         Box(
             modifier = Modifier
                 .offset { IntOffset((startX + handleWidthPx / 2f - touchHalfWidthPx).roundToInt(), 0) }
-                .size(width = VmSizes.minTouchTarget, height = VmSizes.trimStripHeight)
+                .size(width = VmSizes.minTouchTarget, height = stripHeight)
                 .pointerInput(clip.id, clip.safeTrimStartMs, clip.safeTrimEndMs, usableW) {
                     detectHorizontalDragGestures { change, dragAmount ->
                         change.consume()
@@ -931,20 +1052,20 @@ private fun TrimFilmstrip(
         ) {
             Box(
                 modifier = Modifier
-                    .size(width = handleWidthDp, height = VmSizes.trimStripHeight)
+                    .size(width = handleWidthDp, height = stripHeight)
                     .clip(RoundedCornerShape(VmRadius.xs))
                     .background(vmColors.trimHandleSurface)
                     .border(1.dp, vmColors.trimHandleBorder, RoundedCornerShape(VmRadius.xs)),
                 contentAlignment = Alignment.Center
             ) {
-                Box(modifier = Modifier.size(width = 4.dp, height = 34.dp).clip(CircleShape).background(vmColors.trimRail))
+                Box(modifier = Modifier.size(width = 4.dp, height = (stripHeight * 0.56f)).clip(CircleShape).background(vmColors.trimRail))
             }
         }
 
         Box(
             modifier = Modifier
                 .offset { IntOffset((endX + handleWidthPx / 2f - touchHalfWidthPx).roundToInt(), 0) }
-                .size(width = VmSizes.minTouchTarget, height = VmSizes.trimStripHeight)
+                .size(width = VmSizes.minTouchTarget, height = stripHeight)
                 .pointerInput(clip.id, clip.safeTrimStartMs, clip.safeTrimEndMs, usableW) {
                     detectHorizontalDragGestures { change, dragAmount ->
                         change.consume()
@@ -958,13 +1079,13 @@ private fun TrimFilmstrip(
         ) {
             Box(
                 modifier = Modifier
-                    .size(width = handleWidthDp, height = VmSizes.trimStripHeight)
+                    .size(width = handleWidthDp, height = stripHeight)
                     .clip(RoundedCornerShape(VmRadius.xs))
                     .background(vmColors.trimHandleSurface)
                     .border(1.dp, vmColors.trimHandleBorder, RoundedCornerShape(VmRadius.xs)),
                 contentAlignment = Alignment.Center
             ) {
-                Box(modifier = Modifier.size(width = 4.dp, height = 34.dp).clip(CircleShape).background(vmColors.trimRail))
+                Box(modifier = Modifier.size(width = 4.dp, height = (stripHeight * 0.56f)).clip(CircleShape).background(vmColors.trimRail))
             }
         }
     }

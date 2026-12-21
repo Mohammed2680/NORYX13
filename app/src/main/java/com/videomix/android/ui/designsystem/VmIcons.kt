@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.CropRotate
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -72,6 +73,7 @@ import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
@@ -177,6 +179,8 @@ object VmIcons {
     val VolumeOn: ImageVector = Icons.AutoMirrored.Rounded.VolumeUp
     val VolumeOff: ImageVector = Icons.AutoMirrored.Rounded.VolumeOff
     val Folder: ImageVector = Icons.Rounded.FolderOpen
+    val CreateNewFolder: ImageVector = Icons.Rounded.CreateNewFolder
+    val Search: ImageVector = Icons.Rounded.Search
     val ProjectsOutlined: ImageVector = Icons.Outlined.Folder
     val ProjectsFilled: ImageVector = Icons.Rounded.Folder
     val Layers: ImageVector = Icons.Rounded.Layers

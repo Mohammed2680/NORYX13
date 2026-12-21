@@ -141,6 +141,7 @@ fun EditorPreviewCard(
     onResetTransform: () -> Unit = {},
     stageHeight: Dp = VmSizes.previewHeight + 16.dp,
     isExpandedPreview: Boolean = false,
+    fillAvailableHeight: Boolean = false,
     onToggleExpandPreview: (() -> Unit)? = null,
     showTransportBar: Boolean = true
 ) {
@@ -214,13 +215,19 @@ fun EditorPreviewCard(
     }
 
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = if (fillAvailableHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(stageHeight)
+            modifier = (if (fillAvailableHeight) {
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .height(stageHeight)
+            })
                 .clip(RoundedCornerShape(if (isExpandedPreview) 0.dp else VmRadius.md))
                 .background(Color(0xFF0A0C12)),
             contentAlignment = Alignment.Center
@@ -727,33 +734,7 @@ fun EditorPreviewCard(
                     )
                 }
 
-                // Quick Reset Transform pill at BottomStart so BottomEnd holds Expand/Collapse cleanly
-                if (hasClip && hasModifiedTransform && !enginePreviewActive) {
-                    TextButton(
-                        onClick = onResetTransform,
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(VmSpacing.xxs)
-                            .clip(RoundedCornerShape(VmRadius.pill))
-                            .background(vmColors.scrimDark)
-                    ) {
-                        Icon(
-                            imageVector = VmIcons.Replay,
-                            contentDescription = tr("إعادة الضبط", "Reset Transform"),
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = tr("إعادة الضبط", "Reset"),
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
-                // Expand / Collapse Preview toggle button (matches reference screenshots)
+                // Expand / Collapse Preview toggle button (floating Reset pill removed for a clean canvas)
                 if (onToggleExpandPreview != null) {
                     IconButton(
                         onClick = onToggleExpandPreview,

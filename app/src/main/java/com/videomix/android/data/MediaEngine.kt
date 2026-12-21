@@ -148,17 +148,22 @@ class MediaEngine(private val context: Context) {
 
     suspend fun getThumbnail(uriString: String, timeMs: Long, maxWidth: Int = 260): Bitmap? =
         withContext(Dispatchers.IO) {
-            val bucketMs = (timeMs / 150L) * 150L
+            val safeMs = timeMs.coerceAtLeast(0L)
+            val bucketMs = (safeMs / 150L) * 150L
             val cacheKey = "$uriString@$bucketMs"
             thumbCache.get(cacheKey)?.let { return@withContext it }
 
             val retriever = MediaMetadataRetriever()
             try {
                 retriever.setDataSource(context, Uri.parse(uriString))
-                val frame = retriever.getFrameAtTime(
-                    bucketMs.coerceAtLeast(0L) * 1000L,
-                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC
-                ) ?: return@withContext null
+                val targetUs = safeMs * 1000L
+                val frame: Bitmap = retriever.getFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: retriever.getFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                    ?: (if (safeMs > 0L) {
+                        retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                            ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST)
+                    } else null)
+                    ?: return@withContext null
                 val scale = if (frame.width > maxWidth) maxWidth.toFloat() / frame.width else 1f
                 val scaled = if (scale < 1f) {
                     Bitmap.createScaledBitmap(

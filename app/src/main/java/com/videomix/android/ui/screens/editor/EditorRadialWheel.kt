@@ -256,17 +256,27 @@ fun EditorRadialWheel(
                 }
             }
 
-            // Generously padded radial wheel sized cleanly to available landscape pane
+            // Compact radial wheel scaled to BOTH width and height so it never clips in Landscape
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 4.dp),
+                    .weight(1f, fill = false)
+                    .padding(vertical = 2.dp),
                 contentAlignment = Alignment.Center
             ) {
-                val wheelSizeDp = min(maxWidth, 280.dp).coerceAtLeast(216.dp)
-                val centerSizeDp = if (wheelSizeDp < 248.dp) 58.dp else 66.dp
-                val orbitRadiusDp = (wheelSizeDp - 96.dp) / 2f
-                val bgRadiusPx = with(density) { (wheelSizeDp / 2f - 4.dp).toPx() }
+                val maxDimension = if (maxHeight.value.isFinite() && maxHeight > 0.dp) {
+                    min(maxWidth, maxHeight)
+                } else {
+                    maxWidth
+                }
+                val wheelSizeDp = maxDimension.coerceIn(136.dp, 224.dp)
+                val isCompact = wheelSizeDp < 180.dp
+                val centerSizeDp = if (isCompact) 44.dp else 56.dp
+                val nodeVisualSize = if (isCompact) 30.dp else 36.dp
+                val nodeIconSize = if (isCompact) 16.dp else 19.dp
+                val orbitInset = if (isCompact) 48.dp else 72.dp
+                val orbitRadiusDp = ((wheelSizeDp - orbitInset) / 2f).coerceAtLeast(38.dp)
+                val bgRadiusPx = with(density) { (wheelSizeDp / 2f - 2.dp).toPx() }
                 val orbitRadiusPx = with(density) { orbitRadiusDp.toPx() }
 
                 AnimatedContent(
@@ -339,17 +349,17 @@ fun EditorRadialWheel(
                             Column(
                                 modifier = Modifier
                                     .offset { IntOffset(ox.roundToInt(), oy.roundToInt()) }
-                                    .widthIn(min = 56.dp, max = 78.dp)
+                                    .widthIn(min = if (isCompact) 48.dp else 54.dp, max = if (isCompact) 62.dp else 74.dp)
                                     .clip(RoundedCornerShape(VmRadius.md))
                                     .clickable(enabled = item.enabled, onClick = item.onClick)
-                                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                                    .padding(horizontal = 2.dp, vertical = 2.dp)
                                     .testTag("hub_wheel_${item.id}"),
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                verticalArrangement = Arrangement.spacedBy(1.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(if (isLayerTier) 32.dp else 40.dp)
+                                        .size(if (isLayerTier) (nodeVisualSize - 4.dp) else nodeVisualSize)
                                         .shadow(
                                             elevation = if (!isLayerTier && (item.active || item.accent)) 2.dp else 0.dp,
                                             shape = CircleShape
@@ -374,14 +384,14 @@ fun EditorRadialWheel(
                                         imageVector = item.icon,
                                         contentDescription = item.label,
                                         tint = iconTint,
-                                        modifier = Modifier.size(if (isLayerTier) 22.dp else 20.dp)
+                                        modifier = Modifier.size(nodeIconSize)
                                     )
                                 }
                                 Text(
                                     text = item.label,
                                     style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 10.sp,
-                                        lineHeight = 12.sp
+                                        fontSize = if (isCompact) 9.sp else 10.sp,
+                                        lineHeight = if (isCompact) 10.sp else 12.sp
                                     ),
                                     fontWeight = if (item.active || item.accent) FontWeight.Bold else FontWeight.Medium,
                                     color = labelColor,
@@ -397,7 +407,7 @@ fun EditorRadialWheel(
                         Box(
                             modifier = Modifier
                                 .size(centerSizeDp)
-                                .shadow(elevation = 6.dp, shape = CircleShape)
+                                .shadow(elevation = 4.dp, shape = CircleShape)
                                 .clip(CircleShape)
                                 .background(
                                     when {
@@ -407,7 +417,7 @@ fun EditorRadialWheel(
                                     }
                                 )
                                 .border(
-                                    width = 2.5.dp,
+                                    width = 2.dp,
                                     color = if (isLayerTier) inverseSurface else MaterialTheme.colorScheme.surface,
                                     shape = CircleShape
                                 )
@@ -426,7 +436,7 @@ fun EditorRadialWheel(
                                     imageVector = VmIcons.Back,
                                     contentDescription = tr("رجوع", "Back"),
                                     tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(26.dp)
+                                    modifier = Modifier.size(if (isCompact) 20.dp else 24.dp)
                                 )
                             } else {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -434,14 +444,16 @@ fun EditorRadialWheel(
                                         imageVector = if (isPlaying) VmIcons.Pause else VmIcons.Play,
                                         contentDescription = if (isPlaying) tr("إيقاف", "Pause") else tr("تشغيل", "Play"),
                                         tint = if (hasClip) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(26.dp)
+                                        modifier = Modifier.size(if (isCompact) 20.dp else 24.dp)
                                     )
-                                    Text(
-                                        text = if (isPlaying) tr("إيقاف", "Pause") else tr("تشغيل", "Play"),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (hasClip) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    if (!isCompact) {
+                                        Text(
+                                            text = if (isPlaying) tr("إيقاف", "Pause") else tr("تشغيل", "Play"),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (hasClip) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }

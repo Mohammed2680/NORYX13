@@ -170,10 +170,12 @@ import com.videomix.android.ui.screens.editor.EditorAddLayerSheet
 import com.videomix.android.ui.screens.editor.EditorBottomToolbar
 import com.videomix.android.ui.screens.editor.EditorFontLibrarySheet
 import com.videomix.android.ui.screens.editor.EditorGlobalPortraitBar
+import com.videomix.android.ui.screens.editor.EditorLandscapeInspector
 import com.videomix.android.ui.screens.editor.EditorLayerContextPanel
 import com.videomix.android.ui.screens.editor.EditorRadialWheel
 import com.videomix.android.ui.screens.editor.EditorSettingsOverlay
 import com.videomix.android.ui.screens.editor.EditorToolbarAction
+import com.videomix.android.ui.screens.editor.LandscapeToolItem
 
 private val MainClipPanels = listOf(
     EditorPanel.CLIPS,
@@ -224,6 +226,8 @@ fun FullEditorScreen(
     var transitionBoundaryIndex by remember { mutableStateOf<Int?>(null) }
     var textSubTab by remember { mutableIntStateOf(0) }
     var autoGalleryLaunched by remember { mutableStateOf(false) }
+    var landscapeShowToolGrid by remember { mutableStateOf(true) }
+    var landscapeInlineTrimOpen by remember { mutableStateOf(false) }
 
     // Layers, Drawing & Font Library state
     var importedFonts by remember { mutableStateOf(prefs.loadImportedFonts()) }
@@ -2085,7 +2089,7 @@ fun FullEditorScreen(
         (containerWidthDp > containerHeightDp && containerWidthDp >= 600.dp)
 
     // Reusable UI blocks so Portrait & Landscape share identical behavior with zero duplication
-    val previewCardBlock: @Composable (Dp, Boolean, Boolean) -> Unit = { stageH, expanded, showTransport ->
+    val previewCardBlock: @Composable (Dp, Boolean, Boolean, Boolean) -> Unit = { stageH, expanded, showTransport, fillHeight ->
         EditorPreviewCard(
             player = player,
             hasClip = draft.selectedClip != null,
@@ -2097,6 +2101,7 @@ fun FullEditorScreen(
             enginePreviewActive = enginePreviewActive,
             stageHeight = stageH,
             isExpandedPreview = expanded,
+            fillAvailableHeight = fillHeight,
             showTransportBar = showTransport,
             onToggleExpandPreview = { isExpandedPreview = !isExpandedPreview },
             onTogglePlay = { if (player.isPlaying) player.pause() else player.play() },
@@ -2263,6 +2268,7 @@ fun FullEditorScreen(
             onSelectClip = { idx ->
                 val nextPanel = if (draft.panel in MainClipPanels) draft.panel else EditorPanel.CLIPS
                 drawingModeActive = false
+                landscapeShowToolGrid = true
                 draft = draft.copy(selectedClipIndex = idx, selectedLayerId = null, panel = nextPanel)
                 selectionMode = EditorSelectionMode.MainClip(idx)
                 invalidatePreview()
@@ -2324,7 +2330,10 @@ fun FullEditorScreen(
             onStepMs = { delta ->
                 player.pause()
                 seekToTimelineMs((currentTimelineMs + delta).coerceIn(0L, draft.outputDurationMs.coerceAtLeast(0L)))
-            }
+            },
+            compactLandscape = useLandscape,
+            showInlineTrim = landscapeInlineTrimOpen,
+            onToggleInlineTrim = { landscapeInlineTrimOpen = !landscapeInlineTrimOpen }
         )
     }
 
@@ -2682,7 +2691,7 @@ fun FullEditorScreen(
                 modifier = Modifier
                     .fillMaxHeight()
                     .windowInsetsPadding(railInsets)
-                    .width(56.dp)
+                    .width(52.dp)
                     .padding(vertical = VmSpacing.xxs),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween
@@ -2759,7 +2768,7 @@ fun FullEditorScreen(
                         )
                     }
                 }
-                if (selectionMode is EditorSelectionMode.MainClip) {
+                if (!useLandscape && selectionMode is EditorSelectionMode.MainClip) {
                     val clipLabel = draft.selectedClip?.let { c ->
                         val kind = if (c.isStillImage) tr("صورة رئيسية", "Main Image") else tr("فيديو رئيسي", "Main Clip")
                         "$kind · ${c.name.substringBeforeLast('.').take(20)}"
@@ -2811,12 +2820,80 @@ fun FullEditorScreen(
                 .padding(innerPadding)
         ) {
             if (useLandscape) {
-                // LANDSCAPE: Left side rail + centered preview + right circular add menu + bottom timeline
-                val landscapeStageHeight = (maxHeight * 0.56f).coerceIn(170.dp, 320.dp)
+                // LANDSCAPE (KineMaster-style): Compact left rail + large center preview + side inspector/radial menu + top-corner Export/Play + bottom timeline
+                val landscapeStageHeight = (maxHeight * 0.62f).coerceIn(170.dp, 360.dp)
+                val sidePaneWidth = (maxWidth * 0.34f).coerceIn(220.dp, 290.dp)
                 val landscapeContentInsets = WindowInsets.statusBars
                     .union(WindowInsets.displayCutout)
                     .union(WindowInsets.navigationBars)
                     .only(WindowInsetsSides.Top + WindowInsetsSides.End + WindowInsetsSides.Bottom)
+                val sel = draft.selectedClip
+                val openPanelDetail: (EditorPanel) -> Unit = { panel ->
+                    draft = draft.copy(panel = panel)
+                    landscapeShowToolGrid = false
+                }
+                val landscapeClipTools = remember(
+                    sel,
+                    draft.clips.size,
+                    draft.panel,
+                    landscapeInlineTrimOpen,
+                    isArabic
+                ) {
+                    listOf(
+                        LandscapeToolItem("media", trSync(isArabic, "فيديو/صور", "Video/Photo"), VmIcons.VideoLibrary) {
+                            mediaGalleryPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                        },
+                        LandscapeToolItem("image", trSync(isArabic, "صورة", "Image"), VmIcons.Image) {
+                            layerImagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        LandscapeToolItem("split", trSync(isArabic, "تقسيم", "Split"), VmIcons.Split, enabled = sel != null && !sel.isStillImage) {
+                            handleSplitClip()
+                        },
+                        LandscapeToolItem("trim", trSync(isArabic, "قص", "Trim"), VmIcons.Cut, enabled = sel != null && !sel.isStillImage, active = landscapeInlineTrimOpen) {
+                            landscapeInlineTrimOpen = !landscapeInlineTrimOpen
+                        },
+                        LandscapeToolItem("duplicate", trSync(isArabic, "نسخ", "Duplicate"), VmIcons.Copy, enabled = sel != null && draft.clips.size < 12) {
+                            handleDuplicateClip()
+                        },
+                        LandscapeToolItem("rotate", trSync(isArabic, "تدوير", "Rotate"), VmIcons.Rotate, enabled = sel != null) {
+                            updateSelectedClip { it.copy(rotationDegrees = (it.safeRotation + 90) % 360) }
+                        },
+                        LandscapeToolItem("flip", trSync(isArabic, "قلب", "Flip"), VmIcons.Flip, enabled = sel != null, active = sel?.flipHorizontal == true) {
+                            updateSelectedClip { it.copy(flipHorizontal = !it.flipHorizontal) }
+                        },
+                        LandscapeToolItem("freeze", trSync(isArabic, "تجميد", "Freeze"), VmIcons.Freeze, enabled = sel != null && !sel.isStillImage && draft.clips.size < 12) {
+                            handleFreezeFrame()
+                        },
+                        LandscapeToolItem("reverse", trSync(isArabic, "عكس", "Reverse"), VmIcons.Replay, enabled = sel != null && !sel.isStillImage, active = sel?.reversed == true) {
+                            handleReverseClip()
+                        },
+                        LandscapeToolItem("audio", trSync(isArabic, "الصوت", "Audio"), VmIcons.AudioWave, enabled = sel != null, active = draft.panel == EditorPanel.AUDIO && !landscapeShowToolGrid) {
+                            openPanelDetail(EditorPanel.AUDIO)
+                        },
+                        LandscapeToolItem("text", trSync(isArabic, "نص", "Text"), VmIcons.Text, active = draft.panel == EditorPanel.TEXT && !landscapeShowToolGrid) {
+                            openPanelDetail(EditorPanel.TEXT)
+                        },
+                        LandscapeToolItem("motion", trSync(isArabic, "حركة", "Motion"), VmIcons.ZoomIn, enabled = sel != null, active = draft.panel == EditorPanel.ANIMATION && !landscapeShowToolGrid) {
+                            openPanelDetail(EditorPanel.ANIMATION)
+                        },
+                        LandscapeToolItem("fx", trSync(isArabic, "تأثيرات", "FX"), VmIcons.MagicFx, active = draft.panel == EditorPanel.EFFECTS && !landscapeShowToolGrid) {
+                            openPanelDetail(EditorPanel.EFFECTS)
+                        },
+                        LandscapeToolItem("chroma", trSync(isArabic, "كروما", "Chroma Key"), VmIcons.Eyedropper, enabled = sel != null && !sel.isStillImage, active = draft.panel == EditorPanel.CHROMA_KEY && !landscapeShowToolGrid) {
+                            openPanelDetail(EditorPanel.CHROMA_KEY)
+                        },
+                        LandscapeToolItem("transitions", trSync(isArabic, "انتقالات", "Transitions"), VmIcons.Swap, enabled = draft.clips.size >= 2, active = draft.panel == EditorPanel.TRANSITIONS && !landscapeShowToolGrid) {
+                            openPanelDetail(EditorPanel.TRANSITIONS)
+                        },
+                        LandscapeToolItem("filters", trSync(isArabic, "فلاتر", "Filters"), VmIcons.Palette, active = draft.panel == EditorPanel.COLOR && !landscapeShowToolGrid) {
+                            openPanelDetail(EditorPanel.COLOR)
+                        },
+                        LandscapeToolItem("background", trSync(isArabic, "خلفية", "Background"), VmIcons.AspectRatio, active = draft.panel == EditorPanel.BACKGROUND && !landscapeShowToolGrid) {
+                            openPanelDetail(EditorPanel.BACKGROUND)
+                        }
+                    )
+                }
+
                 Row(modifier = Modifier.fillMaxSize()) {
                     landscapeSideRailBlock()
                     Column(
@@ -2826,7 +2903,7 @@ fun FullEditorScreen(
                             .windowInsetsPadding(landscapeContentInsets)
                     ) {
                         if (exportJobs.isNotEmpty()) {
-                            Box(modifier = Modifier.padding(horizontal = VmSpacing.sm)) {
+                            Box(modifier = Modifier.padding(horizontal = VmSpacing.xs)) {
                                 ExportStatusBanner(
                                     jobs = exportJobs,
                                     onClick = { showExportSheet = true },
@@ -2834,6 +2911,7 @@ fun FullEditorScreen(
                                 )
                             }
                         }
+                        // Upper workspace: Large center video preview + compact Side Inspector / Radial Menu + Top-corner Export/Play stack
                         Row(
                             modifier = Modifier
                                 .weight(1f)
@@ -2844,40 +2922,92 @@ fun FullEditorScreen(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .weight(1.32f)
+                                    .weight(1f)
                                     .fillMaxHeight(),
                                 contentAlignment = Alignment.Center
                             ) {
-                                previewCardBlock(landscapeStageHeight, false, false)
+                                previewCardBlock(landscapeStageHeight, false, false, true)
                             }
-                            Column(
+                            Box(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .verticalScroll(rememberScrollState()),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.SpaceBetween
+                                    .width(sidePaneWidth)
+                                    .fillMaxHeight(),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.End,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    FilledTonalIconButton(
-                                        onClick = startExport,
-                                        enabled = draft.clips.isNotEmpty() && !exporting && !previewBusy,
-                                        modifier = Modifier.testTag("landscape_export_button")
-                                    ) {
-                                        Icon(VmIcons.Export, contentDescription = tr("تصدير الفيديو", "Export video"))
+                                val currentMode = selectionMode
+                                val selLayer = (currentMode as? EditorSelectionMode.Layer)?.let { m ->
+                                    draft.layers.firstOrNull { it.id == m.layerId }
+                                }
+                                when {
+                                    currentMode is EditorSelectionMode.Layer && selLayer != null -> {
+                                        EditorLandscapeInspector(
+                                            title = selLayer.name.ifBlank { tr("الطبقة", "Layer") },
+                                            showToolGrid = false,
+                                            tools = emptyList(),
+                                            onBack = {
+                                                landscapeShowToolGrid = true
+                                                deselectToHub()
+                                            }
+                                        ) {
+                                            contextPanelBlock(false)
+                                        }
+                                    }
+                                    currentMode is EditorSelectionMode.MainClip && sel != null -> {
+                                        val inspectorTitle = if (landscapeShowToolGrid) {
+                                            sel.name.substringBeforeLast('.').take(18).ifBlank { tr("أدوات المقطع", "Clip Tools") }
+                                        } else {
+                                            draft.panel.localizedLabel(isArabic)
+                                        }
+                                        EditorLandscapeInspector(
+                                            title = inspectorTitle,
+                                            showToolGrid = landscapeShowToolGrid,
+                                            tools = landscapeClipTools,
+                                            onBack = {
+                                                landscapeShowToolGrid = true
+                                                landscapeInlineTrimOpen = false
+                                                deselectToHub()
+                                            },
+                                            onToggleGrid = { landscapeShowToolGrid = true }
+                                        ) {
+                                            contextPanelBlock(false)
+                                        }
+                                    }
+                                    else -> {
+                                        contextPanelBlock(true)
                                     }
                                 }
-                                contextPanelBlock(true)
+                            }
+                            // Top corner controls: Export at top corner, Play/Pause directly below it
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .width(48.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(VmSpacing.xxs, Alignment.Top)
+                            ) {
+                                FilledTonalIconButton(
+                                    onClick = startExport,
+                                    enabled = draft.clips.isNotEmpty() && !exporting && !previewBusy,
+                                    modifier = Modifier.testTag("landscape_export_button")
+                                ) {
+                                    Icon(VmIcons.Export, contentDescription = tr("تصدير الفيديو", "Export video"))
+                                }
+                                FilledTonalIconButton(
+                                    onClick = { if (player.isPlaying) player.pause() else player.play() },
+                                    enabled = draft.selectedClip != null,
+                                    modifier = Modifier.testTag("landscape_play_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isPlaying) VmIcons.Pause else VmIcons.Play,
+                                        contentDescription = if (isPlaying) tr("إيقاف", "Pause") else tr("تشغيل", "Play")
+                                    )
+                                }
                             }
                         }
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = VmSpacing.xs, vertical = VmSpacing.xxs)
+                                .padding(horizontal = VmSpacing.xs, vertical = 2.dp)
                         ) {
                             timelineBlock()
                         }
@@ -2909,7 +3039,7 @@ fun FullEditorScreen(
                                 }
                             }
                             item {
-                                previewCardBlock(portraitStageHeight, false, true)
+                                previewCardBlock(portraitStageHeight, false, true, false)
                             }
                             item {
                                 timelineBlock()
@@ -3044,7 +3174,7 @@ fun FullEditorScreen(
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    previewCardBlock(fullStageH, true, false)
+                    previewCardBlock(fullStageH, true, false, true)
                 }
                 Surface(
                     color = Color(0xFF111318),

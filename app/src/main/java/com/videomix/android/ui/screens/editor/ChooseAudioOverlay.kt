@@ -1,7 +1,8 @@
 package com.videomix.android.ui.screens.editor
 
-import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,14 +30,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,15 +47,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import com.videomix.android.data.DeviceAudioRepository
+import com.videomix.android.data.DeviceAudioTrack
 import com.videomix.android.domain.AudioPickMode
 import com.videomix.android.domain.AudioTrackItem
 import com.videomix.android.domain.SavedAudioEntry
@@ -69,14 +79,18 @@ import com.videomix.android.ui.theme.VideoMixTheme
 
 private data class ChooseAudioItem(
     val entry: SavedAudioEntry,
+    val formatLabel: String,
+    val artist: String?,
     val inCurrentProject: Boolean
 )
 
 /**
- * Full-screen in-window "Choose Audio" selector.
- * Keeps the editor composition mounted so returning from audio selection
- * never resets timeline state, selected clip, or editing settings.
- * External file/folder browsing is triggered strictly from the folder action here.
+ * Full-screen in-window "Choose Audio" selector matching the dark studio layout:
+ * - Clean header with Back arrow, title, and compact mode/target subtitle (no duplicate folder icon).
+ * - Single control bar with Search field, one Folder button, and one Record button.
+ * - Direct playable device audio list queried via MediaStore (MP3, M4A, AAC, WAV, OGG, etc.),
+ *   merged with project & saved library tracks.
+ * - Keeps the editor composition mounted so returning never resets timeline or clip state.
  */
 @Composable
 fun ChooseAudioOverlay(
@@ -99,6 +113,38 @@ fun ChooseAudioOverlay(
     var searchQuery by remember { mutableStateOf("") }
     var previewingUri by remember { mutableStateOf<String?>(null) }
     var isPreviewPlaying by remember { mutableStateOf(false) }
+
+    val requiredPermission = remember { DeviceAudioRepository.requiredAudioPermission() }
+    var hasAudioPermission by remember {
+        mutableStateOf(DeviceAudioRepository.hasAudioPermission(context))
+    }
+    var permissionRequestedOnce by remember { mutableStateOf(false) }
+    var deviceTracks by remember { mutableStateOf<List<DeviceAudioTrack>>(emptyList()) }
+    var isLoadingDeviceAudio by remember { mutableStateOf(false) }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasAudioPermission = granted || DeviceAudioRepository.hasAudioPermission(context)
+    }
+
+    LaunchedEffect(Unit) {
+        if (!hasAudioPermission && !permissionRequestedOnce) {
+            permissionRequestedOnce = true
+            audioPermissionLauncher.launch(requiredPermission)
+        }
+    }
+
+    LaunchedEffect(hasAudioPermission) {
+        if (hasAudioPermission) {
+            isLoadingDeviceAudio = true
+            deviceTracks = DeviceAudioRepository.queryDeviceAudioTracks(context)
+            isLoadingDeviceAudio = false
+        } else {
+            deviceTracks = emptyList()
+            isLoadingDeviceAudio = false
+        }
+    }
 
     val previewPlayer = remember { ExoPlayer.Builder(context).build() }
 
@@ -143,7 +189,7 @@ fun ChooseAudioOverlay(
         } else {
             runCatching {
                 previewPlayer.stop()
-                previewPlayer.setMediaItem(MediaItem.fromUri(Uri.parse(uriString)))
+                previewPlayer.setMediaItem(MediaItem.fromUri(uriString.toUri()))
                 previewPlayer.prepare()
                 previewPlayer.play()
                 previewingUri = uriString
@@ -156,43 +202,81 @@ fun ChooseAudioOverlay(
 
     BackHandler(onBack = dismissSafely)
 
-    val combinedItems = remember(libraryTracks, projectTracks) {
+    val combinedItems = remember(projectTracks, libraryTracks, deviceTracks) {
         val seen = LinkedHashSet<String>()
         val result = mutableListOf<ChooseAudioItem>()
+
         projectTracks.forEach { track ->
             if (seen.add(track.uriString)) {
+                val entry = SavedAudioEntry(
+                    uriString = track.uriString,
+                    name = DeviceAudioRepository.cleanDisplayTitle(track.name),
+                    durationMs = track.durationMs,
+                    isVoiceover = track.isVoiceover
+                )
                 result += ChooseAudioItem(
-                    entry = SavedAudioEntry(
-                        uriString = track.uriString,
-                        name = track.name,
-                        durationMs = track.durationMs,
-                        isVoiceover = track.isVoiceover
+                    entry = entry,
+                    formatLabel = DeviceAudioRepository.resolveAudioFormatLabel(
+                        displayName = track.name,
+                        uriString = track.uriString
                     ),
+                    artist = null,
                     inCurrentProject = true
                 )
             }
         }
+
         libraryTracks.forEach { saved ->
             if (seen.add(saved.uriString)) {
+                val cleanEntry = saved.copy(
+                    name = DeviceAudioRepository.cleanDisplayTitle(saved.name)
+                )
                 result += ChooseAudioItem(
-                    entry = saved,
+                    entry = cleanEntry,
+                    formatLabel = DeviceAudioRepository.resolveAudioFormatLabel(
+                        displayName = saved.name,
+                        uriString = saved.uriString
+                    ),
+                    artist = null,
                     inCurrentProject = false
                 )
             }
         }
+
+        deviceTracks.forEach { device ->
+            if (seen.add(device.entry.uriString)) {
+                result += ChooseAudioItem(
+                    entry = device.entry,
+                    formatLabel = device.formatLabel,
+                    artist = device.artist,
+                    inCurrentProject = false
+                )
+            }
+        }
+
         result
     }
 
     val filteredItems = remember(combinedItems, searchQuery) {
         val q = searchQuery.trim()
         if (q.isEmpty()) combinedItems
-        else combinedItems.filter { it.entry.name.contains(q, ignoreCase = true) }
+        else combinedItems.filter {
+            it.entry.name.contains(q, ignoreCase = true) ||
+                it.formatLabel.contains(q, ignoreCase = true) ||
+                (it.artist?.contains(q, ignoreCase = true) == true)
+        }
     }
 
     val modeTitle = when (mode) {
         AudioPickMode.ADD -> tr("إضافة صوت", "Add Audio")
         AudioPickMode.REPLACE -> tr("استبدال الصوت", "Replace Audio")
         AudioPickMode.CHANGE -> tr("تغيير الصوت", "Change Audio")
+    }
+
+    val actionGradient = remember(vmColors.trimRail, vmColors.accentPrimary) {
+        Brush.linearGradient(
+            colors = listOf(vmColors.trimRail, vmColors.accentPrimary)
+        )
     }
 
     val topInsets = WindowInsets.statusBars
@@ -209,11 +293,11 @@ fun ChooseAudioOverlay(
         color = MaterialTheme.colorScheme.background
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top bar with Close, mode-specific Title, and Folder Browse action
+            // Clean header: Back arrow, title, and compact context subtitle (no duplicate folder button)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface)
+                    .background(MaterialTheme.colorScheme.background)
                     .windowInsetsPadding(topInsets)
                     .padding(horizontal = VmSpacing.xs, vertical = VmSpacing.xs),
                 verticalAlignment = Alignment.CenterVertically
@@ -223,22 +307,22 @@ fun ChooseAudioOverlay(
                     modifier = Modifier.testTag("choose_audio_close_button")
                 ) {
                     Icon(
-                        imageVector = VmIcons.Close,
-                        contentDescription = tr("إغلاق", "Close"),
-                        tint = MaterialTheme.colorScheme.onSurface
+                        imageVector = VmIcons.Back,
+                        contentDescription = tr("رجوع", "Back"),
+                        tint = MaterialTheme.colorScheme.onBackground
                     )
                 }
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .padding(horizontal = VmSpacing.xs),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                    horizontalAlignment = Alignment.Start
                 ) {
                     Text(
-                        text = tr("اختيار الصوت", "Choose Audio"),
-                        style = MaterialTheme.typography.titleMedium,
+                        text = tr("اختر الصوت", "Choose Audio"),
+                        style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -250,90 +334,142 @@ fun ChooseAudioOverlay(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(
-                    onClick = {
-                        stopPreview()
-                        onBrowseFolders()
-                    },
-                    modifier = Modifier.testTag("choose_audio_folder_button")
-                ) {
-                    Icon(
-                        imageVector = VmIcons.Folder,
-                        contentDescription = tr("تصفح المجلدات", "Browse folders"),
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
             }
 
+            // Single control row: Search bar + one Folder button + one Record button
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface)
-                    .padding(horizontal = VmSpacing.md, vertical = VmSpacing.sm),
+                    .padding(horizontal = VmSpacing.md, vertical = VmSpacing.xs),
                 verticalArrangement = Arrangement.spacedBy(VmSpacing.sm)
             ) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("choose_audio_search_input"),
-                    placeholder = {
-                        Text(tr("ابحث في المقاطع الصوتية…", "Search audio tracks…"))
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(VmRadius.md),
-                    trailingIcon = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(VmSpacing.sm)
+                ) {
+                    // Compact rounded search pill matching the reference screenshot
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(VmRadius.md))
+                            .background(MaterialTheme.colorScheme.surfaceContainer)
+                            .border(
+                                width = 1.dp,
+                                color = vmColors.cardBorderSubtle,
+                                shape = RoundedCornerShape(VmRadius.md)
+                            )
+                            .padding(horizontal = VmSpacing.sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                    ) {
+                        Icon(
+                            imageVector = VmIcons.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    text = tr("بحث في المسارات...", "Search tracks..."),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    color = MaterialTheme.colorScheme.onSurface
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("choose_audio_search_input")
+                            )
+                        }
                         if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
+                            IconButton(
+                                onClick = { searchQuery = "" },
+                                modifier = Modifier.size(48.dp)
+                            ) {
                                 Icon(
                                     imageVector = VmIcons.Close,
-                                    contentDescription = tr("مسح البحث", "Clear search")
+                                    contentDescription = tr("مسح البحث", "Clear search"),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
                     }
-                )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
-                ) {
-                    if (showRecordAction) {
-                        VmButton(
-                            label = if (isRecording) {
-                                tr(
-                                    "إيقاف (${formatDuration(recordingElapsedMs)})",
-                                    "Stop (${formatDuration(recordingElapsedMs)})"
-                                )
-                            } else {
-                                tr("تسجيل صوت", "Record Audio")
-                            },
-                            icon = if (isRecording) VmIcons.Stop else VmIcons.Mic,
-                            variant = if (isRecording) VmButtonVariant.Destructive else VmButtonVariant.Tonal,
-                            compact = true,
-                            onClick = {
-                                stopPreview()
-                                onToggleRecord()
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("choose_audio_record_button")
+                    // Single Folder Picker trigger (gradient rounded square)
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(VmRadius.md))
+                            .background(actionGradient)
+                            .clickable(
+                                role = Role.Button,
+                                onClick = {
+                                    stopPreview()
+                                    onBrowseFolders()
+                                }
+                            )
+                            .testTag("choose_audio_folder_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = VmIcons.CreateNewFolder,
+                            contentDescription = tr("تصفح المجلدات", "Browse folders"),
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp)
                         )
                     }
-                    VmButton(
-                        label = tr("تصفح الملفات", "Browse Folders"),
-                        icon = VmIcons.Folder,
-                        variant = VmButtonVariant.Secondary,
-                        compact = true,
-                        onClick = {
-                            stopPreview()
-                            onBrowseFolders()
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("choose_audio_browse_button")
-                    )
+
+                    // Single Record Audio trigger (gradient rounded square, red Stop while recording)
+                    if (showRecordAction) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(VmRadius.md))
+                                .then(
+                                    if (isRecording) {
+                                        Modifier.background(MaterialTheme.colorScheme.error)
+                                    } else {
+                                        Modifier.background(actionGradient)
+                                    }
+                                )
+                                .clickable(
+                                    role = Role.Button,
+                                    onClick = {
+                                        stopPreview()
+                                        onToggleRecord()
+                                    }
+                                )
+                                .testTag("choose_audio_record_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isRecording) VmIcons.Stop else VmIcons.Mic,
+                                contentDescription = if (isRecording) {
+                                    tr("إيقاف التسجيل", "Stop recording")
+                                } else {
+                                    tr("تسجيل صوت", "Record audio")
+                                },
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
                 }
 
                 if (isRecording) {
@@ -345,188 +481,320 @@ fun ChooseAudioOverlay(
                             "Recording audio… ${formatDuration(recordingElapsedMs)} — tap Stop to apply."
                         )
                     )
+                } else if (!hasAudioPermission && combinedItems.isNotEmpty()) {
+                    // Non-blocking prompt when project/saved tracks show but device audio permission isn't granted
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(VmRadius.md))
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                            .padding(horizontal = VmSpacing.sm, vertical = VmSpacing.xs),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                    ) {
+                        Icon(
+                            imageVector = VmIcons.Info,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = tr(
+                                "اسمح بالوصول لعرض ملفات الصوت في جهازك",
+                                "Allow audio access to list device tracks"
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        VmButton(
+                            label = tr("سماح", "Allow"),
+                            variant = VmButtonVariant.Tonal,
+                            compact = true,
+                            onClick = { audioPermissionLauncher.launch(requiredPermission) }
+                        )
+                    }
                 }
             }
 
+            // Direct playable audio list
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .windowInsetsPadding(bottomInsets),
                 contentPadding = PaddingValues(
-                    horizontal = VmSpacing.md,
-                    vertical = VmSpacing.md
+                    horizontal = VmSpacing.sm,
+                    vertical = VmSpacing.xs
                 ),
-                verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                if (filteredItems.isEmpty()) {
+                if (isLoadingDeviceAudio && combinedItems.isEmpty()) {
                     item {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(VmRadius.lg))
-                                .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                                .padding(horizontal = VmSpacing.lg, vertical = VmSpacing.xl),
+                                .padding(vertical = VmSpacing.xl),
                             contentAlignment = Alignment.Center
                         ) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                verticalArrangement = Arrangement.spacedBy(VmSpacing.sm)
                             ) {
-                                Icon(
-                                    imageVector = VmIcons.MusicNote,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(36.dp)
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(28.dp),
+                                    strokeWidth = 2.5.dp
                                 )
                                 Text(
-                                    text = if (searchQuery.isNotBlank()) {
-                                        tr("لا توجد نتائج مطابقة للبحث.", "No matching audio tracks found.")
-                                    } else {
-                                        tr(
-                                            "مكتبة الصوت فارغة حاليًا",
-                                            "Your audio library is empty"
-                                        )
-                                    },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    textAlign = TextAlign.Center
-                                )
-                                Text(
-                                    text = tr(
-                                        "اضغط على أيقونة المجلد لاختيار ملف صوتي من الجهاز أو ابدأ تسجيل صوت جديد.",
-                                        "Tap the folder icon to browse audio files from your device or record a new clip."
-                                    ),
+                                    text = tr("جارٍ تحميل ملفات الصوت…", "Loading device audio…"),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
-                                )
-                                Spacer(modifier = Modifier.height(VmSpacing.xs))
-                                VmButton(
-                                    label = tr("فتح المجلدات", "Browse Folders"),
-                                    icon = VmIcons.Folder,
-                                    variant = VmButtonVariant.Primary,
-                                    compact = true,
-                                    onClick = {
-                                        stopPreview()
-                                        onBrowseFolders()
-                                    }
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
+                    }
+                } else if (filteredItems.isEmpty()) {
+                    item {
+                        EmptyAudioLibraryCard(
+                            isSearching = searchQuery.isNotBlank(),
+                            needsPermission = !hasAudioPermission,
+                            showRecordAction = showRecordAction,
+                            isRecording = isRecording,
+                            onRequestPermission = { audioPermissionLauncher.launch(requiredPermission) },
+                            onBrowseFolders = {
+                                stopPreview()
+                                onBrowseFolders()
+                            },
+                            onToggleRecord = {
+                                stopPreview()
+                                onToggleRecord()
+                            }
+                        )
                     }
                 } else {
                     items(
                         items = filteredItems,
                         key = { it.entry.uriString }
                     ) { item ->
-                        val entry = item.entry
-                        val isThisActive = previewingUri == entry.uriString
-                        val isThisPlaying = isThisActive && isPreviewPlaying
-                        val accent = if (entry.isVoiceover) {
-                            MaterialTheme.colorScheme.secondary
-                        } else {
-                            vmColors.accentTeal
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(VmRadius.md))
-                                .background(
-                                    if (isThisActive) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                                    else MaterialTheme.colorScheme.surfaceContainerLow
-                                )
-                                .border(
-                                    width = if (isThisActive) 1.dp else 0.dp,
-                                    color = if (isThisActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0f),
-                                    shape = RoundedCornerShape(VmRadius.md)
-                                )
-                                .clickable {
-                                    stopPreview()
-                                    onSelectAudio(entry)
-                                }
-                                .padding(horizontal = VmSpacing.xs, vertical = VmSpacing.xs)
-                                .testTag("choose_audio_item"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            IconButton(
-                                onClick = { togglePreview(entry.uriString) },
-                                modifier = Modifier.testTag("choose_audio_preview_button")
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(accent.copy(alpha = 0.16f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = if (isThisPlaying) VmIcons.Pause else VmIcons.Play,
-                                        contentDescription = if (isThisPlaying) {
-                                            tr("إيقاف المعاينة", "Pause preview")
-                                        } else {
-                                            tr("معاينة الصوت", "Preview audio")
-                                        },
-                                        tint = accent,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.width(VmSpacing.xxs))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = entry.name,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = buildString {
-                                        append(
-                                            when {
-                                                entry.isVoiceover -> tr("تسجيل صوتي", "Voiceover")
-                                                else -> tr("ملف صوتي", "Audio")
-                                            }
-                                        )
-                                        if (entry.durationMs > 0L) {
-                                            append(" · ")
-                                            append(formatDuration(entry.durationMs))
-                                        }
-                                        if (item.inCurrentProject) {
-                                            append(" · ")
-                                            append(tr("في المشروع", "In project"))
-                                        }
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(VmSpacing.xs))
-                            Surface(
-                                shape = RoundedCornerShape(VmRadius.pill),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
-                            ) {
-                                Text(
-                                    text = when (mode) {
-                                        AudioPickMode.ADD -> tr("إضافة", "Add")
-                                        AudioPickMode.REPLACE -> tr("استبدال", "Replace")
-                                        AudioPickMode.CHANGE -> tr("اختيار", "Use")
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(VmSpacing.xxs))
-                        }
+                        AudioTrackRow(
+                            item = item,
+                            isActive = previewingUri == item.entry.uriString,
+                            isPlaying = previewingUri == item.entry.uriString && isPreviewPlaying,
+                            onSelect = {
+                                stopPreview()
+                                onSelectAudio(item.entry)
+                            },
+                            onTogglePreview = { togglePreview(item.entry.uriString) }
+                        )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AudioTrackRow(
+    item: ChooseAudioItem,
+    isActive: Boolean,
+    isPlaying: Boolean,
+    onSelect: () -> Unit,
+    onTogglePreview: () -> Unit
+) {
+    val entry = item.entry
+    val inProjectLabel = tr("في المشروع", "In project")
+    val metaParts = remember(item, inProjectLabel) {
+        buildList {
+            add(item.formatLabel)
+            if (entry.durationMs > 0L) add(formatDuration(entry.durationMs))
+            item.artist?.let { add(it) }
+            if (item.inCurrentProject) add(inProjectLabel)
+        }
+    }
+    val metaText = metaParts.joinToString(" · ")
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(VmRadius.md))
+            .background(
+                if (isActive) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                else Color.Transparent
+            )
+            .clickable(onClick = onSelect)
+            .padding(horizontal = VmSpacing.xs, vertical = VmSpacing.xs)
+            .testTag("choose_audio_item"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(VmSpacing.sm)
+    ) {
+        // Audio badge icon (rounded square, matching reference screenshot)
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(RoundedCornerShape(VmRadius.md))
+                .background(
+                    if (isActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                    else MaterialTheme.colorScheme.surfaceContainerHigh
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (entry.isVoiceover) VmIcons.Mic else VmIcons.MusicNote,
+                contentDescription = null,
+                tint = if (isActive) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+
+        // Title + format/duration metadata
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = entry.name,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = metaText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        // Outlined circular preview Play/Pause button (48dp touch target)
+        IconButton(
+            onClick = onTogglePreview,
+            modifier = Modifier.testTag("choose_audio_preview_button")
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (isPlaying) MaterialTheme.colorScheme.primary
+                        else Color.Transparent
+                    )
+                    .border(
+                        width = 1.6.dp,
+                        color = if (isActive) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        shape = CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isPlaying) VmIcons.Pause else VmIcons.Play,
+                    contentDescription = if (isPlaying) {
+                        tr("إيقاف المعاينة", "Pause preview")
+                    } else {
+                        tr("معاينة الصوت", "Preview audio")
+                    },
+                    tint = if (isPlaying) MaterialTheme.colorScheme.onPrimary
+                    else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyAudioLibraryCard(
+    isSearching: Boolean,
+    needsPermission: Boolean,
+    showRecordAction: Boolean,
+    isRecording: Boolean,
+    onRequestPermission: () -> Unit,
+    onBrowseFolders: () -> Unit,
+    onToggleRecord: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = VmSpacing.xs, vertical = VmSpacing.md)
+            .clip(RoundedCornerShape(VmRadius.lg))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .padding(horizontal = VmSpacing.lg, vertical = VmSpacing.xl),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+        ) {
+            Icon(
+                imageVector = if (isSearching) VmIcons.Search else VmIcons.MusicNote,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(36.dp)
+            )
+            Text(
+                text = when {
+                    isSearching -> tr("لا توجد نتائج مطابقة للبحث", "No matching audio tracks found")
+                    needsPermission -> tr("إذن الوصول إلى الصوت مطلوب", "Audio permission needed")
+                    else -> tr("لا توجد ملفات صوتية على الجهاز", "No audio files found")
+                },
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = when {
+                    isSearching -> tr(
+                        "جرّب كلمة بحث أخرى أو افتح المجلدات لاختيار ملف صوتي.",
+                        "Try another keyword or open the folder picker to choose a file."
+                    )
+                    needsPermission -> tr(
+                        "اسمح بالوصول لعرض ملفات MP3 وM4A وAAC وWAV وOGG تلقائيًا، أو اختر ملفًا من المجلدات.",
+                        "Allow access to list local MP3, M4A, AAC, WAV, and OGG tracks, or pick from folders."
+                    )
+                    else -> tr(
+                        "استخدم أيقونة المجلد لاختيار ملف من الجهاز أو ابدأ تسجيل صوت جديد.",
+                        "Use the folder picker to choose a file or record a new audio clip."
+                    )
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(VmSpacing.xs))
+            if (needsPermission && !isSearching) {
+                VmButton(
+                    label = tr("السماح بالوصول إلى الصوت", "Grant Audio Access"),
+                    icon = VmIcons.MusicNote,
+                    variant = VmButtonVariant.Primary,
+                    compact = true,
+                    onClick = onRequestPermission
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                VmButton(
+                    label = tr("فتح المجلدات", "Browse Folders"),
+                    icon = VmIcons.CreateNewFolder,
+                    variant = if (needsPermission && !isSearching) VmButtonVariant.Secondary else VmButtonVariant.Primary,
+                    compact = true,
+                    onClick = onBrowseFolders
+                )
+                if (showRecordAction) {
+                    VmButton(
+                        label = if (isRecording) tr("إيقاف", "Stop") else tr("تسجيل", "Record"),
+                        icon = if (isRecording) VmIcons.Stop else VmIcons.Mic,
+                        variant = if (isRecording) VmButtonVariant.Destructive else VmButtonVariant.Tonal,
+                        compact = true,
+                        onClick = onToggleRecord
+                    )
                 }
             }
         }
