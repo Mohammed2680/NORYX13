@@ -50,14 +50,21 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import com.videomix.android.data.LiveClipAudioProcessor
 import com.videomix.android.data.MediaEngine
 import com.videomix.android.data.PreferencesRepository
 import com.videomix.android.data.PublishedMedia
 import com.videomix.android.data.VideoMetadata
 import com.videomix.android.data.VoiceRecorder
 import com.videomix.android.domain.AudioPickMode
+import com.videomix.android.domain.ClipAudioSettings
 import com.videomix.android.domain.CompressionLevel
 import com.videomix.android.domain.MediaProject
 import com.videomix.android.domain.SavedAudioEntry
@@ -142,7 +149,7 @@ fun ToolEditorScreen(
     var flipHorizontal by remember { mutableStateOf(false) }
     var flipVertical by remember { mutableStateOf(false) }
     var cropRatio by remember { mutableStateOf(com.videomix.android.domain.CanvasRatio.ORIGINAL) }
-    var voiceEffect by remember { mutableStateOf(com.videomix.android.domain.VoiceEffect.DEEP) }
+    var voiceEffect by remember { mutableStateOf(com.videomix.android.domain.VoiceEffect.MONSTER) }
     var fadeInSec by remember { mutableFloatStateOf(0f) }
     var fadeOutSec by remember { mutableFloatStateOf(0f) }
 
@@ -158,7 +165,22 @@ fun ToolEditorScreen(
     val totalDurationMs = remember(videos) { videos.sumOf { it.metadata.durationMs } }
     val primaryDurationMs = primaryVideo?.metadata?.durationMs ?: 0L
 
-    val player = remember { ExoPlayer.Builder(context).build() }
+    val liveVoiceProcessor = remember { LiveClipAudioProcessor() }
+    val player = remember {
+        @androidx.annotation.OptIn(UnstableApi::class)
+        val renderersFactory = object : DefaultRenderersFactory(context) {
+            override fun buildAudioSink(
+                context: android.content.Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink = DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .setAudioProcessors(arrayOf(liveVoiceProcessor))
+                .build()
+        }
+        ExoPlayer.Builder(context, renderersFactory).build()
+    }
     var isPlaying by remember { mutableStateOf(false) }
     var currentPosMs by remember { mutableLongStateOf(0L) }
 
@@ -199,11 +221,28 @@ fun ToolEditorScreen(
         }
     }
 
-    LaunchedEffect(speedFactor, kind) {
-        if (kind == ToolKind.SPEED) {
-            runCatching { player.setPlaybackSpeed(speedFactor.coerceIn(0.25f, 4f)) }
+    LaunchedEffect(speedFactor, voiceEffect, kind) {
+        if (kind == ToolKind.VOICE_CHANGER) {
+            liveVoiceProcessor.updateConfig(
+                settings = ClipAudioSettings(voiceEffect = voiceEffect),
+                clipDurationMs = primaryDurationMs,
+                clipTrimStartMs = 0L,
+                clipPlaybackSpeed = voiceEffect.speedFactor,
+                bypass = false
+            )
+            runCatching {
+                player.playbackParameters = PlaybackParameters(
+                    voiceEffect.speedFactor.coerceIn(0.25f, 4f),
+                    voiceEffect.pitchFactor.coerceIn(0.5f, 2f)
+                )
+            }
         } else {
-            runCatching { player.setPlaybackSpeed(1f) }
+            liveVoiceProcessor.updateConfig(ClipAudioSettings(), 0L, 0L, 1f, bypass = true)
+            if (kind == ToolKind.SPEED) {
+                runCatching { player.setPlaybackSpeed(speedFactor.coerceIn(0.25f, 4f)) }
+            } else {
+                runCatching { player.setPlaybackSpeed(1f) }
+            }
         }
     }
 

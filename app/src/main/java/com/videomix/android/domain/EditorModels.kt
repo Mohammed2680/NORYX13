@@ -234,12 +234,21 @@ fun sampleKeyframes(keyframes: List<Keyframe>, timeMs: Long): SampledTransform {
 
 @Serializable
 enum class EqPreset(val gains: List<Float>) {
-    FLAT(listOf(0f, 0f, 0f, 0f, 0f)),
-    BASS_BOOST(listOf(6f, 4f, 0f, 0f, 1f)),
-    VOCAL(listOf(-2f, 0f, 3.5f, 4.5f, 1.5f)),
-    PODCAST(listOf(-4f, 1f, 3f, 3.5f, 1f)),
-    TREBLE(listOf(-1f, 0f, 1f, 4f, 6f)),
-    CINEMA(listOf(5f, 2f, -1f, 2.5f, 4f))
+    NORMAL(listOf(0f, 0f, 0f, 0f, 0f)),
+    AM_RADIO(listOf(-10f, -3f, 4.5f, 2.5f, -10f)),
+    ACOUSTIC(listOf(3f, 2.5f, 1.5f, 3f, 2f)),
+    BASS_REDUCER(listOf(-6f, -4f, 0f, 1f, 1f)),
+    BASS_BOOSTER(listOf(6f, 4.5f, 0f, 0f, 0.5f)),
+    TREBLE_BOOSTER(listOf(0f, 0f, 1f, 4.5f, 6.5f)),
+    TREBLE_REDUCER(listOf(1f, 0.5f, 0f, -4.5f, -6.5f)),
+    HIP_HOP(listOf(5.5f, 4f, -0.5f, 1.5f, 3.5f)),
+    JAZZ(listOf(3.5f, 2f, -1.5f, 2f, 3.5f)),
+    NATURAL(listOf(1f, 0.5f, 0.5f, 1f, 0.5f)),
+    POP(listOf(-1.5f, 2f, 4f, 2.5f, -1f)),
+    RNB(listOf(4.5f, 3f, -1.5f, 2f, 3f)),
+    ROCK(listOf(4.5f, 2.5f, -1.5f, 3f, 4.5f)),
+    VOCAL(listOf(-2.5f, -0.5f, 4f, 4.5f, 1.5f)),
+    BGM_MODE(listOf(-1f, -1.5f, -3.5f, 0.5f, 1.5f))
 }
 
 @Serializable
@@ -263,6 +272,46 @@ data class AudioEqSettings(
             return AudioEqSettings(g[0], g[1], g[2], g[3], g[4])
         }
     }
+}
+
+/**
+ * Independent original-audio settings stored per video clip on the timeline.
+ * Persists with the project and drives both real-time preview and final export.
+ */
+@Serializable
+data class ClipAudioSettings(
+    val muted: Boolean = false,
+    val volume: Float = 1.0f,
+    val fadeInSec: Float = 0f,
+    val fadeOutSec: Float = 0f,
+    val noiseReductionMode: NoiseReductionMode = NoiseReductionMode.OFF,
+    val pitchSemitones: Float = 0f,
+    val eqPreset: EqPreset = EqPreset.NORMAL,
+    val eq: AudioEqSettings = AudioEqSettings(),
+    val reverbPreset: ReverbPreset = ReverbPreset.NORMAL,
+    val voiceEffect: VoiceEffect = VoiceEffect.NONE
+) {
+    val effectiveVolume: Float get() = if (muted) 0f else volume.coerceIn(0f, 2.0f)
+
+    val isDefault: Boolean
+        get() = !muted &&
+            kotlin.math.abs(volume - 1.0f) < 0.01f &&
+            fadeInSec <= 0.05f &&
+            fadeOutSec <= 0.05f &&
+            noiseReductionMode == NoiseReductionMode.OFF &&
+            kotlin.math.abs(pitchSemitones) < 0.05f &&
+            eq.isNeutral &&
+            reverbPreset == ReverbPreset.NORMAL &&
+            voiceEffect == VoiceEffect.NONE
+
+    fun hasActiveEffects(): Boolean =
+        noiseReductionMode != NoiseReductionMode.OFF ||
+            kotlin.math.abs(pitchSemitones) >= 0.05f ||
+            !eq.isNeutral ||
+            reverbPreset != ReverbPreset.NORMAL ||
+            voiceEffect != VoiceEffect.NONE ||
+            fadeInSec > 0.05f ||
+            fadeOutSec > 0.05f
 }
 
 @Serializable
@@ -328,7 +377,8 @@ data class EditorClip(
     val motionPreset: MotionPreset = MotionPreset.NONE,
     val keyframes: List<Keyframe> = emptyList(),
     val chromaKey: ChromaKeySettings = ChromaKeySettings(),
-    val blendMode: LayerBlendMode = LayerBlendMode.NORMAL
+    val blendMode: LayerBlendMode = LayerBlendMode.NORMAL,
+    val audioSettings: ClipAudioSettings = ClipAudioSettings()
 ) {
     val safeDurationMs: Long get() = durationMs.coerceAtLeast(1L)
     val safeTrimStartMs: Long get() = trimStartMs.coerceIn(0L, safeDurationMs - 1L)

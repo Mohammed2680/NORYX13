@@ -65,6 +65,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -77,15 +78,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import com.videomix.android.data.AnimatedStickerStore
+import com.videomix.android.data.LiveClipAudioProcessor
 import com.videomix.android.data.MediaEngine
 import com.videomix.android.data.PreferencesRepository
 import com.videomix.android.data.PublishedMedia
@@ -213,7 +222,7 @@ fun FullEditorScreen(
     var eyedropperActive by remember { mutableStateOf(false) }
     var showOptionsMenu by remember { mutableStateOf(false) }
     var transitionBoundaryIndex by remember { mutableStateOf<Int?>(null) }
-    var textSubTab by remember { mutableStateOf(0) }
+    var textSubTab by remember { mutableIntStateOf(0) }
     var autoGalleryLaunched by remember { mutableStateOf(false) }
 
     // Layers, Drawing & Font Library state
@@ -223,7 +232,7 @@ fun FullEditorScreen(
     var fontLibraryTargetLayerId by remember { mutableStateOf<String?>(null) }
     var drawingModeActive by remember { mutableStateOf(false) }
     var activeBrushStyle by remember { mutableStateOf(BrushStyle.PEN) }
-    var activeBrushColorHex by remember { mutableStateOf(0xFFFF5C8AL) }
+    var activeBrushColorHex by remember { mutableLongStateOf(0xFFFF5C8AL) }
     var activeBrushSize by remember { mutableFloatStateOf(0.014f) }
     var activeBrushOpacity by remember { mutableFloatStateOf(1.0f) }
     var activeEraser by remember { mutableStateOf(false) }
@@ -273,8 +282,21 @@ fun FullEditorScreen(
     var isRecordingVoiceover by remember { mutableStateOf(false) }
     var voiceoverElapsedMs by remember { mutableLongStateOf(0L) }
 
+    val liveClipAudioProcessor = remember { LiveClipAudioProcessor() }
     val player = remember {
-        ExoPlayer.Builder(context).build().apply {
+        @androidx.annotation.OptIn(UnstableApi::class)
+        val renderersFactory = object : DefaultRenderersFactory(context) {
+            override fun buildAudioSink(
+                context: android.content.Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink = DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .setAudioProcessors(arrayOf(liveClipAudioProcessor))
+                .build()
+        }
+        ExoPlayer.Builder(context, renderersFactory).build().apply {
             repeatMode = Player.REPEAT_MODE_ONE
         }
     }
@@ -307,6 +329,7 @@ fun FullEditorScreen(
     LaunchedEffect(isPlaying) {
         while (isPlaying) {
             positionMs = player.currentPosition.coerceAtLeast(0L)
+            liveClipAudioProcessor.updatePlayerPositionMs(positionMs)
             val d = player.duration
             if (d > 0) durationMs = d
             delay(120L)
@@ -353,11 +376,39 @@ fun FullEditorScreen(
         }
     }
 
-    LaunchedEffect(activeClip?.safeSpeed, enginePreviewActive) {
+    LaunchedEffect(
+        activeClip?.id,
+        activeClip?.safeSpeed,
+        activeClip?.safeTrimStartMs,
+        activeClip?.selectedDurationMs,
+        activeClip?.audioSettings,
+        enginePreviewActive
+    ) {
         if (!enginePreviewActive && activeClip != null && !activeClip.isStillImage) {
-            runCatching { player.setPlaybackSpeed(activeClip.safeSpeed.toFloat().coerceIn(0.25f, 4f)) }
+            val clipAudio = activeClip.audioSettings
+            val fx = clipAudio.voiceEffect
+            val effSpeed = (activeClip.safeSpeed.toFloat() * fx.speedFactor).coerceIn(0.25f, 4.0f)
+            val semitoneFactor = Math.pow(2.0, (clipAudio.pitchSemitones.coerceIn(-12f, 12f) / 12.0)).toFloat()
+            val effPitch = (fx.pitchFactor * semitoneFactor).coerceIn(0.5f, 2.0f)
+            liveClipAudioProcessor.updateConfig(
+                settings = clipAudio,
+                clipDurationMs = activeClip.selectedDurationMs,
+                clipTrimStartMs = activeClip.safeTrimStartMs,
+                clipPlaybackSpeed = effSpeed,
+                bypass = false
+            )
+            liveClipAudioProcessor.updatePlayerPositionMs(positionMs)
+            runCatching { player.playbackParameters = PlaybackParameters(effSpeed, effPitch) }
         } else {
-            runCatching { player.setPlaybackSpeed(1f) }
+            // Bypass live DSP when playing a pre-rendered Transformer preview (prevents double-processing)
+            liveClipAudioProcessor.updateConfig(
+                settings = com.videomix.android.domain.ClipAudioSettings(),
+                clipDurationMs = 0L,
+                clipTrimStartMs = 0L,
+                clipPlaybackSpeed = 1f,
+                bypass = true
+            )
+            runCatching { player.playbackParameters = PlaybackParameters(1f, 1f) }
         }
     }
 
@@ -428,6 +479,7 @@ fun FullEditorScreen(
                 invalidatePreview()
             }
             positionMs = rawPos
+            liveClipAudioProcessor.updatePlayerPositionMs(rawPos)
             runCatching { player.seekTo(rawPos) }
         }
     }
@@ -437,6 +489,7 @@ fun FullEditorScreen(
         if (clip != null && !clip.isStillImage) {
             val target = (clip.safeTrimStartMs + offsetMs).coerceIn(clip.safeTrimStartMs, clip.safeTrimEndMs)
             positionMs = target
+            liveClipAudioProcessor.updatePlayerPositionMs(target)
             runCatching { player.seekTo(target) }
         }
     }
@@ -1742,31 +1795,42 @@ fun FullEditorScreen(
                         EditorToolbarAction("replace", trSync(isArabic, "استبدال", "Replace"), VmIcons.Swap, enabled = sel != null) {
                             replaceMediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                         },
+                        EditorToolbarAction("clip_audio", trSync(isArabic, "صوت المقطع", "Clip Audio"), VmIcons.AudioWave, enabled = sel != null && !sel.isStillImage, active = sel?.audioSettings?.isDefault == false) {
+                            selectPanelAndScroll(EditorPanel.AUDIO)
+                        },
                         EditorToolbarAction("delete", trSync(isArabic, "حذف", "Delete"), VmIcons.Delete, enabled = sel != null) { handleRemoveClip() }
                     )
                 }
             }
             EditorPanel.AUDIO -> listOf(
+                EditorToolbarAction(
+                    "clip_mute",
+                    if (sel?.audioSettings?.muted == true) trSync(isArabic, "إلغاء كتم", "Unmute Clip") else trSync(isArabic, "كتم المقطع", "Mute Clip"),
+                    if (sel?.audioSettings?.muted == true) VmIcons.VolumeOff else VmIcons.VolumeOn,
+                    enabled = sel != null && !sel.isStillImage && sel.hasAudio,
+                    active = sel?.audioSettings?.muted == true
+                ) {
+                    updateSelectedClip { it.copy(audioSettings = it.audioSettings.copy(muted = !it.audioSettings.muted)) }
+                },
+                EditorToolbarAction(
+                    "clip_noise",
+                    trSync(isArabic, "تقليل ضوضاء", "Denoise"),
+                    VmIcons.Customize,
+                    enabled = sel != null && !sel.isStillImage && sel.hasAudio,
+                    active = sel != null && sel.audioSettings.noiseReductionMode != NoiseReductionMode.OFF
+                ) {
+                    updateSelectedClip { clip ->
+                        val nextMode = when (clip.audioSettings.noiseReductionMode) {
+                            NoiseReductionMode.OFF -> NoiseReductionMode.BASIC_GATE
+                            NoiseReductionMode.BASIC_GATE -> NoiseReductionMode.SPECTRAL_DENOISE
+                            NoiseReductionMode.SPECTRAL_DENOISE -> NoiseReductionMode.OFF
+                        }
+                        clip.copy(audioSettings = clip.audioSettings.copy(noiseReductionMode = nextMode))
+                    }
+                },
                 EditorToolbarAction("add_track", trSync(isArabic, "إضافة صوت", "Add Track"), VmIcons.MusicNote) { openChooseAudio(AudioPickMode.ADD, null) },
                 EditorToolbarAction("voiceover", if (isRecordingVoiceover) trSync(isArabic, "إيقاف", "Stop") else trSync(isArabic, "تسجيل", "Record"), if (isRecordingVoiceover) VmIcons.Stop else VmIcons.Mic, active = isRecordingVoiceover) { toggleVoiceoverRecording() },
                 EditorToolbarAction("extract", trSync(isArabic, "استخراج", "Extract"), VmIcons.AudioWave, enabled = sel != null && !sel.isStillImage) { startExtractAudio() },
-                EditorToolbarAction("mute", trSync(isArabic, "كتم", "Mute"), if (draft.muteOriginal) VmIcons.VolumeOff else VmIcons.VolumeOn, active = draft.muteOriginal) {
-                    commitDraft(draft.copy(muteOriginal = !draft.muteOriginal), true)
-                },
-                EditorToolbarAction("noise", trSync(isArabic, "تقليل ضوضاء", "Denoise"), VmIcons.Customize, active = draft.noiseReductionMode != NoiseReductionMode.OFF) {
-                    val nextMode = when (draft.noiseReductionMode) {
-                        NoiseReductionMode.OFF -> NoiseReductionMode.SPECTRAL_DENOISE
-                        NoiseReductionMode.BASIC_GATE -> NoiseReductionMode.SPECTRAL_DENOISE
-                        NoiseReductionMode.SPECTRAL_DENOISE -> NoiseReductionMode.OFF
-                    }
-                    commitDraft(
-                        draft.copy(
-                            noiseReductionMode = nextMode,
-                            noiseReduction = nextMode != NoiseReductionMode.OFF
-                        ),
-                        true
-                    )
-                },
                 EditorToolbarAction("ducking", trSync(isArabic, "خفض تلقائي", "Ducking"), VmIcons.AudioFile, active = draft.audioDucking) {
                     commitDraft(draft.copy(audioDucking = !draft.audioDucking), true)
                 }
@@ -2013,8 +2077,12 @@ fun FullEditorScreen(
     }
 
     val configuration = LocalConfiguration.current
+    val density = LocalDensity.current
+    val containerSize = LocalWindowInfo.current.containerSize
+    val containerWidthDp = with(density) { containerSize.width.toDp() }
+    val containerHeightDp = with(density) { containerSize.height.toDp() }
     val useLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
-        (configuration.screenWidthDp > configuration.screenHeightDp && configuration.screenWidthDp >= 600)
+        (containerWidthDp > containerHeightDp && containerWidthDp >= 600.dp)
 
     // Reusable UI blocks so Portrait & Landscape share identical behavior with zero duplication
     val previewCardBlock: @Composable (Dp, Boolean, Boolean) -> Unit = { stageH, expanded, showTransport ->

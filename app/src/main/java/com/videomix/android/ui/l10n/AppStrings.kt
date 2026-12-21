@@ -56,13 +56,45 @@ fun CompressionLevel.localizedLabel(isArabic: Boolean): String = when (this) {
 }
 
 fun VoiceEffect.localizedLabel(isArabic: Boolean): String = when (this) {
-    VoiceEffect.NONE -> trSync(isArabic, "طبيعي", "Natural")
-    VoiceEffect.CHIPMUNK -> trSync(isArabic, "سريع حاد", "Chipmunk")
-    VoiceEffect.HELIUM -> trSync(isArabic, "هيليوم", "Helium")
-    VoiceEffect.DEEP -> trSync(isArabic, "عميق", "Deep")
-    VoiceEffect.SLOW_DEEP -> trSync(isArabic, "بطيء عميق", "Slow Deep")
-    VoiceEffect.ROBOT -> trSync(isArabic, "آلي", "Robot")
-    VoiceEffect.BRIGHT -> trSync(isArabic, "واضح مشرق", "Bright")
+    VoiceEffect.NONE -> trSync(isArabic, "طبيعي", "Normal")
+    VoiceEffect.TWO_FACES -> trSync(isArabic, "بوجهين", "Two Faces")
+    VoiceEffect.ALIEN -> trSync(isArabic, "فضائي", "Alien")
+    VoiceEffect.CHIPMUNK -> trSync(isArabic, "سنجاب", "Chipmunk")
+    VoiceEffect.MICROPHONE -> trSync(isArabic, "ميكروفون", "Microphone")
+    VoiceEffect.CONFUSING -> trSync(isArabic, "مربك", "Confusing")
+    VoiceEffect.GRUMBLING -> trSync(isArabic, "متذمر", "Grumbling")
+    VoiceEffect.MONSTER -> trSync(isArabic, "وحش", "Monster")
+    VoiceEffect.BAD_BOY -> trSync(isArabic, "شقي", "Bad Boy")
+    VoiceEffect.HEAVY_ECHO -> trSync(isArabic, "صدى ثقيل", "Heavy Echo")
+    VoiceEffect.CUTTING_MACHINE -> trSync(isArabic, "آلة تقطيع", "Cutting Machine")
+    VoiceEffect.FUNNY -> trSync(isArabic, "مضحك", "Funny")
+    VoiceEffect.CHILD -> trSync(isArabic, "طفل", "Child")
+    VoiceEffect.MAN -> trSync(isArabic, "رجل", "Man")
+    VoiceEffect.CHEERFUL -> trSync(isArabic, "مبهج", "Cheerful")
+    VoiceEffect.RADIO -> trSync(isArabic, "راديو", "Radio")
+    VoiceEffect.ROBOT -> trSync(isArabic, "روبوت", "Robot")
+    VoiceEffect.COMPUTER -> trSync(isArabic, "كمبيوتر", "Computer")
+    VoiceEffect.BLACK_HOLE -> trSync(isArabic, "ثقب أسود", "Black Hole")
+    VoiceEffect.HIGH_AND_LOW -> trSync(isArabic, "عالي ومنخفض", "High & Low")
+    VoiceEffect.WOMAN -> trSync(isArabic, "امرأة", "Woman")
+    VoiceEffect.TWO_VOICES -> trSync(isArabic, "صوتان", "Two Voices")
+    VoiceEffect.ROBOTIC_VOICE -> trSync(isArabic, "صوت روبوتي", "Robotic Voice")
+    VoiceEffect.MECHANICAL_VOICE -> trSync(isArabic, "صوت ميكانيكي", "Mechanical Voice")
+    VoiceEffect.CRIMINAL -> trSync(isArabic, "مجرم", "Criminal")
+}
+
+fun com.videomix.android.domain.ReverbPreset.localizedLabel(isArabic: Boolean): String = when (this) {
+    com.videomix.android.domain.ReverbPreset.NORMAL -> trSync(isArabic, "طبيعي", "Normal")
+    com.videomix.android.domain.ReverbPreset.BATHROOM -> trSync(isArabic, "حمام", "Bathroom")
+    com.videomix.android.domain.ReverbPreset.CATHEDRAL -> trSync(isArabic, "كاتدرائية", "Cathedral")
+    com.videomix.android.domain.ReverbPreset.CAVE -> trSync(isArabic, "كهف", "Cave")
+    com.videomix.android.domain.ReverbPreset.ARENA -> trSync(isArabic, "ساحة / مدرج", "Arena")
+    com.videomix.android.domain.ReverbPreset.CHURCH -> trSync(isArabic, "كنيسة", "Church")
+    com.videomix.android.domain.ReverbPreset.CONCERT_HALL -> trSync(isArabic, "قاعة حفلات", "Concert Hall")
+    com.videomix.android.domain.ReverbPreset.ECHO_ROOM -> trSync(isArabic, "غرفة صدى", "Echo Room")
+    com.videomix.android.domain.ReverbPreset.DELAY_HALL -> trSync(isArabic, "قاعة تأخير", "Delay Hall")
+    com.videomix.android.domain.ReverbPreset.SPRING_REVERB -> trSync(isArabic, "صدى زنبركي", "Spring Reverb")
+    com.videomix.android.domain.ReverbPreset.STUDIO -> trSync(isArabic, "استوديو", "Studio")
 }
 
 fun EditorPanel.localizedLabel(isArabic: Boolean): String = when (this) {
@@ -114,12 +146,21 @@ fun com.videomix.android.domain.ImageDisplayMode.localizedLabel(isArabic: Boolea
 }
 
 fun com.videomix.android.domain.EqPreset.localizedLabel(isArabic: Boolean): String = when (this) {
-    com.videomix.android.domain.EqPreset.FLAT -> trSync(isArabic, "متوازن", "Flat")
-    com.videomix.android.domain.EqPreset.BASS_BOOST -> trSync(isArabic, "تعزيز البيس", "Bass Boost")
+    com.videomix.android.domain.EqPreset.NORMAL -> trSync(isArabic, "طبيعي", "Normal")
+    com.videomix.android.domain.EqPreset.AM_RADIO -> trSync(isArabic, "راديو AM", "AM Radio")
+    com.videomix.android.domain.EqPreset.ACOUSTIC -> trSync(isArabic, "أكوستيك", "Acoustic")
+    com.videomix.android.domain.EqPreset.BASS_REDUCER -> trSync(isArabic, "خافض البيس", "Bass Reducer")
+    com.videomix.android.domain.EqPreset.BASS_BOOSTER -> trSync(isArabic, "معزز البيس", "Bass Booster")
+    com.videomix.android.domain.EqPreset.TREBLE_BOOSTER -> trSync(isArabic, "معزز الحدة", "Treble Booster")
+    com.videomix.android.domain.EqPreset.TREBLE_REDUCER -> trSync(isArabic, "خافض الحدة", "Treble Reducer")
+    com.videomix.android.domain.EqPreset.HIP_HOP -> trSync(isArabic, "هيب هوب", "Hip Hop")
+    com.videomix.android.domain.EqPreset.JAZZ -> trSync(isArabic, "جاز", "Jazz")
+    com.videomix.android.domain.EqPreset.NATURAL -> trSync(isArabic, "متوازن طبيعي", "Natural")
+    com.videomix.android.domain.EqPreset.POP -> trSync(isArabic, "بوب", "Pop")
+    com.videomix.android.domain.EqPreset.RNB -> "R&B"
+    com.videomix.android.domain.EqPreset.ROCK -> trSync(isArabic, "روك", "Rock")
     com.videomix.android.domain.EqPreset.VOCAL -> trSync(isArabic, "صوت بشري", "Vocal")
-    com.videomix.android.domain.EqPreset.PODCAST -> trSync(isArabic, "بودكاست", "Podcast")
-    com.videomix.android.domain.EqPreset.TREBLE -> trSync(isArabic, "حدة واضحة", "Treble")
-    com.videomix.android.domain.EqPreset.CINEMA -> trSync(isArabic, "سينمائي", "Cinema")
+    com.videomix.android.domain.EqPreset.BGM_MODE -> trSync(isArabic, "خلفية موسيقية", "BGM Mode")
 }
 
 fun com.videomix.android.domain.OverlayAnimation.localizedLabel(isArabic: Boolean): String = when (this) {
@@ -238,8 +279,8 @@ fun com.videomix.android.domain.AnimatedStickerType.localizedLabel(isArabic: Boo
 
 fun com.videomix.android.domain.NoiseReductionMode.localizedLabel(isArabic: Boolean): String = when (this) {
     com.videomix.android.domain.NoiseReductionMode.OFF -> trSync(isArabic, "إيقاف", "Off")
-    com.videomix.android.domain.NoiseReductionMode.BASIC_GATE -> trSync(isArabic, "بوابة ضوضاء", "Basic Gate")
-    com.videomix.android.domain.NoiseReductionMode.SPECTRAL_DENOISE -> trSync(isArabic, "عزل طيفي (DSP)", "Spectral DSP")
+    com.videomix.android.domain.NoiseReductionMode.BASIC_GATE -> trSync(isArabic, "بوابة ضوضاء", "Noise Gate")
+    com.videomix.android.domain.NoiseReductionMode.SPECTRAL_DENOISE -> trSync(isArabic, "عزل طيفي", "Spectral Isolation")
 }
 
 fun com.videomix.android.domain.LayerInAnimation.localizedLabel(isArabic: Boolean): String = when (this) {

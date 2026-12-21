@@ -128,11 +128,7 @@ object VideoReverser {
                     retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
                 }
 
-                val canvas: Canvas = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    inputSurface.lockHardwareCanvas()
-                } else {
-                    inputSurface.lockCanvas(null)
-                }
+                val canvas: Canvas = inputSurface.lockHardwareCanvas()
                 try {
                     canvas.drawColor(Color.BLACK)
                     if (rawBmp != null) {

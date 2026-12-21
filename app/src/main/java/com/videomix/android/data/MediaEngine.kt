@@ -703,22 +703,24 @@ class MediaEngine(private val context: Context) {
             } else {
                 clippedMediaItem(Uri.parse(clip.uriString), clip.safeTrimStartMs, clip.safeTrimEndMs)
             }
-            val removeAudio = clip.isStillImage || draft.muteOriginal || !clip.hasAudio || draft.originalVolume <= 0.01
+            val clipAudio = clip.audioSettings
+            val removeAudio = clip.isStillImage || !clip.hasAudio || clipAudio.muted || clipAudio.effectiveVolume <= 0.01f
             val effectiveClipSpeed = (clip.safeSpeed * clip.speedRamp.averageFactor()).coerceIn(0.25, 4.0)
             val audioProcessors = if (removeAudio) {
                 emptyList()
             } else {
                 MediaEffectsFactory.buildAudioProcessors(
                     speed = effectiveClipSpeed,
-                    volume = draft.originalVolume,
-                    voiceEffect = draft.voiceEffect,
+                    volume = clipAudio.effectiveVolume.toDouble(),
+                    voiceEffect = clipAudio.voiceEffect,
                     totalDurationMs = clip.outputDurationMs,
-                    fadeInSec = draft.audioFadeInSec,
-                    fadeOutSec = draft.audioFadeOutSec,
-                    eq = draft.audioEq,
-                    noiseReduction = draft.noiseReduction,
-                    noiseReductionMode = draft.noiseReductionMode,
-                    pitchSemitones = draft.audioPitchSemitones
+                    fadeInSec = clipAudio.fadeInSec.toDouble(),
+                    fadeOutSec = clipAudio.fadeOutSec.toDouble(),
+                    eq = clipAudio.eq,
+                    noiseReduction = clipAudio.noiseReductionMode != com.videomix.android.domain.NoiseReductionMode.OFF,
+                    noiseReductionMode = clipAudio.noiseReductionMode,
+                    pitchSemitones = clipAudio.pitchSemitones,
+                    reverbPreset = clipAudio.reverbPreset
                 )
             }
             EditedMediaItem.Builder(mediaItem)
@@ -762,12 +764,13 @@ class MediaEngine(private val context: Context) {
                             totalDurationMs = remainingMs,
                             fadeInSec = track.fadeInSec.toDouble(),
                             fadeOutSec = track.fadeOutSec.toDouble(),
-                            eq = if (track.isVoiceover) draft.audioEq else com.videomix.android.domain.AudioEqSettings(),
-                            noiseReduction = track.isVoiceover && draft.noiseReduction,
-                            noiseReductionMode = if (track.isVoiceover) draft.noiseReductionMode else com.videomix.android.domain.NoiseReductionMode.OFF,
+                            eq = com.videomix.android.domain.AudioEqSettings(),
+                            noiseReduction = false,
+                            noiseReductionMode = com.videomix.android.domain.NoiseReductionMode.OFF,
                             duckWindowsMs = if (!track.isVoiceover) duckWindows else emptyList(),
                             leadingOffsetMs = track.offsetMs.coerceAtLeast(0L),
-                            pitchSemitones = if (track.isVoiceover) draft.audioPitchSemitones else 0f
+                            pitchSemitones = 0f,
+                            reverbPreset = com.videomix.android.domain.ReverbPreset.NORMAL
                         ),
                         emptyList()
                     )

@@ -351,9 +351,11 @@ object MediaEffectsFactory {
         noiseReductionMode: NoiseReductionMode = if (noiseReduction) NoiseReductionMode.BASIC_GATE else NoiseReductionMode.OFF,
         duckWindowsMs: List<Pair<Long, Long>> = emptyList(),
         leadingOffsetMs: Long = 0L,
-        pitchSemitones: Float = 0f
+        pitchSemitones: Float = 0f,
+        reverbPreset: com.videomix.android.domain.ReverbPreset = com.videomix.android.domain.ReverbPreset.NORMAL
     ): List<AudioProcessor> {
         val processors = mutableListOf<AudioProcessor>()
+        // 1) Speed & Pitch (Sonic)
         val safeSpeed = (speed.toFloat() * voiceEffect.speedFactor).coerceIn(0.25f, 4.0f)
         val semitoneFactor = 2.0.pow((pitchSemitones.coerceIn(-12f, 12f) / 12f).toDouble()).toFloat()
         val safePitch = (voiceEffect.pitchFactor * semitoneFactor).coerceIn(0.5f, 2.0f)
@@ -365,16 +367,29 @@ object MediaEffectsFactory {
             processors.add(sonic)
         }
 
+        // 2) Noise Reduction (DSP)
         when (noiseReductionMode) {
             NoiseReductionMode.OFF -> Unit
             NoiseReductionMode.BASIC_GATE -> processors.add(SoftNoiseGateAudioProcessor(enabled = true))
             NoiseReductionMode.SPECTRAL_DENOISE -> processors.add(SpectralDenoiseAudioProcessor(enabled = true))
         }
 
+        // 3) Voice Changer Character DSP (ring mod, tremolo, wobble, dual voice, echo, filters, drive)
+        if (voiceEffect != VoiceEffect.NONE) {
+            processors.add(VoiceEffectDspAudioProcessor(voiceEffect))
+        }
+
+        // 4) Five-Band Equalizer (EQ-5)
         if (!eq.isNeutral) {
             processors.add(ThreeBandEqAudioProcessor(eq))
         }
 
+        // 5) Reverb Effect
+        if (reverbPreset != com.videomix.android.domain.ReverbPreset.NORMAL) {
+            processors.add(ReverbAudioProcessor(reverbPreset))
+        }
+
+        // 6) Fade In / Fade Out
         if (fadeInSec > 0.05 || fadeOutSec > 0.05) {
             processors.add(
                 FadeAudioProcessor(
@@ -385,7 +400,7 @@ object MediaEffectsFactory {
             )
         }
 
-        // Insert real leading silence BEFORE ducking so duck windows match global timeline timestamps
+        // 7) Insert real leading silence BEFORE ducking so duck windows match global timeline timestamps
         if (leadingOffsetMs > 0L) {
             processors.add(LeadingSilenceAudioProcessor(offsetMs = leadingOffsetMs))
         }
@@ -394,6 +409,7 @@ object MediaEffectsFactory {
             processors.add(AudioDuckingProcessor(duckWindowsMs = duckWindowsMs))
         }
 
+        // 8) Final Gain / Volume
         val safeVolume = volume.toFloat().coerceIn(0f, 2.0f)
         if (abs(safeVolume - 1.0f) > 0.01f) {
             val mixer = ChannelMixingAudioProcessor()

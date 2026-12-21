@@ -76,6 +76,27 @@ fun AudioPanelContent(
         )
     }
 
+    val selectedClip = draft.selectedClip
+    if (selectedClip != null) {
+        SelectedClipAudioPanelContent(
+            clip = selectedClip,
+            onUpdateAudioSettings = { updatedAudio ->
+                val idx = draft.selectedClipIndex.coerceIn(0, draft.clips.lastIndex)
+                val nextClips = draft.clips.toMutableList()
+                nextClips[idx] = selectedClip.copy(audioSettings = updatedAudio)
+                onDraftChange(draft.copy(clips = nextClips))
+            }
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    }
+
+    // Clearly separated section: Additional Audio Tracks & Global Mix
+    Text(
+        text = tr("المسارات الصوتية الإضافية والمزج العام", "Additional Audio Tracks & Global Mix"),
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.Bold
+    )
+
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
         verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
@@ -244,188 +265,18 @@ fun AudioPanelContent(
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
 
-    // Original Video Audio Controls
-    VmSwitchRow(
-        title = tr("كتم صوت المقاطع الأصلية", "Mute original clip audio"),
-        subtitle = tr("عند التفعيل، يبقى مسار الموسيقى والتعليق الصوتي فقط.", "When enabled, only music and voiceover tracks play."),
-        checked = draft.muteOriginal,
-        onCheckedChange = { onDraftChange(draft.copy(muteOriginal = it)) }
-    )
-    if (!draft.muteOriginal) {
-        VmValueSlider(
-            label = tr("مستوى الصوت الأصلي", "Original audio level"),
-            value = draft.originalVolume.toFloat(),
-            valueRange = 0f..1.5f,
-            valueText = "${(draft.originalVolume * 100).toInt()}%",
-            onValueChange = { onDraftChange(draft.copy(originalVolume = it.toDouble())) }
-        )
-    }
-
-    // Studio Audio Enhancement: Ducking & Noise Reduction
+    // Global Mix setting (applies between added music and voiceover tracks only)
     VmSwitchRow(
         title = tr("خفض الموسيقى التلقائي (Audio Ducking)", "Auto audio ducking"),
         subtitle = tr(
-            "يخفض صوت الموسيقى تلقائيًا أثناء وجود تعليق صوتي.",
-            "Automatically dips background music during voiceover windows."
+            "يخفض صوت الموسيقى الإضافية تلقائيًا أثناء وجود تعليق صوتي.",
+            "Automatically dips added background music during voiceover windows."
         ),
         checked = draft.audioDucking,
         onCheckedChange = { onDraftChange(draft.copy(audioDucking = it)) }
     )
-    Text(
-        text = tr("تقليل الضوضاء الصوتية (DSP)", "Noise Reduction (On-Device DSP)"),
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.Bold
-    )
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
-        verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
-    ) {
-        com.videomix.android.domain.NoiseReductionMode.entries.forEach { mode ->
-            VmChip(
-                label = mode.localizedLabel(isArabic),
-                selected = draft.noiseReductionMode == mode,
-                onClick = {
-                    onDraftChange(
-                        draft.copy(
-                            noiseReductionMode = mode,
-                            noiseReduction = mode != com.videomix.android.domain.NoiseReductionMode.OFF
-                        )
-                    )
-                }
-            )
-        }
+
+    if (isRecordingVoiceover) {
+        VmAudioWaveform(height = 28.dp, color = MaterialTheme.colorScheme.error)
     }
-    VmStatusBanner(
-        tone = VmStatusTone.Info,
-        text = when (draft.noiseReductionMode) {
-            com.videomix.android.domain.NoiseReductionMode.OFF -> tr(
-                "اختر «بوابة ضوضاء» للكتم البسيط أو «عزل طيفي (DSP)» لمعالجة FFT وتقليل الضجيج المستمر.",
-                "Choose Basic Gate for quiet-pause hiss reduction, or Spectral DSP for FFT spectral subtraction."
-            )
-            com.videomix.android.domain.NoiseReductionMode.BASIC_GATE -> tr(
-                "بوابة ضوضاء ناعمة (PCM) تخفض الضجيج أثناء الصمت فقط.",
-                "Basic soft PCM noise gate attenuates background hiss during silent pauses."
-            )
-            com.videomix.android.domain.NoiseReductionMode.SPECTRAL_DENOISE -> tr(
-                "عزل طيفي FFT + مرشح High-Pass (80Hz). ليس نموذج ذكاء اصطناعي عصبي (RNNoise/LiteRT غير مدمج حاليًا).",
-                "On-device FFT spectral subtraction + 80Hz high-pass DSP (not a neural ML/RNNoise model)."
-            )
-        }
-    )
-
-    // Frequency / Pitch Shift control (SonicAudioProcessor)
-    VmValueSlider(
-        label = tr("تردد الصوت / النغمة (Pitch)", "Pitch / Frequency"),
-        value = draft.audioPitchSemitones,
-        valueRange = -12f..12f,
-        valueText = String.format(Locale.US, "%+.0f st", draft.audioPitchSemitones),
-        onValueChange = { onDraftChange(draft.copy(audioPitchSemitones = it)) }
-    )
-
-    // 5-Band Biquad EQ + Presets
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = tr("المعادل الصوتي (5-Band EQ)", "5-Band Equalizer"),
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold
-        )
-        if (!draft.audioEq.isNeutral) {
-            TextButton(onClick = { onDraftChange(draft.copy(audioEq = AudioEqSettings())) }) {
-                Text(tr("إعادة ضبط", "Reset"))
-            }
-        }
-    }
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
-        verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
-    ) {
-        EqPreset.entries.forEach { preset ->
-            val target = AudioEqSettings.fromPreset(preset)
-            VmChip(
-                label = preset.localizedLabel(isArabic),
-                selected = draft.audioEq == target,
-                onClick = { onDraftChange(draft.copy(audioEq = target)) }
-            )
-        }
-    }
-    val eq = draft.audioEq
-    VmValueSlider(
-        label = "60 Hz",
-        value = eq.band60Db,
-        valueRange = -12f..12f,
-        valueText = String.format(Locale.US, "%+.1f dB", eq.band60Db),
-        onValueChange = { onDraftChange(draft.copy(audioEq = eq.copy(band60Db = it))) }
-    )
-    VmValueSlider(
-        label = "230 Hz",
-        value = eq.lowGainDb,
-        valueRange = -12f..12f,
-        valueText = String.format(Locale.US, "%+.1f dB", eq.lowGainDb),
-        onValueChange = { onDraftChange(draft.copy(audioEq = eq.copy(lowGainDb = it))) }
-    )
-    VmValueSlider(
-        label = "910 Hz",
-        value = eq.midGainDb,
-        valueRange = -12f..12f,
-        valueText = String.format(Locale.US, "%+.1f dB", eq.midGainDb),
-        onValueChange = { onDraftChange(draft.copy(audioEq = eq.copy(midGainDb = it))) }
-    )
-    VmValueSlider(
-        label = "3.6 kHz",
-        value = eq.highGainDb,
-        valueRange = -12f..12f,
-        valueText = String.format(Locale.US, "%+.1f dB", eq.highGainDb),
-        onValueChange = { onDraftChange(draft.copy(audioEq = eq.copy(highGainDb = it))) }
-    )
-    VmValueSlider(
-        label = "14 kHz",
-        value = eq.band14kDb,
-        valueRange = -12f..12f,
-        valueText = String.format(Locale.US, "%+.1f dB", eq.band14kDb),
-        onValueChange = { onDraftChange(draft.copy(audioEq = eq.copy(band14kDb = it))) }
-    )
-
-    // Voice Changer FX
-    Text(tr("مغيّر الصوت", "Voice changer"), style = MaterialTheme.typography.titleSmall)
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
-        verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
-    ) {
-        VoiceEffect.entries.forEach { fx ->
-            VmChip(
-                label = fx.localizedLabel(isArabic),
-                selected = draft.voiceEffect == fx,
-                onClick = {
-                    val syncedTracks = if (draft.audioTracks.isNotEmpty()) {
-                        draft.audioTracks.map { if (it.isVoiceover) it.copy(voiceEffect = fx) else it }
-                    } else {
-                        draft.audioTracks
-                    }
-                    onDraftChange(draft.copy(voiceEffect = fx, audioTracks = syncedTracks))
-                }
-            )
-        }
-    }
-
-    // Master Fade-In / Fade-Out
-    VmValueSlider(
-        label = tr("تلاشي الدخول الرئيسي (Fade-In)", "Master fade-in"),
-        value = draft.audioFadeInSec.toFloat(),
-        valueRange = 0f..5f,
-        valueText = String.format(Locale.US, "%.1fs", draft.audioFadeInSec),
-        onValueChange = { onDraftChange(draft.copy(audioFadeInSec = it.toDouble())) }
-    )
-    VmValueSlider(
-        label = tr("تلاشي الخروج الرئيسي (Fade-Out)", "Master fade-out"),
-        value = draft.audioFadeOutSec.toFloat(),
-        valueRange = 0f..5f,
-        valueText = String.format(Locale.US, "%.1fs", draft.audioFadeOutSec),
-        onValueChange = { onDraftChange(draft.copy(audioFadeOutSec = it.toDouble())) }
-    )
-
-    VmAudioWaveform(height = 28.dp, color = if (isRecordingVoiceover) MaterialTheme.colorScheme.error else vmColors.accentTeal)
 }
