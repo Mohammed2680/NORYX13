@@ -108,6 +108,7 @@ fun EditorTimeline(
     onDeselectAll: () -> Unit = {},
     onStepMs: (Long) -> Unit = {},
     compactLandscape: Boolean = false,
+    showLandscapeRail: Boolean = true,
     showInlineTrim: Boolean = false,
     onToggleInlineTrim: () -> Unit = {},
     kineMasterMode: Boolean = false,
@@ -317,8 +318,8 @@ fun EditorTimeline(
                     .border(1.dp, containerBorder, containerShape),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Slim left control rail in Landscape KineMaster mode (↕, |<, >|)
-                if (kineMasterMode && compactLandscape) {
+                // Slim left control rail in Landscape KineMaster mode (↕, |<, >|) when docked inline
+                if (kineMasterMode && compactLandscape && showLandscapeRail) {
                     Column(
                         modifier = Modifier
                             .width(48.dp)

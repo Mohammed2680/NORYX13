@@ -29,7 +29,9 @@ enum class BlurMode {
 
 @Serializable
 enum class EditorEffect {
-    GLITCH, VHS, FILM_GRAIN, VIGNETTE, GLOW, SHAKE, ZOOM, RGB_SPLIT, PIXELATE, MIRROR, FADE
+    GLITCH, VHS, FILM_GRAIN, VIGNETTE, GLOW, SHAKE, ZOOM, RGB_SPLIT, PIXELATE, MIRROR, FADE,
+    BLUR, COLOR_INVERT, HORROR_SHAKE, RIPPLE, FISHEYE, SWING, SHARPEN, AUTO_HDR,
+    COLOR_ISOLATION, OUTLINE, LIGHT_FLASH, WAVE_WARP, SLICE, MIRROR_WARP, POP_OUT
 }
 
 @Serializable
@@ -118,7 +120,7 @@ enum class CaptionAnimation {
 
 @Serializable
 enum class SpeedRampPreset {
-    UNIFORM, MONTAGE, HERO_SLOWMO, BULLET, JUMP_CUT;
+    UNIFORM, CUSTOM, MONTAGE, HERO_SLOWMO, BULLET, JUMP_CUT, FLASH_IN, FLASH_OUT, RAMP_UP;
 
     /**
      * Normalized speed multiplier at normalized clip progress [0f..1f].
@@ -127,6 +129,12 @@ enum class SpeedRampPreset {
         val p = progress.coerceIn(0f, 1f)
         val ramp = when (this) {
             UNIFORM -> 1.0f
+            CUSTOM -> when {
+                p < 0.25f -> 1.15f
+                p < 0.5f -> 0.75f
+                p < 0.75f -> 1.55f
+                else -> 1.0f
+            }
             MONTAGE -> when {
                 p < 0.25f -> 1.8f
                 p < 0.55f -> 0.5f
@@ -149,16 +157,46 @@ enum class SpeedRampPreset {
                 p < 0.65f -> 1.0f
                 else -> 2.5f
             }
+            FLASH_IN -> when {
+                p < 0.25f -> 2.6f
+                p < 0.5f -> 1.6f
+                else -> 0.85f
+            }
+            FLASH_OUT -> when {
+                p < 0.5f -> 0.85f
+                p < 0.75f -> 1.6f
+                else -> 2.6f
+            }
+            RAMP_UP -> 0.6f + p * 1.8f
         }
-        return (ramp * baseSpeed).coerceIn(0.25f, 4.0f)
+        return (ramp * baseSpeed).coerceIn(0.125f, 4.0f)
     }
 
     fun averageFactor(): Float = when (this) {
         UNIFORM -> 1.0f
+        CUSTOM -> 1.11f
         MONTAGE -> 1.08f
         HERO_SLOWMO -> 0.86f
         BULLET -> 1.12f
         JUMP_CUT -> 1.68f
+        FLASH_IN -> 1.48f
+        FLASH_OUT -> 1.48f
+        RAMP_UP -> 1.5f
+    }
+
+    /**
+     * Normalized (x, y) control points for rendering the curve preview icon (y=1 fast, y=0 slow).
+     */
+    fun curvePoints(): List<Pair<Float, Float>> = when (this) {
+        UNIFORM -> listOf(0f to 0.5f, 1f to 0.5f)
+        CUSTOM -> listOf(0f to 0.5f, 0.25f to 0.7f, 0.5f to 0.3f, 0.75f to 0.8f, 1f to 0.45f)
+        MONTAGE -> listOf(0f to 0.5f, 0.22f to 0.8f, 0.45f to 0.22f, 0.72f to 0.8f, 1f to 0.35f)
+        HERO_SLOWMO -> listOf(0f to 0.75f, 0.28f to 0.2f, 0.72f to 0.2f, 1f to 0.75f)
+        BULLET -> listOf(0f to 0.25f, 0.3f to 0.82f, 0.7f to 0.82f, 1f to 0.25f)
+        JUMP_CUT -> listOf(0f to 0.8f, 0.25f to 0.25f, 0.5f to 0.85f, 0.75f to 0.25f, 1f to 0.8f)
+        FLASH_IN -> listOf(0f to 0.88f, 0.35f to 0.45f, 1f to 0.3f)
+        FLASH_OUT -> listOf(0f to 0.3f, 0.65f to 0.45f, 1f to 0.88f)
+        RAMP_UP -> listOf(0f to 0.22f, 0.5f to 0.52f, 1f to 0.86f)
     }
 }
 
@@ -281,6 +319,7 @@ data class AudioEqSettings(
 @Serializable
 data class ClipAudioSettings(
     val muted: Boolean = false,
+    val autoVolume: Boolean = false,
     val volume: Float = 1.0f,
     val fadeInSec: Float = 0f,
     val fadeOutSec: Float = 0f,
@@ -291,10 +330,12 @@ data class ClipAudioSettings(
     val reverbPreset: ReverbPreset = ReverbPreset.NORMAL,
     val voiceEffect: VoiceEffect = VoiceEffect.NONE
 ) {
-    val effectiveVolume: Float get() = if (muted) 0f else volume.coerceIn(0f, 2.0f)
+    val effectiveVolume: Float
+        get() = if (muted) 0f else (if (autoVolume) (volume * 1.18f) else volume).coerceIn(0f, 2.0f)
 
     val isDefault: Boolean
         get() = !muted &&
+            !autoVolume &&
             kotlin.math.abs(volume - 1.0f) < 0.01f &&
             fadeInSec <= 0.05f &&
             fadeOutSec <= 0.05f &&
@@ -305,7 +346,8 @@ data class ClipAudioSettings(
             voiceEffect == VoiceEffect.NONE
 
     fun hasActiveEffects(): Boolean =
-        noiseReductionMode != NoiseReductionMode.OFF ||
+        autoVolume ||
+            noiseReductionMode != NoiseReductionMode.OFF ||
             kotlin.math.abs(pitchSemitones) >= 0.05f ||
             !eq.isNeutral ||
             reverbPreset != ReverbPreset.NORMAL ||
@@ -378,20 +420,26 @@ data class EditorClip(
     val keyframes: List<Keyframe> = emptyList(),
     val chromaKey: ChromaKeySettings = ChromaKeySettings(),
     val blendMode: LayerBlendMode = LayerBlendMode.NORMAL,
-    val audioSettings: ClipAudioSettings = ClipAudioSettings()
+    val audioSettings: ClipAudioSettings = ClipAudioSettings(),
+    val keepPitch: Boolean = true,
+    val panZoomLinked: Boolean = true,
+    val endCropZoom: Float = 1.0f,
+    val endPanX: Float = 0.0f,
+    val endPanY: Float = 0.0f
 ) {
     val safeDurationMs: Long get() = durationMs.coerceAtLeast(1L)
     val safeTrimStartMs: Long get() = trimStartMs.coerceIn(0L, safeDurationMs - 1L)
     val safeTrimEndMs: Long get() = trimEndMs.coerceIn(safeTrimStartMs + 1L, safeDurationMs)
     val selectedDurationMs: Long get() = (safeTrimEndMs - safeTrimStartMs).coerceAtLeast(1L)
-    val safeSpeed: Double get() = speed.coerceIn(0.25, 4.0)
+    val safeSpeed: Double get() = speed.coerceIn(0.125, 4.0)
     val safeRotation: Int get() = ((rotationDegrees % 360) + 360) % 360
     val safeCropZoom: Float get() = cropZoom.coerceIn(1.0f, 3.0f)
+    val safeEndCropZoom: Float get() = endCropZoom.coerceIn(1.0f, 3.0f)
     val outputDurationMs: Long
         get() = if (isStillImage) {
             safeDurationMs
         } else {
-            val effective = (safeSpeed * speedRamp.averageFactor()).coerceIn(0.25, 4.0)
+            val effective = (safeSpeed * speedRamp.averageFactor()).coerceIn(0.125, 4.0)
             (selectedDurationMs / effective).roundToLong().coerceAtLeast(1L)
         }
 }

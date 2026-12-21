@@ -58,6 +58,7 @@ import com.videomix.android.data.OverlayRenderer
 import com.videomix.android.data.VideoFrameSampler
 import com.videomix.android.domain.AnimatedStickerType
 import com.videomix.android.domain.BrushStyle
+import com.videomix.android.domain.DrawingShape
 import com.videomix.android.domain.EditorEffect
 import com.videomix.android.domain.EditorLayer
 import com.videomix.android.domain.LayerBlendMode
@@ -91,6 +92,7 @@ fun EditorPreviewLayersOverlay(
     activeBrushSize: Float,
     activeBrushOpacity: Float,
     activeEraser: Boolean,
+    activeDrawingShape: DrawingShape = DrawingShape.FREEHAND,
     onSelectLayer: (String) -> Unit,
     onMoveLayer: (id: String, nextX: Float, nextY: Float) -> Unit,
     onCommitStroke: (LayerDrawingStroke) -> Unit,
@@ -126,7 +128,8 @@ fun EditorPreviewLayersOverlay(
                             colorHex = activeBrushColorHex,
                             sizeFraction = activeBrushSize,
                             opacity = activeBrushOpacity,
-                            brushStyle = activeBrushStyle,
+                            brushStyle = if (activeDrawingShape == DrawingShape.GLOW) BrushStyle.NEON else activeBrushStyle,
+                            shape = activeDrawingShape,
                             isEraser = activeEraser
                         )
                     } else null,
@@ -591,7 +594,7 @@ fun EditorPreviewLayersOverlay(
                     .fillMaxSize()
                     .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(VmRadius.xs))
                     .pointerInput(
-                        containerW, containerH, activeBrushStyle, activeBrushColorHex, activeBrushSize, activeBrushOpacity, activeEraser
+                        containerW, containerH, activeBrushStyle, activeBrushColorHex, activeBrushSize, activeBrushOpacity, activeEraser, activeDrawingShape
                     ) {
                         detectDragGestures(
                             onDragStart = { start ->
@@ -611,7 +614,8 @@ fun EditorPreviewLayersOverlay(
                                             colorHex = activeBrushColorHex,
                                             sizeFraction = activeBrushSize,
                                             opacity = activeBrushOpacity,
-                                            brushStyle = activeBrushStyle,
+                                            brushStyle = if (activeDrawingShape == DrawingShape.GLOW) BrushStyle.NEON else activeBrushStyle,
+                                            shape = activeDrawingShape,
                                             isEraser = activeEraser
                                         )
                                     )
@@ -707,47 +711,96 @@ private fun DrawingLayerPreview(
         val baseDim = min(size.width, size.height)
         for (s in all) {
             if (s.points.size < 2) continue
-            val path = Path().apply {
-                s.points.forEachIndexed { i, pt ->
-                    val px = pt.x * size.width
-                    val py = pt.y * size.height
-                    if (i == 0) moveTo(px, py) else lineTo(px, py)
-                }
-            }
             val w = (s.sizeFraction * baseDim).coerceAtLeast(3f)
             val strokeW = when (s.brushStyle) {
                 BrushStyle.MARKER -> w * 1.65f
                 BrushStyle.CALLIGRAPHY -> w * 1.35f
                 else -> w
             }
-            if (s.isEraser) {
-                drawPath(
-                    path = path,
-                    color = Color.Transparent,
-                    style = Stroke(width = strokeW * 1.2f, cap = StrokeCap.Round, join = StrokeJoin.Round),
-                    blendMode = BlendMode.Clear
+            val startPt = Offset(s.points.first().x * size.width, s.points.first().y * size.height)
+            val endPt = Offset(s.points.last().x * size.width, s.points.last().y * size.height)
+            val effectiveShape = if (s.isEraser) DrawingShape.FREEHAND else s.shape
+
+            val strokeColor = if (s.isEraser) Color.Transparent else {
+                Color(s.colorHex).copy(
+                    alpha = if (s.brushStyle == BrushStyle.MARKER) s.opacity * 0.55f else s.opacity
                 )
-            } else {
-                val baseColor = Color(s.colorHex)
-                if (s.brushStyle == BrushStyle.NEON) {
-                    drawPath(
-                        path = path,
-                        color = baseColor.copy(alpha = s.opacity * 0.35f),
-                        style = Stroke(width = strokeW * 2.1f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            }
+            val blend = if (s.isEraser) BlendMode.Clear else BlendMode.SrcOver
+            val cap = if (s.brushStyle == BrushStyle.CALLIGRAPHY) StrokeCap.Square else StrokeCap.Round
+            val strokeStyle = Stroke(width = if (s.isEraser) strokeW * 1.2f else strokeW, cap = cap, join = StrokeJoin.Round)
+
+            when (effectiveShape) {
+                DrawingShape.FREEHAND, DrawingShape.GLOW -> {
+                    val path = Path().apply {
+                        s.points.forEachIndexed { i, pt ->
+                            val px = pt.x * size.width
+                            val py = pt.y * size.height
+                            if (i == 0) moveTo(px, py) else lineTo(px, py)
+                        }
+                    }
+                    if (!s.isEraser && (s.brushStyle == BrushStyle.NEON || effectiveShape == DrawingShape.GLOW)) {
+                        drawPath(
+                            path = path,
+                            color = Color(s.colorHex).copy(alpha = s.opacity * 0.35f),
+                            style = Stroke(width = strokeW * 2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
+                    }
+                    drawPath(path = path, color = strokeColor, style = strokeStyle, blendMode = blend)
+                }
+                DrawingShape.LINE -> {
+                    drawLine(color = strokeColor, start = startPt, end = endPt, strokeWidth = strokeW, cap = cap)
+                }
+                DrawingShape.ARROW -> {
+                    drawLine(color = strokeColor, start = startPt, end = endPt, strokeWidth = strokeW, cap = cap)
+                    drawArrowHeadCompose(endPt, startPt, strokeW, strokeColor)
+                }
+                DrawingShape.DOUBLE_ARROW -> {
+                    drawLine(color = strokeColor, start = startPt, end = endPt, strokeWidth = strokeW, cap = cap)
+                    drawArrowHeadCompose(endPt, startPt, strokeW, strokeColor)
+                    drawArrowHeadCompose(startPt, endPt, strokeW, strokeColor)
+                }
+                DrawingShape.CROSS -> {
+                    val left = min(startPt.x, endPt.x)
+                    val right = kotlin.math.max(startPt.x, endPt.x)
+                    val top = min(startPt.y, endPt.y)
+                    val bottom = kotlin.math.max(startPt.y, endPt.y)
+                    drawLine(strokeColor, Offset(left, top), Offset(right, bottom), strokeW, cap)
+                    drawLine(strokeColor, Offset(right, top), Offset(left, bottom), strokeW, cap)
+                }
+                DrawingShape.RECTANGLE -> {
+                    val left = min(startPt.x, endPt.x)
+                    val top = min(startPt.y, endPt.y)
+                    val rectW = kotlin.math.abs(endPt.x - startPt.x)
+                    val rectH = kotlin.math.abs(endPt.y - startPt.y)
+                    drawRect(
+                        color = strokeColor,
+                        topLeft = Offset(left, top),
+                        size = androidx.compose.ui.geometry.Size(rectW, rectH),
+                        style = Stroke(width = strokeW, join = StrokeJoin.Round)
                     )
                 }
-                drawPath(
-                    path = path,
-                    color = baseColor.copy(
-                        alpha = if (s.brushStyle == BrushStyle.MARKER) s.opacity * 0.55f else s.opacity
-                    ),
-                    style = Stroke(
-                        width = strokeW,
-                        cap = if (s.brushStyle == BrushStyle.CALLIGRAPHY) StrokeCap.Square else StrokeCap.Round,
-                        join = StrokeJoin.Round
-                    )
-                )
             }
         }
     }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawArrowHeadCompose(
+    tip: Offset,
+    tail: Offset,
+    strokeW: Float,
+    color: Color
+) {
+    val angle = kotlin.math.atan2((tip.y - tail.y).toDouble(), (tip.x - tail.x).toDouble())
+    val headLen = (strokeW * 3.8f).coerceAtLeast(18f)
+    val wing1 = Offset(
+        (tip.x - headLen * kotlin.math.cos(angle - 0.5)).toFloat(),
+        (tip.y - headLen * kotlin.math.sin(angle - 0.5)).toFloat()
+    )
+    val wing2 = Offset(
+        (tip.x - headLen * kotlin.math.cos(angle + 0.5)).toFloat(),
+        (tip.y - headLen * kotlin.math.sin(angle + 0.5)).toFloat()
+    )
+    drawLine(color = color, start = tip, end = wing1, strokeWidth = strokeW, cap = StrokeCap.Round)
+    drawLine(color = color, start = tip, end = wing2, strokeWidth = strokeW, cap = StrokeCap.Round)
 }

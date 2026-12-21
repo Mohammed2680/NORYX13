@@ -120,11 +120,15 @@ fun CaptionAnimation.localizedLabel(isArabic: Boolean): String = when (this) {
 }
 
 fun SpeedRampPreset.localizedLabel(isArabic: Boolean): String = when (this) {
-    SpeedRampPreset.UNIFORM -> trSync(isArabic, "ثابت", "Uniform")
+    SpeedRampPreset.UNIFORM -> trSync(isArabic, "بدون", "None")
+    SpeedRampPreset.CUSTOM -> trSync(isArabic, "مخصص", "Custom")
     SpeedRampPreset.MONTAGE -> trSync(isArabic, "مونتاج", "Montage")
-    SpeedRampPreset.HERO_SLOWMO -> trSync(isArabic, "بطيء بطولي", "Hero Slow-Mo")
+    SpeedRampPreset.HERO_SLOWMO -> trSync(isArabic, "بطل", "Hero")
     SpeedRampPreset.BULLET -> trSync(isArabic, "رصاصة", "Bullet")
-    SpeedRampPreset.JUMP_CUT -> trSync(isArabic, "سريع متصاعد", "Jump Cut")
+    SpeedRampPreset.JUMP_CUT -> trSync(isArabic, "قطع القفز", "Jump Cut")
+    SpeedRampPreset.FLASH_IN -> trSync(isArabic, "فلاش للداخل", "Flash In")
+    SpeedRampPreset.FLASH_OUT -> trSync(isArabic, "فلاش للخارج", "Flash Out")
+    SpeedRampPreset.RAMP_UP -> trSync(isArabic, "تصاعد", "Ramp Up")
 }
 
 fun CanvasRatio.localizedLabel(isArabic: Boolean): String = when (this) {
@@ -240,12 +244,27 @@ fun EditorEffect.localizedLabel(isArabic: Boolean): String = when (this) {
     EditorEffect.FILM_GRAIN -> trSync(isArabic, "تحبب الفيلم", "Film grain")
     EditorEffect.VIGNETTE -> trSync(isArabic, "تظليل الأطراف", "Vignette")
     EditorEffect.GLOW -> trSync(isArabic, "توهج", "Glow")
-    EditorEffect.SHAKE -> trSync(isArabic, "اهتزاز", "Shake")
+    EditorEffect.SHAKE -> trSync(isArabic, "هز", "Shake")
     EditorEffect.ZOOM -> trSync(isArabic, "تكبير", "Zoom")
-    EditorEffect.RGB_SPLIT -> "RGB Split"
-    EditorEffect.PIXELATE -> trSync(isArabic, "بكسلة", "Pixelate")
-    EditorEffect.MIRROR -> trSync(isArabic, "انعكاس", "Mirror")
+    EditorEffect.RGB_SPLIT -> trSync(isArabic, "تحطم رقمي", "RGB Split")
+    EditorEffect.PIXELATE -> trSync(isArabic, "فسيفساء", "Mosaic")
+    EditorEffect.MIRROR -> trSync(isArabic, "المرايا الزاوية", "Mirror")
     EditorEffect.FADE -> trSync(isArabic, "تلاشي", "Fade")
+    EditorEffect.BLUR -> trSync(isArabic, "التمويه الضبابي", "Gaussian Blur")
+    EditorEffect.COLOR_INVERT -> trSync(isArabic, "انعكاس اللون", "Color Invert")
+    EditorEffect.HORROR_SHAKE -> trSync(isArabic, "اهتزاز الرعب", "Horror Shake")
+    EditorEffect.RIPPLE -> trSync(isArabic, "تموج", "Ripple")
+    EditorEffect.FISHEYE -> trSync(isArabic, "عدسة عين السمكة", "Fisheye")
+    EditorEffect.SWING -> trSync(isArabic, "تأرجح", "Swing")
+    EditorEffect.SHARPEN -> trSync(isArabic, "حد", "Sharpen")
+    EditorEffect.AUTO_HDR -> trSync(isArabic, "تلقائي HDR", "Auto HDR")
+    EditorEffect.COLOR_ISOLATION -> trSync(isArabic, "عزل اللون", "Color Isolation")
+    EditorEffect.OUTLINE -> trSync(isArabic, "الرسوم الخارجية", "Outline")
+    EditorEffect.LIGHT_FLASH -> trSync(isArabic, "وميض الأضواء", "Light Flash")
+    EditorEffect.WAVE_WARP -> trSync(isArabic, "موجة الاعوجاج 2.0", "Wave Warp 2.0")
+    EditorEffect.SLICE -> trSync(isArabic, "شريحة", "Slice")
+    EditorEffect.MIRROR_WARP -> trSync(isArabic, "مرآة الاعوجاج", "Mirror Warp")
+    EditorEffect.POP_OUT -> trSync(isArabic, "انبثاق", "Pop Out")
 }
 
 fun BlurMode.localizedLabel(isArabic: Boolean): String = when (this) {
@@ -325,6 +344,16 @@ fun com.videomix.android.domain.BrushStyle.localizedLabel(isArabic: Boolean): St
     com.videomix.android.domain.BrushStyle.MARKER -> trSync(isArabic, "ماركر", "Marker")
     com.videomix.android.domain.BrushStyle.NEON -> trSync(isArabic, "نيون", "Neon")
     com.videomix.android.domain.BrushStyle.CALLIGRAPHY -> trSync(isArabic, "خط عربي", "Calligraphy")
+}
+
+fun com.videomix.android.domain.DrawingShape.localizedLabel(isArabic: Boolean): String = when (this) {
+    com.videomix.android.domain.DrawingShape.FREEHAND -> trSync(isArabic, "رسم حر", "Freehand")
+    com.videomix.android.domain.DrawingShape.GLOW -> trSync(isArabic, "قلم متوهج", "Glow Brush")
+    com.videomix.android.domain.DrawingShape.LINE -> trSync(isArabic, "خط", "Line")
+    com.videomix.android.domain.DrawingShape.ARROW -> trSync(isArabic, "سهم", "Arrow")
+    com.videomix.android.domain.DrawingShape.DOUBLE_ARROW -> trSync(isArabic, "سهم مزدوج", "Double Arrow")
+    com.videomix.android.domain.DrawingShape.CROSS -> trSync(isArabic, "علامة ×", "Cross")
+    com.videomix.android.domain.DrawingShape.RECTANGLE -> trSync(isArabic, "مربع", "Rectangle")
 }
 
 fun com.videomix.android.domain.LayerBlendMode.localizedLabel(isArabic: Boolean): String = when (this) {

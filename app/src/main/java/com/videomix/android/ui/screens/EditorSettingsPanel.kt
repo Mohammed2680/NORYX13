@@ -58,8 +58,12 @@ import com.videomix.android.ui.screens.editor.AudioPanelContent
 import com.videomix.android.ui.screens.editor.BackgroundPanelContent
 import com.videomix.android.ui.screens.editor.ChromaKeyPanelContent
 import com.videomix.android.ui.screens.editor.DrawingPanelContent
+import com.videomix.android.ui.screens.editor.EditorEffectsBrowser
 import com.videomix.android.ui.screens.editor.KeyframesPanelContent
 import com.videomix.android.ui.screens.editor.OverlaysPanelContent
+import com.videomix.android.ui.screens.editor.PanZoomPanelContent
+import com.videomix.android.ui.screens.editor.SpeedControlSection
+import com.videomix.android.ui.screens.editor.SpeedCurveGridSection
 import com.videomix.android.ui.screens.editor.StickersPanelContent
 import com.videomix.android.ui.screens.editor.TextAndSubtitlesPanelContent
 import com.videomix.android.ui.screens.editor.TransformPanelContent
@@ -133,7 +137,11 @@ fun EditorSettingsPanel(
     onAddDrawingLayer: () -> Unit = {},
     onAddVideoLayer: () -> Unit = {},
     onSelectVideoTarget: () -> Unit = {},
-    onOpenChromaForLayer: () -> Unit = {}
+    onOpenChromaForLayer: () -> Unit = {},
+    activeDrawingShape: com.videomix.android.domain.DrawingShape = com.videomix.android.domain.DrawingShape.FREEHAND,
+    onChangeDrawingShape: (com.videomix.android.domain.DrawingShape) -> Unit = {},
+    favoriteEffects: Set<String> = emptySet(),
+    onToggleFavoriteEffect: (EditorEffect) -> Unit = {}
 ) {
     val isArabic = LocalIsArabic.current
 
@@ -205,67 +213,29 @@ fun EditorSettingsPanel(
                         }
 
                         val clip = draft.selectedClip
-                        if (clip != null && !clip.isStillImage) {
-                            VmValueSlider(
-                                label = tr("سرعة التشغيل", "Playback Speed"),
-                                value = clip.safeSpeed.toFloat(),
-                                valueRange = 0.25f..4.0f,
-                                valueText = String.format(Locale.US, "%.2f×", clip.safeSpeed),
-                                onValueChange = { v ->
-                                    val updated = draft.clips.toMutableList()
-                                    val idx = draft.selectedClipIndex.coerceIn(0, updated.lastIndex)
-                                    updated[idx] = clip.copy(speed = v.toDouble())
-                                    onDraftChange(draft.copy(clips = updated))
-                                }
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
-                                verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
-                            ) {
-                                listOf(0.25, 0.5, 1.0, 1.5, 2.0, 4.0).forEach { sp ->
-                                    VmChip(
-                                        label = "${sp}×",
-                                        selected = abs(clip.safeSpeed - sp) < 0.03,
-                                        onClick = {
-                                            val updated = draft.clips.toMutableList()
-                                            val idx = draft.selectedClipIndex.coerceIn(0, updated.lastIndex)
-                                            updated[idx] = clip.copy(speed = sp)
-                                            onDraftChange(draft.copy(clips = updated))
-                                        }
-                                    )
-                                }
+                        if (clip != null) {
+                            val updateClip: (com.videomix.android.domain.EditorClip) -> Unit = { nextClip ->
+                                val updated = draft.clips.toMutableList()
+                                val idx = draft.selectedClipIndex.coerceIn(0, updated.lastIndex)
+                                updated[idx] = nextClip
+                                onDraftChange(draft.copy(clips = updated))
                             }
-                            Text(tr("منحنى السرعة (Speed Ramp)", "Speed Ramping"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
-                                verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
-                            ) {
-                                SpeedRampPreset.entries.forEach { preset ->
-                                    VmChip(
-                                        label = preset.localizedLabel(isArabic),
-                                        selected = clip.speedRamp == preset,
-                                        onClick = {
-                                            val updated = draft.clips.toMutableList()
-                                            val idx = draft.selectedClipIndex.coerceIn(0, updated.lastIndex)
-                                            updated[idx] = clip.copy(speedRamp = preset)
-                                            onDraftChange(draft.copy(clips = updated))
-                                        }
-                                    )
-                                }
+                            if (!clip.isStillImage) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                SpeedControlSection(clip = clip, onUpdateClip = updateClip)
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                SpeedCurveGridSection(clip = clip, onUpdateClip = updateClip)
+                            } else {
+                                VmValueSlider(
+                                    label = tr("مدة الصورة", "Image Duration"),
+                                    value = (clip.safeDurationMs / 1000f).coerceIn(0.5f, 15f),
+                                    valueRange = 0.5f..15f,
+                                    valueText = String.format(Locale.US, "%.1fs", clip.safeDurationMs / 1000f),
+                                    onValueChange = { sec -> updateClip(clip.copy(durationMs = (sec * 1000f).toLong())) }
+                                )
                             }
-                        } else if (clip != null && clip.isStillImage) {
-                            VmValueSlider(
-                                label = tr("مدة الصورة", "Image Duration"),
-                                value = (clip.safeDurationMs / 1000f).coerceIn(0.5f, 15f),
-                                valueRange = 0.5f..15f,
-                                valueText = String.format(Locale.US, "%.1fs", clip.safeDurationMs / 1000f),
-                                onValueChange = { sec ->
-                                    val updated = draft.clips.toMutableList()
-                                    val idx = draft.selectedClipIndex.coerceIn(0, updated.lastIndex)
-                                    updated[idx] = clip.copy(durationMs = (sec * 1000f).toLong())
-                                    onDraftChange(draft.copy(clips = updated))
-                                }
-                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            PanZoomPanelContent(clip = clip, onUpdateClip = updateClip)
                         }
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -396,7 +366,9 @@ fun EditorSettingsPanel(
                             onUndoStroke = onUndoStroke,
                             onRedoStroke = onRedoStroke,
                             onClearStrokes = onClearStrokes,
-                            onUpdateLayer = onUpdateLayer
+                            onUpdateLayer = onUpdateLayer,
+                            activeDrawingShape = activeDrawingShape,
+                            onChangeDrawingShape = onChangeDrawingShape
                         )
                     }
 
@@ -488,32 +460,12 @@ fun EditorSettingsPanel(
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                        Text(tr("التأثيرات البصرية والحركية", "Visual & Motion Effects"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
-                            verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
-                        ) {
-                            EditorEffect.entries.forEach { effect ->
-                                val active = draft.effects.contains(effect)
-                                VmChip(
-                                    label = effect.localizedLabel(isArabic),
-                                    selected = active,
-                                    onClick = {
-                                        val next = draft.effects.toMutableSet()
-                                        if (active) next.remove(effect) else next.add(effect)
-                                        onDraftChange(draft.copy(effects = next))
-                                    }
-                                )
-                            }
-                        }
-                        if (draft.effects.isNotEmpty()) {
-                            VmValueSlider(
-                                label = tr("شدة التأثير", "Effect Intensity"),
-                                value = draft.effectIntensity.toFloat(),
-                                valueRange = 0f..1f,
-                                onValueChange = { onDraftChange(draft.copy(effectIntensity = it.toDouble())) }
-                            )
-                        }
+                        EditorEffectsBrowser(
+                            draft = draft,
+                            favoriteEffects = favoriteEffects,
+                            onToggleFavorite = onToggleFavoriteEffect,
+                            onDraftChange = onDraftChange
+                        )
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 

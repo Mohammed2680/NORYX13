@@ -80,6 +80,11 @@ enum class BrushStyle {
 }
 
 @Serializable
+enum class DrawingShape {
+    FREEHAND, GLOW, LINE, ARROW, DOUBLE_ARROW, CROSS, RECTANGLE
+}
+
+@Serializable
 data class LayerStrokePoint(
     val x: Float,
     val y: Float
@@ -92,6 +97,7 @@ data class LayerDrawingStroke(
     val sizeFraction: Float = 0.012f,
     val opacity: Float = 1.0f,
     val brushStyle: BrushStyle = BrushStyle.PEN,
+    val shape: DrawingShape = DrawingShape.FREEHAND,
     val isEraser: Boolean = false
 )
 

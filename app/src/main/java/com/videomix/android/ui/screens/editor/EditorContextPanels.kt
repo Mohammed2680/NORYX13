@@ -28,9 +28,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.videomix.android.data.AnimatedStickerStore
 import com.videomix.android.domain.AnimatedStickerType
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import com.videomix.android.domain.BlurMode
 import com.videomix.android.domain.BrushStyle
 import com.videomix.android.domain.CanvasRatio
+import com.videomix.android.domain.DrawingShape
 import com.videomix.android.domain.EditorDraft
 import com.videomix.android.domain.EditorLayer
 import com.videomix.android.domain.EditorTransition
@@ -40,6 +54,7 @@ import com.videomix.android.ui.designsystem.VmButton
 import com.videomix.android.ui.designsystem.VmButtonVariant
 import com.videomix.android.ui.designsystem.VmChip
 import com.videomix.android.ui.designsystem.VmIcons
+import com.videomix.android.ui.designsystem.VmRadius
 import com.videomix.android.ui.designsystem.VmSpacing
 import com.videomix.android.ui.designsystem.VmStatusBanner
 import com.videomix.android.ui.designsystem.VmStatusTone
@@ -208,9 +223,12 @@ fun DrawingPanelContent(
     onUndoStroke: () -> Unit,
     onRedoStroke: () -> Unit,
     onClearStrokes: () -> Unit,
-    onUpdateLayer: (EditorLayer) -> Unit
+    onUpdateLayer: (EditorLayer) -> Unit,
+    activeDrawingShape: DrawingShape = DrawingShape.FREEHAND,
+    onChangeDrawingShape: (DrawingShape) -> Unit = {}
 ) {
     val isArabic = LocalIsArabic.current
+    val accentCoral = com.videomix.android.ui.theme.VideoMixTheme.colors.accentRose
     val drawingLayer = draft.selectedLayer?.takeIf { it.type == LayerType.DRAWING }
         ?: draft.layers.lastOrNull { it.type == LayerType.DRAWING }
 
@@ -232,6 +250,30 @@ fun DrawingPanelContent(
             return@Column
         }
 
+        // Header matching screenshot 225246: title + Eraser icon button
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = tr("تحرير", "Edit"),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                onClick = { onChangeEraser(!activeEraser) },
+                modifier = Modifier.testTag("drawing_eraser_button")
+            ) {
+                Icon(
+                    imageVector = VmIcons.Eraser,
+                    contentDescription = tr("ممحاة", "Eraser"),
+                    tint = if (activeEraser) accentCoral else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+
         VmButton(
             label = if (drawingModeActive) tr("إنهاء الرسم على الفيديو", "Done Drawing")
             else tr("تفعيل الرسم على المعاينة", "Draw on Preview"),
@@ -241,6 +283,128 @@ fun DrawingPanelContent(
                 .fillMaxWidth()
                 .testTag("drawing_panel_toggle")
         )
+
+        // Screenshot 225246 Horizontal shape tool bar + color swatch square
+        val activeColor = Color(activeBrushColorHex)
+        val iconColor = MaterialTheme.colorScheme.onSurface
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items(DrawingShape.entries) { shape ->
+                val isSelected = !activeEraser && activeDrawingShape == shape
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(VmRadius.sm))
+                        .background(
+                            if (isSelected) accentCoral.copy(alpha = 0.2f) else Color.Transparent
+                        )
+                        .clickable {
+                            onChangeEraser(false)
+                            onChangeDrawingShape(shape)
+                            if (shape == DrawingShape.GLOW) {
+                                onChangeBrushStyle(BrushStyle.NEON)
+                            } else if (activeBrushStyle == BrushStyle.NEON) {
+                                onChangeBrushStyle(BrushStyle.PEN)
+                            }
+                        }
+                        .testTag("drawing_shape_${shape.name.lowercase(Locale.US)}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.size(24.dp)) {
+                        val c = if (isSelected) activeColor else iconColor
+                        val w = size.width
+                        val h = size.height
+                        when (shape) {
+                            DrawingShape.FREEHAND -> {
+                                drawCircle(color = c, radius = w * 0.34f)
+                            }
+                            DrawingShape.GLOW -> {
+                                drawCircle(color = c.copy(alpha = 0.35f), radius = w * 0.44f)
+                                drawCircle(color = Color.White, radius = w * 0.24f)
+                            }
+                            DrawingShape.LINE -> {
+                                drawLine(c, Offset(w * 0.16f, h * 0.84f), Offset(w * 0.84f, h * 0.16f), 4f, StrokeCap.Round)
+                            }
+                            DrawingShape.ARROW -> {
+                                drawLine(c, Offset(w * 0.16f, h * 0.84f), Offset(w * 0.82f, h * 0.18f), 4f, StrokeCap.Round)
+                                drawLine(c, Offset(w * 0.48f, h * 0.18f), Offset(w * 0.82f, h * 0.18f), 4f, StrokeCap.Round)
+                                drawLine(c, Offset(w * 0.82f, h * 0.52f), Offset(w * 0.82f, h * 0.18f), 4f, StrokeCap.Round)
+                            }
+                            DrawingShape.DOUBLE_ARROW -> {
+                                drawLine(c, Offset(w * 0.18f, h * 0.82f), Offset(w * 0.82f, h * 0.18f), 4f, StrokeCap.Round)
+                                drawLine(c, Offset(w * 0.5f, h * 0.18f), Offset(w * 0.82f, h * 0.18f), 4f, StrokeCap.Round)
+                                drawLine(c, Offset(w * 0.82f, h * 0.5f), Offset(w * 0.82f, h * 0.18f), 4f, StrokeCap.Round)
+                                drawLine(c, Offset(w * 0.18f, h * 0.5f), Offset(w * 0.18f, h * 0.82f), 4f, StrokeCap.Round)
+                                drawLine(c, Offset(w * 0.5f, h * 0.82f), Offset(w * 0.18f, h * 0.82f), 4f, StrokeCap.Round)
+                            }
+                            DrawingShape.CROSS -> {
+                                drawLine(c, Offset(w * 0.2f, h * 0.2f), Offset(w * 0.8f, h * 0.8f), 4f, StrokeCap.Round)
+                                drawLine(c, Offset(w * 0.8f, h * 0.2f), Offset(w * 0.2f, h * 0.8f), 4f, StrokeCap.Round)
+                            }
+                            DrawingShape.RECTANGLE -> {
+                                drawRect(color = c, topLeft = Offset(w * 0.16f, h * 0.16f), size = Size(w * 0.68f, h * 0.68f))
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                Spacer(Modifier.width(4.dp))
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(activeColor)
+                        .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(4.dp))
+                )
+            }
+        }
+
+        // Screenshot 225246 Visual Size Dots row (`الحجم`) with 8 graduated circles
+        val sizePresets = listOf(0.042f, 0.032f, 0.024f, 0.018f, 0.013f, 0.009f, 0.006f, 0.004f)
+        Text(
+            text = tr("الحجم", "Size"),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold
+        )
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items(sizePresets) { sz ->
+                val isSelected = kotlin.math.abs(activeBrushSize - sz) < 0.002f
+                val dotDp = (6f + (sz / 0.042f) * 20f).dp
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(if (isSelected) accentCoral.copy(alpha = 0.18f) else Color.Transparent)
+                        .clickable { onChangeBrushSize(sz) }
+                        .testTag("drawing_size_${(sz * 1000).toInt()}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(dotDp)
+                            .clip(CircleShape)
+                            .background(if (isSelected && !activeEraser) activeColor else Color.White)
+                            .border(
+                                width = if (isSelected) 1.5.dp else 0.dp,
+                                color = if (isSelected) accentCoral else Color.Transparent,
+                                shape = CircleShape
+                            )
+                    )
+                }
+            }
+        }
+
+        if (!activeEraser) {
+            ColorSwatchRow(selectedHex = activeBrushColorHex, onSelect = onChangeBrushColor)
+        }
 
         LazyRow(horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)) {
             items(BrushStyle.entries) { style ->
@@ -253,23 +417,8 @@ fun DrawingPanelContent(
                     }
                 )
             }
-            item {
-                VmChip(
-                    label = tr("ممحاة", "Eraser"),
-                    selected = activeEraser,
-                    icon = VmIcons.Eraser,
-                    onClick = { onChangeEraser(!activeEraser) }
-                )
-            }
         }
 
-        VmValueSlider(
-            label = tr("حجم الفرشاة", "Brush Size"),
-            value = activeBrushSize,
-            valueText = "${(activeBrushSize * 1000).toInt()}",
-            valueRange = 0.004f..0.045f,
-            onValueChange = onChangeBrushSize
-        )
         VmValueSlider(
             label = tr("شفافية الفرشاة", "Brush Opacity"),
             value = activeBrushOpacity,
@@ -277,9 +426,6 @@ fun DrawingPanelContent(
             valueRange = 0.15f..1.0f,
             onValueChange = onChangeBrushOpacity
         )
-        if (!activeEraser) {
-            ColorSwatchRow(selectedHex = activeBrushColorHex, onSelect = onChangeBrushColor)
-        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)

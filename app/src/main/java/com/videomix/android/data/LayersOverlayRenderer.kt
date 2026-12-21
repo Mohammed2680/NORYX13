@@ -633,12 +633,6 @@ object LayersOverlayRenderer {
         val baseDim = min(w, h).toFloat()
         for (stroke in layer.strokes) {
             if (stroke.points.size < 2) continue
-            val path = Path()
-            stroke.points.forEachIndexed { idx, pt ->
-                val px = pt.x * w
-                val py = pt.y * h
-                if (idx == 0) path.moveTo(px, py) else path.lineTo(px, py)
-            }
             val strokeW = (stroke.sizeFraction * baseDim).coerceAtLeast(3f)
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
@@ -657,14 +651,77 @@ object LayersOverlayRenderer {
                         else -> stroke.opacity * alphaFactor
                     }
                     color = applyAlpha(stroke.colorHex.toInt(), strokeAlpha)
-                    if (stroke.brushStyle == BrushStyle.NEON) {
+                    if (stroke.brushStyle == BrushStyle.NEON || stroke.shape == com.videomix.android.domain.DrawingShape.GLOW) {
                         maskFilter = BlurMaskFilter(strokeW * 0.9f, BlurMaskFilter.Blur.SOLID)
                     }
                 }
             }
-            canvas.drawPath(path, paint)
+            val startX = stroke.points.first().x * w
+            val startY = stroke.points.first().y * h
+            val endX = stroke.points.last().x * w
+            val endY = stroke.points.last().y * h
+            val shape = if (stroke.isEraser) com.videomix.android.domain.DrawingShape.FREEHAND else stroke.shape
+
+            when (shape) {
+                com.videomix.android.domain.DrawingShape.FREEHAND,
+                com.videomix.android.domain.DrawingShape.GLOW -> {
+                    val path = Path()
+                    stroke.points.forEachIndexed { idx, pt ->
+                        val px = pt.x * w
+                        val py = pt.y * h
+                        if (idx == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                    }
+                    canvas.drawPath(path, paint)
+                }
+                com.videomix.android.domain.DrawingShape.LINE -> {
+                    canvas.drawLine(startX, startY, endX, endY, paint)
+                }
+                com.videomix.android.domain.DrawingShape.ARROW -> {
+                    canvas.drawLine(startX, startY, endX, endY, paint)
+                    drawArrowHeadCanvas(canvas, endX, endY, startX, startY, strokeW, paint)
+                }
+                com.videomix.android.domain.DrawingShape.DOUBLE_ARROW -> {
+                    canvas.drawLine(startX, startY, endX, endY, paint)
+                    drawArrowHeadCanvas(canvas, endX, endY, startX, startY, strokeW, paint)
+                    drawArrowHeadCanvas(canvas, startX, startY, endX, endY, strokeW, paint)
+                }
+                com.videomix.android.domain.DrawingShape.CROSS -> {
+                    val left = min(startX, endX)
+                    val right = kotlin.math.max(startX, endX)
+                    val top = min(startY, endY)
+                    val bottom = kotlin.math.max(startY, endY)
+                    canvas.drawLine(left, top, right, bottom, paint)
+                    canvas.drawLine(right, top, left, bottom, paint)
+                }
+                com.videomix.android.domain.DrawingShape.RECTANGLE -> {
+                    val left = min(startX, endX)
+                    val right = kotlin.math.max(startX, endX)
+                    val top = min(startY, endY)
+                    val bottom = kotlin.math.max(startY, endY)
+                    canvas.drawRect(left, top, right, bottom, paint)
+                }
+            }
         }
         canvas.restoreToCount(saveCount)
+    }
+
+    private fun drawArrowHeadCanvas(
+        canvas: Canvas,
+        tipX: Float,
+        tipY: Float,
+        tailX: Float,
+        tailY: Float,
+        strokeW: Float,
+        paint: Paint
+    ) {
+        val angle = kotlin.math.atan2((tipY - tailY).toDouble(), (tipX - tailX).toDouble())
+        val headLen = (strokeW * 3.8f).coerceAtLeast(18f)
+        val w1x = (tipX - headLen * kotlin.math.cos(angle - 0.5)).toFloat()
+        val w1y = (tipY - headLen * kotlin.math.sin(angle - 0.5)).toFloat()
+        val w2x = (tipX - headLen * kotlin.math.cos(angle + 0.5)).toFloat()
+        val w2y = (tipY - headLen * kotlin.math.sin(angle + 0.5)).toFloat()
+        canvas.drawLine(tipX, tipY, w1x, w1y, paint)
+        canvas.drawLine(tipX, tipY, w2x, w2y, paint)
     }
 
     private fun applyAlpha(color: Int, factor: Float): Int {

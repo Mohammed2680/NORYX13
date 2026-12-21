@@ -1,6 +1,7 @@
 package com.videomix.android.ui.screens.editor
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -137,27 +139,84 @@ fun SelectedClipAudioPanelContent(
             return@Column
         }
 
-        // 1. Original Clip Audio Controls
-        VmSwitchRow(
-            title = tr("كتم صوت هذا المقطع", "Mute this clip"),
-            subtitle = tr(
-                "يطبق على الصوت الأصلي لهذا المقطع فقط دون التأثير على المقاطع الأخرى.",
-                "Applies to this clip's original audio only without affecting other clips."
-            ),
-            checked = audio.muted,
-            onCheckedChange = { onUpdateAudioSettings(audio.copy(muted = it)) },
-            modifier = Modifier.testTag("clip_audio_mute_switch")
-        )
+        // 1. Original Clip Audio Controls (matching screenshot 225254: Auto Volume switch + mute circle + 0-200% slider)
+        val accentCoral = vmColors.accentRose
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable { onUpdateAudioSettings(audio.copy(autoVolume = !audio.autoVolume)) }
+                .padding(horizontal = VmSpacing.xxs),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = tr("مستوى الصوت التلقائي", "Auto Volume"),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            androidx.compose.material3.Switch(
+                checked = audio.autoVolume,
+                onCheckedChange = { onUpdateAudioSettings(audio.copy(autoVolume = it)) },
+                colors = androidx.compose.material3.SwitchDefaults.colors(
+                    checkedTrackColor = accentCoral,
+                    checkedThumbColor = androidx.compose.ui.graphics.Color.White
+                ),
+                modifier = Modifier.testTag("clip_audio_auto_volume_switch")
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+        ) {
+            androidx.compose.material3.IconButton(
+                onClick = { onUpdateAudioSettings(audio.copy(muted = !audio.muted)) },
+                modifier = Modifier.testTag("clip_audio_mute_switch")
+            ) {
+                Surface(
+                    shape = androidx.compose.foundation.shape.CircleShape,
+                    color = if (audio.muted) accentCoral.copy(alpha = 0.22f)
+                    else MaterialTheme.colorScheme.surfaceContainerHighest,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (audio.muted) VmIcons.VolumeOff else VmIcons.VolumeOn,
+                            contentDescription = tr("كتم صوت هذا المقطع", "Mute this clip"),
+                            tint = if (audio.muted) accentCoral else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+            androidx.compose.material3.Slider(
+                value = if (audio.muted) 0f else audio.volume,
+                onValueChange = { next ->
+                    onUpdateAudioSettings(audio.copy(volume = next, muted = next <= 0.005f))
+                },
+                valueRange = 0f..2.0f,
+                colors = androidx.compose.material3.SliderDefaults.colors(
+                    thumbColor = androidx.compose.ui.graphics.Color.White,
+                    activeTrackColor = androidx.compose.ui.graphics.Color.White,
+                    inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("clip_audio_volume_slider")
+            )
+            Text(
+                text = if (audio.muted) "0%" else "${(audio.volume * 100).toInt()}%",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = if (audio.muted) accentCoral else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.width(46.dp)
+            )
+        }
 
         if (!audio.muted) {
-            VmValueSlider(
-                label = tr("مستوى صوت المقطع", "Clip volume"),
-                value = audio.volume,
-                valueRange = 0f..2.0f,
-                valueText = "${(audio.volume * 100).toInt()}%",
-                onValueChange = { onUpdateAudioSettings(audio.copy(volume = it)) },
-                modifier = Modifier.testTag("clip_audio_volume_slider")
-            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(VmSpacing.sm)

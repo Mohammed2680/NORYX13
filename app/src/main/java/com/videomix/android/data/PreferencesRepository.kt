@@ -166,6 +166,15 @@ class PreferencesRepository(context: Context) {
             .apply()
     }
 
+    fun loadFavoriteEffects(): Set<String> =
+        prefs.getStringSet(KEY_FAVORITE_EFFECTS, emptySet())?.toSet() ?: emptySet()
+
+    fun saveFavoriteEffects(effectNames: Set<String>) {
+        prefs.edit()
+            .putStringSet(KEY_FAVORITE_EFFECTS, effectNames.toSet())
+            .apply()
+    }
+
     companion object {
         private const val KEY_LANGUAGE = "language"
         private const val KEY_THEME_MODE = "themeMode"
@@ -177,5 +186,6 @@ class PreferencesRepository(context: Context) {
         private const val KEY_EDITOR_SETTINGS = "videomix_editor_settings_v1"
         private const val KEY_AUDIO_LIBRARY = "videomix_saved_audio_library_v1"
         private const val KEY_INITIAL_AUDIO_PERMISSION_REQUESTED = "videomix_initial_audio_perm_requested_v1"
+        private const val KEY_FAVORITE_EFFECTS = "videomix_favorite_effects_v1"
     }
 }

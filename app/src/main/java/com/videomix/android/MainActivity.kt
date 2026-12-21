@@ -19,8 +19,10 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.videomix.android.data.DeviceAudioRepository
@@ -74,6 +76,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         enableEdgeToEdge()
 
         // Non-blocking background initialization of AdMob SDK (uses test IDs during development)
@@ -127,7 +130,17 @@ class MainActivity : ComponentActivity() {
             ) {
                 VideoMixTheme(darkTheme = darkTheme) {
                     val navController = rememberNavController()
+                    val navBackStackEntry by navController.currentBackStackEntryAsState()
+                    val isInFullEditor = navBackStackEntry?.destination?.hasRoute<FullEditorRoute>() == true
                     val dirMultiplier = if (isArabic) -1 else 1
+
+                    androidx.compose.runtime.LaunchedEffect(isInFullEditor) {
+                        if (isInFullEditor) {
+                            applyOrientationMode(vm.prefs.loadEditorSettings().orientationMode)
+                        } else {
+                            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                        }
+                    }
 
                     NavHost(
                         navController = navController,
@@ -203,9 +216,6 @@ class MainActivity : ComponentActivity() {
                         composable<FullEditorRoute> {
                             val initialDraft = androidx.compose.runtime.remember { vm.consumePendingDraft() }
                             val autoOpenGallery = androidx.compose.runtime.remember { vm.consumePendingAutoOpenGallery() }
-                            androidx.compose.runtime.LaunchedEffect(Unit) {
-                                applyOrientationMode(vm.prefs.loadEditorSettings().orientationMode)
-                            }
                             FullEditorScreen(
                                 defaultBitrate = settings.defaultBitrate,
                                 mediaEngine = vm.mediaEngine,
@@ -213,12 +223,14 @@ class MainActivity : ComponentActivity() {
                                 initialDraft = initialDraft,
                                 autoOpenGallery = autoOpenGallery,
                                 onBack = {
-                                    applyOrientationMode(EditorOrientationMode.AUTO)
+                                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                                     vm.refreshDrafts()
                                     navController.popBackStack()
                                 },
                                 onOrientationModeChanged = { mode ->
-                                    applyOrientationMode(mode)
+                                    if (navController.currentBackStackEntry?.destination?.hasRoute<FullEditorRoute>() == true) {
+                                        applyOrientationMode(mode)
+                                    }
                                 },
                                 onExported = { exported ->
                                     vm.addProject(exported)

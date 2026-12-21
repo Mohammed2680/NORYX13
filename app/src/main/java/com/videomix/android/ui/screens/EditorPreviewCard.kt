@@ -130,6 +130,7 @@ fun EditorPreviewCard(
     activeBrushSize: Float = 0.012f,
     activeBrushOpacity: Float = 1.0f,
     activeEraser: Boolean = false,
+    activeDrawingShape: com.videomix.android.domain.DrawingShape = com.videomix.android.domain.DrawingShape.FREEHAND,
     onSelectLayer: (String) -> Unit = {},
     onMoveLayer: (id: String, nextX: Float, nextY: Float) -> Unit = { _, _, _ -> },
     onCommitStroke: (com.videomix.android.domain.LayerDrawingStroke) -> Unit = {},
@@ -198,9 +199,24 @@ fun EditorPreviewCard(
     val clipFlipH = (selectedClip?.flipHorizontal ?: false) xor mirror
     val clipFlipV = selectedClip?.flipVertical ?: false
     val clipRot = (selectedClip?.safeRotation ?: 0).toFloat()
-    val clipZoom = selectedClip?.safeCropZoom ?: 1.0f
-    val clipPanX = selectedClip?.panX ?: 0f
-    val clipPanY = selectedClip?.panY ?: 0f
+    val clipPanProgress = if (selectedClip != null && selectedClip.selectedDurationMs > 0L) {
+        ((positionMs - selectedClip.safeTrimStartMs).toFloat() / selectedClip.selectedDurationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+    val clipZoom = if (selectedClip != null && !selectedClip.panZoomLinked) {
+        selectedClip.safeCropZoom + (selectedClip.safeEndCropZoom - selectedClip.safeCropZoom) * clipPanProgress
+    } else {
+        selectedClip?.safeCropZoom ?: 1.0f
+    }
+    val clipPanX = if (selectedClip != null && !selectedClip.panZoomLinked) {
+        selectedClip.panX + (selectedClip.endPanX - selectedClip.panX) * clipPanProgress
+    } else {
+        selectedClip?.panX ?: 0f
+    }
+    val clipPanY = if (selectedClip != null && !selectedClip.panZoomLinked) {
+        selectedClip.panY + (selectedClip.endPanY - selectedClip.panY) * clipPanProgress
+    } else {
+        selectedClip?.panY ?: 0f
+    }
     val selectedLayer = draft.selectedLayer
     val hasModifiedTransform = (selectedLayer != null && (abs(selectedLayer.scale - 1f) > 0.02f || abs(selectedLayer.x - 0.5f) > 0.02f || abs(selectedLayer.y - 0.5f) > 0.02f || abs(selectedLayer.rotation) > 0.5f)) ||
         (selectedLayer == null && selectedClip != null && (abs(clipZoom - 1f) > 0.02f || abs(clipPanX) > 0.01f || abs(clipPanY) > 0.01f))
@@ -629,6 +645,7 @@ fun EditorPreviewCard(
                         activeBrushSize = activeBrushSize,
                         activeBrushOpacity = activeBrushOpacity,
                         activeEraser = activeEraser,
+                        activeDrawingShape = activeDrawingShape,
                         onSelectLayer = onSelectLayer,
                         onMoveLayer = onMoveLayer,
                         onCommitStroke = onCommitStroke,
@@ -744,20 +761,31 @@ fun EditorPreviewCard(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(VmSpacing.xxs)
-                            .clip(CircleShape)
-                            .background(vmColors.scrimDark)
                             .testTag("preview_expand_toggle")
                     ) {
-                        Icon(
-                            imageVector = if (isExpandedPreview) VmIcons.CollapsePreview else VmIcons.ExpandPreview,
-                            contentDescription = if (isExpandedPreview) {
-                                tr("تصغير المعاينة", "Collapse preview")
-                            } else {
-                                tr("تكبير المعاينة", "Expand preview")
-                            },
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xB8141418))
+                                .border(
+                                    width = 1.dp,
+                                    color = Color.White.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(8.dp)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isExpandedPreview) VmIcons.CollapsePreview else VmIcons.ExpandPreview,
+                                contentDescription = if (isExpandedPreview) {
+                                    tr("تصغير المعاينة", "Collapse preview")
+                                } else {
+                                    tr("تكبير المعاينة", "Expand preview")
+                                },
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }

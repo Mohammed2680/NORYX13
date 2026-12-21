@@ -115,6 +115,8 @@ fun EditorLayerContextPanel(
     onPickChromaBgVideo: () -> Unit,
     onRefreshPreview: () -> Unit,
     onSeekTimeline: (Long) -> Unit = {},
+    activeDrawingShape: com.videomix.android.domain.DrawingShape = com.videomix.android.domain.DrawingShape.FREEHAND,
+    onChangeDrawingShape: (com.videomix.android.domain.DrawingShape) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isArabic = LocalIsArabic.current
@@ -623,51 +625,30 @@ fun EditorLayerContextPanel(
                         }
 
                         LayerType.DRAWING -> {
-                            VmButton(
-                                label = if (drawingModeActive) tr("إنهاء الرسم", "Done Drawing") else tr("بدء الرسم على المعاينة", "Draw on Preview"),
-                                icon = if (drawingModeActive) VmIcons.Check else VmIcons.Brush,
-                                onClick = { onToggleDrawingMode(!drawingModeActive) },
-                                modifier = Modifier.fillMaxWidth()
+                            DrawingPanelContent(
+                                draft = draft,
+                                drawingModeActive = drawingModeActive,
+                                activeBrushStyle = activeBrushStyle,
+                                activeBrushColorHex = activeBrushColorHex,
+                                activeBrushSize = activeBrushSize,
+                                activeBrushOpacity = activeBrushOpacity,
+                                activeEraser = activeEraser,
+                                canUndoStroke = canUndoStroke,
+                                canRedoStroke = canRedoStroke,
+                                onAddDrawingLayer = {},
+                                onToggleDrawingMode = onToggleDrawingMode,
+                                onChangeBrushStyle = onChangeBrushStyle,
+                                onChangeBrushColor = onChangeBrushColor,
+                                onChangeBrushSize = onChangeBrushSize,
+                                onChangeBrushOpacity = onChangeBrushOpacity,
+                                onChangeEraser = onChangeEraser,
+                                onUndoStroke = onUndoStroke,
+                                onRedoStroke = onRedoStroke,
+                                onClearStrokes = onClearStrokes,
+                                onUpdateLayer = onUpdateLayer,
+                                activeDrawingShape = activeDrawingShape,
+                                onChangeDrawingShape = onChangeDrawingShape
                             )
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)) {
-                                items(BrushStyle.entries) { style ->
-                                    VmChip(
-                                        label = style.localizedLabel(isArabic),
-                                        selected = !activeEraser && activeBrushStyle == style,
-                                        onClick = { onChangeEraser(false); onChangeBrushStyle(style) }
-                                    )
-                                }
-                                item {
-                                    VmChip(
-                                        label = tr("ممحاة", "Eraser"),
-                                        selected = activeEraser,
-                                        icon = VmIcons.Eraser,
-                                        onClick = { onChangeEraser(!activeEraser) }
-                                    )
-                                }
-                            }
-                            VmValueSlider(
-                                label = tr("حجم الفرشاة", "Brush Size"),
-                                value = activeBrushSize,
-                                valueText = "${(activeBrushSize * 1000).toInt()}",
-                                valueRange = 0.004f..0.045f,
-                                onValueChange = onChangeBrushSize
-                            )
-                            VmValueSlider(
-                                label = tr("شفافية الفرشاة", "Brush Opacity"),
-                                value = activeBrushOpacity,
-                                valueText = "${(activeBrushOpacity * 100).toInt()}%",
-                                valueRange = 0.15f..1.0f,
-                                onValueChange = onChangeBrushOpacity
-                            )
-                            if (!activeEraser) {
-                                ColorSwatchRow(selectedHex = activeBrushColorHex, onSelect = onChangeBrushColor)
-                            }
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)) {
-                                VmButton(tr("تراجع", "Undo"), icon = VmIcons.Undo, variant = VmButtonVariant.Secondary, compact = true, enabled = canUndoStroke, onClick = onUndoStroke, modifier = Modifier.weight(1f))
-                                VmButton(tr("إعادة", "Redo"), icon = VmIcons.Redo, variant = VmButtonVariant.Secondary, compact = true, enabled = canRedoStroke, onClick = onRedoStroke, modifier = Modifier.weight(1f))
-                                VmButton(tr("مسح", "Clear"), icon = VmIcons.Delete, variant = VmButtonVariant.Secondary, compact = true, enabled = layer.strokes.isNotEmpty(), onClick = onClearStrokes, modifier = Modifier.weight(1f))
-                            }
                         }
 
                         LayerType.VIDEO -> {

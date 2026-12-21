@@ -104,6 +104,10 @@ import androidx.compose.material.icons.rounded.HorizontalRule
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Sort
+import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material.icons.rounded.Timeline
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WorkspacePremium
@@ -224,6 +228,10 @@ object VmIcons {
 
     // Stickers & Previews
     val Star: ImageVector = Icons.Rounded.Star
+    val StarOutline: ImageVector = Icons.Rounded.StarBorder
+    val Sort: ImageVector = Icons.Rounded.Sort
+    val Link: ImageVector = Icons.Rounded.Link
+    val Curve: ImageVector = Icons.Rounded.Timeline
     val Heart: ImageVector = Icons.Rounded.Favorite
     val Sparkle: ImageVector = Icons.Rounded.AutoAwesome
     val Bolt: ImageVector = Icons.Rounded.Bolt
