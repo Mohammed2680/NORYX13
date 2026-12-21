@@ -102,7 +102,7 @@ fun AudioPanelContent(
         verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
     ) {
         VmButton(
-            label = tr("إضافة مسار صوتي", "Add audio track"),
+            label = tr("إضافة صوت", "Add sound"),
             icon = VmIcons.MusicNote,
             variant = VmButtonVariant.Secondary,
             compact = true,
@@ -192,13 +192,6 @@ fun AudioPanelContent(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        IconButton(onClick = { onReplaceTrack(track.id) }) {
-                            Icon(
-                                imageVector = VmIcons.Swap,
-                                contentDescription = tr("استبدال الصوت", "Replace audio"),
-                                tint = accentColor
-                            )
-                        }
                         IconButton(onClick = {
                             updateTracks(tracks.map { if (it.id == track.id) it.copy(muted = !it.muted) else it })
                         }) {
@@ -214,6 +207,15 @@ fun AudioPanelContent(
                             Icon(VmIcons.Delete, contentDescription = tr("حذف المسار", "Remove track"))
                         }
                     }
+
+                    VmButton(
+                        label = tr("استبدال", "Replace"),
+                        icon = VmIcons.Swap,
+                        variant = VmButtonVariant.Tonal,
+                        compact = true,
+                        onClick = { onReplaceTrack(track.id) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
                     if (!track.muted) {
                         VmValueSlider(

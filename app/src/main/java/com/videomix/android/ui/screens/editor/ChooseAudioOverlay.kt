@@ -41,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -58,6 +59,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -77,12 +81,71 @@ import com.videomix.android.ui.designsystem.VmStatusTone
 import com.videomix.android.ui.l10n.tr
 import com.videomix.android.ui.theme.VideoMixTheme
 
-private data class ChooseAudioItem(
+internal data class ChooseAudioItem(
     val entry: SavedAudioEntry,
     val formatLabel: String,
     val artist: String?,
     val inCurrentProject: Boolean
 )
+
+internal fun buildCombinedAudioItems(
+    projectTracks: List<AudioTrackItem>,
+    libraryTracks: List<SavedAudioEntry>,
+    deviceTracks: List<DeviceAudioTrack>
+): List<ChooseAudioItem> {
+    val seen = LinkedHashSet<String>()
+    val result = mutableListOf<ChooseAudioItem>()
+
+    projectTracks.forEach { track ->
+        if (seen.add(track.uriString)) {
+            val entry = SavedAudioEntry(
+                uriString = track.uriString,
+                name = DeviceAudioRepository.cleanDisplayTitle(track.name),
+                durationMs = track.durationMs,
+                isVoiceover = track.isVoiceover
+            )
+            result += ChooseAudioItem(
+                entry = entry,
+                formatLabel = DeviceAudioRepository.resolveAudioFormatLabel(
+                    displayName = track.name,
+                    uriString = track.uriString
+                ),
+                artist = null,
+                inCurrentProject = true
+            )
+        }
+    }
+
+    libraryTracks.forEach { saved ->
+        if (seen.add(saved.uriString)) {
+            val cleanEntry = saved.copy(
+                name = DeviceAudioRepository.cleanDisplayTitle(saved.name)
+            )
+            result += ChooseAudioItem(
+                entry = cleanEntry,
+                formatLabel = DeviceAudioRepository.resolveAudioFormatLabel(
+                    displayName = saved.name,
+                    uriString = saved.uriString
+                ),
+                artist = null,
+                inCurrentProject = false
+            )
+        }
+    }
+
+    deviceTracks.forEach { device ->
+        if (seen.add(device.entry.uriString)) {
+            result += ChooseAudioItem(
+                entry = device.entry,
+                formatLabel = device.formatLabel,
+                artist = device.artist,
+                inCurrentProject = false
+            )
+        }
+    }
+
+    return result
+}
 
 /**
  * Full-screen in-window "Choose Audio" selector matching the dark studio layout:
@@ -118,26 +181,32 @@ fun ChooseAudioOverlay(
     var hasAudioPermission by remember {
         mutableStateOf(DeviceAudioRepository.hasAudioPermission(context))
     }
-    var permissionRequestedOnce by remember { mutableStateOf(false) }
     var deviceTracks by remember { mutableStateOf<List<DeviceAudioTrack>>(emptyList()) }
     var isLoadingDeviceAudio by remember { mutableStateOf(false) }
+    var refreshTrigger by remember { mutableIntStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasAudioPermission = granted || DeviceAudioRepository.hasAudioPermission(context)
+        refreshTrigger += 1
     }
 
-    LaunchedEffect(Unit) {
-        if (!hasAudioPermission && !permissionRequestedOnce) {
-            permissionRequestedOnce = true
-            audioPermissionLauncher.launch(requiredPermission)
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasAudioPermission = DeviceAudioRepository.hasAudioPermission(context)
+                refreshTrigger += 1
+            }
         }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(hasAudioPermission) {
+    LaunchedEffect(hasAudioPermission, refreshTrigger) {
         if (hasAudioPermission) {
-            isLoadingDeviceAudio = true
+            isLoadingDeviceAudio = deviceTracks.isEmpty()
             deviceTracks = DeviceAudioRepository.queryDeviceAudioTracks(context)
             isLoadingDeviceAudio = false
         } else {
@@ -203,58 +272,11 @@ fun ChooseAudioOverlay(
     BackHandler(onBack = dismissSafely)
 
     val combinedItems = remember(projectTracks, libraryTracks, deviceTracks) {
-        val seen = LinkedHashSet<String>()
-        val result = mutableListOf<ChooseAudioItem>()
-
-        projectTracks.forEach { track ->
-            if (seen.add(track.uriString)) {
-                val entry = SavedAudioEntry(
-                    uriString = track.uriString,
-                    name = DeviceAudioRepository.cleanDisplayTitle(track.name),
-                    durationMs = track.durationMs,
-                    isVoiceover = track.isVoiceover
-                )
-                result += ChooseAudioItem(
-                    entry = entry,
-                    formatLabel = DeviceAudioRepository.resolveAudioFormatLabel(
-                        displayName = track.name,
-                        uriString = track.uriString
-                    ),
-                    artist = null,
-                    inCurrentProject = true
-                )
-            }
-        }
-
-        libraryTracks.forEach { saved ->
-            if (seen.add(saved.uriString)) {
-                val cleanEntry = saved.copy(
-                    name = DeviceAudioRepository.cleanDisplayTitle(saved.name)
-                )
-                result += ChooseAudioItem(
-                    entry = cleanEntry,
-                    formatLabel = DeviceAudioRepository.resolveAudioFormatLabel(
-                        displayName = saved.name,
-                        uriString = saved.uriString
-                    ),
-                    artist = null,
-                    inCurrentProject = false
-                )
-            }
-        }
-
-        deviceTracks.forEach { device ->
-            if (seen.add(device.entry.uriString)) {
-                result += ChooseAudioItem(
-                    entry = device.entry,
-                    formatLabel = device.formatLabel,
-                    artist = device.artist,
-                    inCurrentProject = false
-                )
-            }
-        }
-
-        result
+        buildCombinedAudioItems(
+            projectTracks = projectTracks,
+            libraryTracks = libraryTracks,
+            deviceTracks = deviceTracks
+        )
     }
 
     val filteredItems = remember(combinedItems, searchQuery) {
@@ -343,134 +365,21 @@ fun ChooseAudioOverlay(
                     .padding(horizontal = VmSpacing.md, vertical = VmSpacing.xs),
                 verticalArrangement = Arrangement.spacedBy(VmSpacing.sm)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(VmSpacing.sm)
-                ) {
-                    // Compact rounded search pill matching the reference screenshot
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .clip(RoundedCornerShape(VmRadius.md))
-                            .background(MaterialTheme.colorScheme.surfaceContainer)
-                            .border(
-                                width = 1.dp,
-                                color = vmColors.cardBorderSubtle,
-                                shape = RoundedCornerShape(VmRadius.md)
-                            )
-                            .padding(horizontal = VmSpacing.sm),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
-                    ) {
-                        Icon(
-                            imageVector = VmIcons.Search,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Box(
-                            modifier = Modifier.weight(1f),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            if (searchQuery.isEmpty()) {
-                                Text(
-                                    text = tr("بحث في المسارات...", "Search tracks..."),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            BasicTextField(
-                                value = searchQuery,
-                                onValueChange = { searchQuery = it },
-                                singleLine = true,
-                                textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                    color = MaterialTheme.colorScheme.onSurface
-                                ),
-                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("choose_audio_search_input")
-                            )
-                        }
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(
-                                onClick = { searchQuery = "" },
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(
-                                    imageVector = VmIcons.Close,
-                                    contentDescription = tr("مسح البحث", "Clear search"),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
+                AudioBrowserControlRow(
+                    searchQuery = searchQuery,
+                    onSearchQueryChange = { searchQuery = it },
+                    actionGradient = actionGradient,
+                    showRecordAction = showRecordAction,
+                    isRecording = isRecording,
+                    onBrowseFolders = {
+                        stopPreview()
+                        onBrowseFolders()
+                    },
+                    onToggleRecord = {
+                        stopPreview()
+                        onToggleRecord()
                     }
-
-                    // Single Folder Picker trigger (gradient rounded square)
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(RoundedCornerShape(VmRadius.md))
-                            .background(actionGradient)
-                            .clickable(
-                                role = Role.Button,
-                                onClick = {
-                                    stopPreview()
-                                    onBrowseFolders()
-                                }
-                            )
-                            .testTag("choose_audio_folder_button"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = VmIcons.CreateNewFolder,
-                            contentDescription = tr("تصفح المجلدات", "Browse folders"),
-                            tint = Color.White,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-
-                    // Single Record Audio trigger (gradient rounded square, red Stop while recording)
-                    if (showRecordAction) {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(VmRadius.md))
-                                .then(
-                                    if (isRecording) {
-                                        Modifier.background(MaterialTheme.colorScheme.error)
-                                    } else {
-                                        Modifier.background(actionGradient)
-                                    }
-                                )
-                                .clickable(
-                                    role = Role.Button,
-                                    onClick = {
-                                        stopPreview()
-                                        onToggleRecord()
-                                    }
-                                )
-                                .testTag("choose_audio_record_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (isRecording) VmIcons.Stop else VmIcons.Mic,
-                                contentDescription = if (isRecording) {
-                                    tr("إيقاف التسجيل", "Stop recording")
-                                } else {
-                                    tr("تسجيل صوت", "Record audio")
-                                },
-                                tint = Color.White,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-                    }
-                }
+                )
 
                 if (isRecording) {
                     VmStatusBanner(
@@ -596,10 +505,147 @@ fun ChooseAudioOverlay(
 }
 
 @Composable
-private fun AudioTrackRow(
+internal fun AudioBrowserControlRow(
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    actionGradient: Brush,
+    showRecordAction: Boolean,
+    isRecording: Boolean,
+    onBrowseFolders: () -> Unit,
+    onToggleRecord: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val vmColors = VideoMixTheme.colors
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(VmSpacing.sm)
+    ) {
+        // Compact rounded search pill matching the reference screenshot
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .height(48.dp)
+                .clip(RoundedCornerShape(VmRadius.md))
+                .background(MaterialTheme.colorScheme.surfaceContainer)
+                .border(
+                    width = 1.dp,
+                    color = vmColors.cardBorderSubtle,
+                    shape = RoundedCornerShape(VmRadius.md)
+                )
+                .padding(horizontal = VmSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+        ) {
+            Icon(
+                imageVector = VmIcons.Search,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (searchQuery.isEmpty()) {
+                    Text(
+                        text = tr("بحث في المسارات...", "Search tracks..."),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                BasicTextField(
+                    value = searchQuery,
+                    onValueChange = onSearchQueryChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("choose_audio_search_input")
+                )
+            }
+            if (searchQuery.isNotEmpty()) {
+                IconButton(
+                    onClick = { onSearchQueryChange("") },
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = VmIcons.Close,
+                        contentDescription = tr("مسح البحث", "Clear search"),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
+        // Single Folder Picker trigger (gradient rounded square)
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(RoundedCornerShape(VmRadius.md))
+                .background(actionGradient)
+                .clickable(
+                    role = Role.Button,
+                    onClick = onBrowseFolders
+                )
+                .testTag("choose_audio_folder_button"),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = VmIcons.CreateNewFolder,
+                contentDescription = tr("تصفح المجلدات", "Browse folders"),
+                tint = Color.White,
+                modifier = Modifier.size(24.dp)
+            )
+        }
+
+        // Single Record Audio trigger (gradient rounded square, red Stop while recording)
+        if (showRecordAction) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(VmRadius.md))
+                    .then(
+                        if (isRecording) {
+                            Modifier.background(MaterialTheme.colorScheme.error)
+                        } else {
+                            Modifier.background(actionGradient)
+                        }
+                    )
+                    .clickable(
+                        role = Role.Button,
+                        onClick = onToggleRecord
+                    )
+                    .testTag("choose_audio_record_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isRecording) VmIcons.Stop else VmIcons.Mic,
+                    contentDescription = if (isRecording) {
+                        tr("إيقاف التسجيل", "Stop recording")
+                    } else {
+                        tr("تسجيل صوت", "Record audio")
+                    },
+                    tint = Color.White,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AudioTrackRow(
     item: ChooseAudioItem,
     isActive: Boolean,
     isPlaying: Boolean,
+    isSelected: Boolean = false,
     onSelect: () -> Unit,
     onTogglePreview: () -> Unit
 ) {
@@ -614,14 +660,18 @@ private fun AudioTrackRow(
         }
     }
     val metaText = metaParts.joinToString(" · ")
+    val highlighted = isActive || isSelected
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(VmRadius.md))
             .background(
-                if (isActive) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
-                else Color.Transparent
+                when {
+                    isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.34f)
+                    isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                    else -> Color.Transparent
+                }
             )
             .clickable(onClick = onSelect)
             .padding(horizontal = VmSpacing.xs, vertical = VmSpacing.xs)
@@ -635,15 +685,15 @@ private fun AudioTrackRow(
                 .size(48.dp)
                 .clip(RoundedCornerShape(VmRadius.md))
                 .background(
-                    if (isActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                    if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
                     else MaterialTheme.colorScheme.surfaceContainerHigh
                 ),
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = if (entry.isVoiceover) VmIcons.Mic else VmIcons.MusicNote,
+                imageVector = if (isSelected) VmIcons.Check else if (entry.isVoiceover) VmIcons.Mic else VmIcons.MusicNote,
                 contentDescription = null,
-                tint = if (isActive) MaterialTheme.colorScheme.primary
+                tint = if (highlighted) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(22.dp)
             )
@@ -709,7 +759,7 @@ private fun AudioTrackRow(
 }
 
 @Composable
-private fun EmptyAudioLibraryCard(
+internal fun EmptyAudioLibraryCard(
     isSearching: Boolean,
     needsPermission: Boolean,
     showRecordAction: Boolean,

@@ -1,6 +1,7 @@
 package com.videomix.android.ui.screens.tools
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -254,29 +256,45 @@ fun ReplaceAudioSettingsCard(
     audioName: String?,
     audioGain: Float,
     onPickAudio: () -> Unit,
-    onGainChange: (Float) -> Unit
+    onGainChange: (Float) -> Unit,
+    showEmptyActionButton: Boolean = true
 ) {
     VmCard {
         Column(verticalArrangement = Arrangement.spacedBy(VmSpacing.sm)) {
             VmSectionHeader(
                 title = tr("المسار الصوتي البديل", "Replacement audio track"),
-                actionLabel = if (!audioName.isNullOrBlank()) tr("تغيير", "Change") else null,
+                actionLabel = if (!audioName.isNullOrBlank() || !showEmptyActionButton) {
+                    tr("عرض الكل", "Full list")
+                } else null,
                 onAction = onPickAudio
             )
             if (audioName.isNullOrBlank()) {
-                VmButton(
-                    label = tr("اختيار ملف صوتي", "Choose audio file"),
-                    icon = VmIcons.AudioFile,
-                    variant = VmButtonVariant.Secondary,
-                    onClick = onPickAudio,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                if (showEmptyActionButton) {
+                    VmButton(
+                        label = tr("إضافة صوت", "Add sound"),
+                        icon = VmIcons.MusicNote,
+                        variant = VmButtonVariant.Secondary,
+                        onClick = onPickAudio,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    Text(
+                        text = tr(
+                            "اختر صوتًا مباشرة من القائمة بالأسفل لاستبدال صوت الفيديو.",
+                            "Tap any track below to replace the video's audio."
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             } else {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(VmRadius.sm))
                         .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .clickable(onClick = onPickAudio)
                         .padding(VmSpacing.sm),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -294,6 +312,12 @@ fun ReplaceAudioSettingsCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        imageVector = VmIcons.ChevronEnd,
+                        contentDescription = tr("عرض كل الأصوات", "View all sounds"),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }

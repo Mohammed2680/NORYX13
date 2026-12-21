@@ -91,9 +91,106 @@ fun EditorBottomToolbar(
     onClearLayerSelection: (() -> Unit)? = null,
     allowedPanels: List<EditorPanel> = EditorPanel.entries,
     clearLabel: String? = null,
+    compactSingleRow: Boolean = false,
+    singleRowActions: List<EditorToolbarAction> = emptyList(),
     modifier: Modifier = Modifier
 ) {
     val isArabic = LocalIsArabic.current
+
+    if (compactSingleRow) {
+        Surface(
+            modifier = modifier
+                .fillMaxWidth()
+                .testTag("portrait_compact_toolbar"),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 3.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(
+                        WindowInsets.navigationBars
+                            .union(WindowInsets.displayCutout)
+                            .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+                    )
+                    .padding(bottom = 8.dp)
+            ) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = VmSpacing.xs, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(VmSpacing.xxs)
+                ) {
+                    if (onClearLayerSelection != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 36.dp, height = 48.dp)
+                                .clip(RoundedCornerShape(VmRadius.sm))
+                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f))
+                                .clickable(onClick = onClearLayerSelection)
+                                .testTag("toolbar_clear_layer_selection"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = VmIcons.Back,
+                                contentDescription = clearLabel ?: tr("رجوع", "Back"),
+                                tint = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    LazyRow(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        items(singleRowActions, key = { it.id }) { action ->
+                            val isEnabled = enabled && action.enabled
+                            val tint = when {
+                                !isEnabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+                                action.active -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurface
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .widthIn(min = 56.dp)
+                                    .heightIn(min = 52.dp)
+                                    .clip(RoundedCornerShape(VmRadius.sm))
+                                    .background(
+                                        if (action.active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                        else Color.Transparent
+                                    )
+                                    .clickable(enabled = isEnabled, onClick = action.onClick)
+                                    .padding(horizontal = 6.dp, vertical = 6.dp)
+                                    .testTag("toolbar_action_${action.id}"),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = action.icon,
+                                    contentDescription = action.label,
+                                    tint = tint,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = action.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (action.active) FontWeight.Bold else FontWeight.Medium,
+                                    color = tint,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
 
     Surface(
         modifier = modifier.fillMaxWidth(),

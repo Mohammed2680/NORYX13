@@ -71,6 +71,8 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.UnfoldLess
+import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Search
@@ -211,6 +213,8 @@ object VmIcons {
     val CollapsePreview: ImageVector = Icons.Rounded.CloseFullscreen
     val ExpandMore: ImageVector = Icons.Rounded.ExpandMore
     val ExpandLess: ImageVector = Icons.Rounded.ExpandLess
+    val ExpandTimeline: ImageVector = Icons.Rounded.UnfoldMore
+    val CollapseTimeline: ImageVector = Icons.Rounded.UnfoldLess
     val FitScreen: ImageVector = Icons.Rounded.FitScreen
     val ScreenRotation: ImageVector = Icons.Rounded.ScreenRotation
     val Language: ImageVector = Icons.Rounded.Language

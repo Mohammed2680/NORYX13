@@ -109,7 +109,12 @@ fun EditorTimeline(
     onStepMs: (Long) -> Unit = {},
     compactLandscape: Boolean = false,
     showInlineTrim: Boolean = false,
-    onToggleInlineTrim: () -> Unit = {}
+    onToggleInlineTrim: () -> Unit = {},
+    kineMasterMode: Boolean = false,
+    isTimelineExpanded: Boolean = false,
+    onToggleExpandTimeline: (() -> Unit)? = null,
+    onJumpPrevClip: () -> Unit = {},
+    onJumpNextClip: () -> Unit = {}
 ) {
     val selected = draft.selectedClip
     val isMainClipSelected = selectionMode is EditorSelectionMode.MainClip
@@ -167,11 +172,15 @@ fun EditorTimeline(
         }
     }
 
+    val playheadAccent = Color(0xFFEF4444)
+    val selectedClipYellow = Color(0xFFFACC15)
+
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 4.dp else VmSpacing.xs)
+        verticalArrangement = Arrangement.spacedBy(if (compactLandscape || kineMasterMode) 4.dp else VmSpacing.xs)
     ) {
-        // Compact Timeline Header: merged controls in Landscape, full controls in Portrait
+        // Compact Timeline Header: hidden in clean KineMaster mode for maximum preview/track space
+        if (!kineMasterMode) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -267,6 +276,7 @@ fun EditorTimeline(
                 Icon(VmIcons.Add, contentDescription = tr("إضافة فيديو", "Add video"))
             }
         }
+        }
 
         if (draft.clips.isEmpty()) {
             Box(
@@ -296,61 +306,133 @@ fun EditorTimeline(
                 }
             }
         } else {
-            // Fixed-center-playhead synchronized multi-track timeline
-            BoxWithConstraints(
+            val containerShape = if (kineMasterMode) RoundedCornerShape(VmRadius.lg) else RoundedCornerShape(VmRadius.sm)
+            val containerBg = if (kineMasterMode) Color(0xFF141418) else vmColors.surfaceSunken
+            val containerBorder = if (kineMasterMode) Color(0xFF282830) else vmColors.cardBorderSubtle
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(VmRadius.sm))
-                    .background(vmColors.surfaceSunken)
-                    .border(1.dp, vmColors.cardBorderSubtle, RoundedCornerShape(VmRadius.sm))
+                    .clip(containerShape)
+                    .background(containerBg)
+                    .border(1.dp, containerBorder, containerShape),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                val viewportWidthDp = maxWidth
-                val halfViewportDp = viewportWidthDp / 2f
-                val viewportWidthPx = with(density) { viewportWidthDp.toPx() }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(scrollState)
-                        .pointerInput(Unit) {
-                            detectTapGestures {
-                                // Tapping empty space returns cleanly to Global Hub
-                                onDeselectAll()
+                // Slim left control rail in Landscape KineMaster mode (↕, |<, >|)
+                if (kineMasterMode && compactLandscape) {
+                    Column(
+                        modifier = Modifier
+                            .width(48.dp)
+                            .padding(vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        if (onToggleExpandTimeline != null) {
+                            IconButton(
+                                onClick = onToggleExpandTimeline,
+                                modifier = Modifier.testTag("timeline_expand_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = if (isTimelineExpanded) VmIcons.CollapseTimeline else VmIcons.ExpandTimeline,
+                                    contentDescription = if (isTimelineExpanded) tr("تصغير المسار", "Collapse timeline") else tr("توسيع المسار", "Expand timeline"),
+                                    tint = Color.White.copy(alpha = 0.9f),
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                         }
-                        .padding(horizontal = halfViewportDp, vertical = VmSpacing.xs)
-                ) {
-                    Column(
-                        modifier = Modifier.width(totalWidthDp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        // Canvas-drawn Time Ruler (culled to visible viewport for fast 3.0× zoom)
-                        CanvasTimelineRuler(
-                            totalMs = totalMs,
-                            pixelsPerSecDp = pixelsPerSecDp,
-                            scrollXPx = scrollState.value.toFloat(),
-                            viewportWidthPx = viewportWidthPx,
-                            onSeekMs = onSeekTimeline
-                        )
-
-                        // Track 1: Main Sequential Video / Image Clips
-                        val clipTileHeight = if (compactLandscape) 50.dp else 64.dp
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.height(clipTileHeight)
+                        IconButton(
+                            onClick = onJumpPrevClip,
+                            modifier = Modifier.testTag("timeline_jump_prev")
                         ) {
-                            draft.clips.forEachIndexed { index, clip ->
-                                val tileW = ((clip.outputDurationMs / 1000f) * pixelsPerSecDp.value)
-                                    .coerceAtLeast(56f).dp
-                                TimelineClipTile(
-                                    index = index,
-                                    clip = clip,
-                                    width = tileW,
-                                    height = clipTileHeight,
-                                    selected = isMainClipSelected && index == draft.selectedClipIndex,
-                                    mediaEngine = mediaEngine,
-                                    onClick = { onSelectClip(index) }
-                                )
+                            Icon(
+                                imageVector = VmIcons.StepBack,
+                                contentDescription = tr("المقطع السابق", "Previous clip"),
+                                tint = Color.White.copy(alpha = 0.72f),
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = onJumpNextClip,
+                            modifier = Modifier.testTag("timeline_jump_next")
+                        ) {
+                            Icon(
+                                imageVector = VmIcons.StepForward,
+                                contentDescription = tr("المقطع التالي", "Next clip"),
+                                tint = Color.White.copy(alpha = 0.72f),
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(if (isTimelineExpanded) 170.dp else 118.dp)
+                            .background(Color.White.copy(alpha = 0.08f))
+                    )
+                }
+
+                // Fixed-center-playhead synchronized multi-track timeline
+                BoxWithConstraints(
+                    modifier = Modifier.weight(1f)
+                ) {
+                    val viewportWidthDp = maxWidth
+                    val halfViewportDp = viewportWidthDp / 2f
+                    val viewportWidthPx = with(density) { viewportWidthDp.toPx() }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(scrollState)
+                            .pointerInput(Unit) {
+                                detectTapGestures {
+                                    // Tapping empty space returns cleanly to Global Hub
+                                    onDeselectAll()
+                                }
+                            }
+                            .padding(
+                                horizontal = halfViewportDp,
+                                vertical = if (kineMasterMode) 4.dp else VmSpacing.xs
+                            )
+                    ) {
+                        Column(
+                            modifier = Modifier.width(totalWidthDp),
+                            verticalArrangement = Arrangement.spacedBy(if (kineMasterMode) 5.dp else 6.dp)
+                        ) {
+                            // Canvas-drawn Time Ruler (culled to visible viewport for fast 3.0× zoom)
+                            CanvasTimelineRuler(
+                                totalMs = totalMs,
+                                pixelsPerSecDp = pixelsPerSecDp,
+                                scrollXPx = scrollState.value.toFloat(),
+                                viewportWidthPx = viewportWidthPx,
+                                kineMasterMode = kineMasterMode,
+                                onSeekMs = onSeekTimeline
+                            )
+
+                            // Track 1: Main Sequential Video / Image Clips
+                            val clipTileHeight = when {
+                                kineMasterMode && isTimelineExpanded -> 68.dp
+                                kineMasterMode && compactLandscape -> 52.dp
+                                kineMasterMode -> 58.dp
+                                compactLandscape -> 50.dp
+                                else -> 64.dp
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.height(clipTileHeight)
+                            ) {
+                                draft.clips.forEachIndexed { index, clip ->
+                                    val tileW = ((clip.outputDurationMs / 1000f) * pixelsPerSecDp.value)
+                                        .coerceAtLeast(56f).dp
+                                    TimelineClipTile(
+                                        index = index,
+                                        clip = clip,
+                                        width = tileW,
+                                        height = clipTileHeight,
+                                        selected = isMainClipSelected && index == draft.selectedClipIndex,
+                                        kineMasterMode = kineMasterMode,
+                                        selectedAccent = selectedClipYellow,
+                                        mediaEngine = mediaEngine,
+                                        onClick = { onSelectClip(index) }
+                                    )
                                 if (index < draft.clips.lastIndex) {
                                     val boundarySettings = draft.transitionForBoundary(index)
                                     Box(
@@ -574,6 +656,7 @@ fun EditorTimeline(
                                 pixelsPerSecDp = pixelsPerSecDp,
                                 pixelsPerSecPx = pixelsPerSecPx,
                                 accent = if (track.isVoiceover) MaterialTheme.colorScheme.secondary else vmColors.accentTeal,
+                                kineMasterMode = kineMasterMode,
                                 onOffsetChange = { nextOffset -> onAudioTrackOffsetChange(track.id, nextOffset) },
                                 onToggleMute = { onToggleAudioTrackMute(track.id) }
                             )
@@ -583,36 +666,79 @@ fun EditorTimeline(
 
                 // Fixed Center Vertical Playhead Indicator (pinned over scrolling tracks)
                 Box(
-                    modifier = Modifier
-                        .matchParentSize(),
+                    modifier = Modifier.matchParentSize(),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(
                         modifier = Modifier.fillMaxHeight(),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(width = 10.dp, height = 6.dp)
-                                .clip(RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp))
-                                .background(MaterialTheme.colorScheme.primary)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .width(2.5.dp)
-                                .weight(1f)
-                                .background(Color.White)
+                        if (kineMasterMode) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(VmRadius.pill))
+                                    .background(playheadAccent)
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = formatMsTimecode(globalPlayheadMs),
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .width(2.dp)
+                                    .weight(1f)
+                                    .background(playheadAccent)
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 10.dp, height = 6.dp)
+                                    .clip(RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp))
+                                    .background(MaterialTheme.colorScheme.primary)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(2.5.dp)
+                                    .weight(1f)
+                                    .background(Color.White)
+                            )
+                        }
+                    }
+                }
+
+                // Total Duration white pill badge pinned at top-end (matches both reference screenshots)
+                if (kineMasterMode) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 2.dp, end = 6.dp)
+                            .clip(RoundedCornerShape(VmRadius.pill))
+                            .background(Color.White.copy(alpha = 0.94f))
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = formatMsTimecode(totalMs),
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF141418),
+                            maxLines = 1
                         )
                     }
                 }
             }
+            }
         }
 
-        // Precision Trim Filmstrip: inline compact in Landscape (only when toggled), always visible in Portrait when clip selected
+        // Precision Trim Filmstrip: in KineMaster mode only shown when explicitly toggled for a calm UI
         val shouldShowTrim = isMainClipSelected && selected != null && !selected.isStillImage &&
-            (!compactLandscape || showInlineTrim)
+            if (kineMasterMode || compactLandscape) showInlineTrim else true
         if (shouldShowTrim) {
-            if (compactLandscape) {
+            if (compactLandscape || kineMasterMode) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -678,8 +804,17 @@ private fun formatExactTimecode(ms: Long): String {
     return String.format(Locale.US, "%02d:%02d.%d", m, s, tenth)
 }
 
+private fun formatMsTimecode(ms: Long): String {
+    val safe = ms.coerceAtLeast(0L)
+    val totalSec = safe / 1000L
+    val m = totalSec / 60L
+    val s = totalSec % 60L
+    val millis = safe % 1000L
+    return String.format(Locale.US, "%02d:%02d.%03d", m, s, millis)
+}
+
 /**
- * High-performance Canvas-rendered timeline ruler. Draws both ticks and timecode labels
+ * High-performance Canvas-rendered timeline ruler. Draws both ticks/dots and timecode labels
  * directly onto nativeCanvas, culling offscreen labels outside the visible scroll window.
  */
 @Composable
@@ -688,15 +823,16 @@ private fun CanvasTimelineRuler(
     pixelsPerSecDp: Dp,
     scrollXPx: Float,
     viewportWidthPx: Float,
+    kineMasterMode: Boolean = false,
     onSeekMs: (Long) -> Unit
 ) {
     val totalSec = ceil(totalMs / 1000.0).toInt().coerceAtLeast(1)
     val tickStep = if (pixelsPerSecDp >= 80.dp) 1 else if (pixelsPerSecDp >= 45.dp) 2 else 5
     val density = LocalDensity.current
     val pxPerSec = with(density) { pixelsPerSecDp.toPx() }.coerceAtLeast(1f)
-    val tickColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-    val textColorArgb = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
-    val textSizePx = with(density) { 9.5.sp.toPx() }
+    val tickColor = if (kineMasterMode) Color.White.copy(alpha = 0.55f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+    val textColorArgb = if (kineMasterMode) Color.White.copy(alpha = 0.72f).toArgb() else MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
+    val textSizePx = with(density) { if (kineMasterMode) 9.sp.toPx() else 9.5.sp.toPx() }
     val textPaint = remember(textColorArgb, textSizePx) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = textColorArgb
@@ -707,7 +843,7 @@ private fun CanvasTimelineRuler(
     Canvas(
         modifier = Modifier
             .fillMaxWidth()
-            .height(22.dp)
+            .height(if (kineMasterMode) 18.dp else 22.dp)
             .pointerInput(totalMs, pxPerSec) {
                 detectTapGestures { offset ->
                     val targetMs = ((offset.x / pxPerSec) * 1000f).roundToLong().coerceIn(0L, totalMs)
@@ -723,19 +859,37 @@ private fun CanvasTimelineRuler(
         for (s in visStartSec..visEndSec) {
             val x = s * pxPerSec
             val major = s % tickStep == 0
-            drawLine(
-                color = tickColor,
-                start = Offset(x, if (major) 2f else size.height * 0.55f),
-                end = Offset(x, size.height),
-                strokeWidth = if (major) 2f else 1f
-            )
-            if (major) {
-                drawContext.canvas.nativeCanvas.drawText(
-                    if (s >= 60) String.format(Locale.US, "%d:%02d", s / 60, s % 60) else "${s}s",
-                    x + 5f,
-                    textSizePx + 1f,
-                    textPaint
+            if (kineMasterMode) {
+                if (major) {
+                    val label = String.format(Locale.US, "%02d:%02d", s / 60, s % 60)
+                    drawContext.canvas.nativeCanvas.drawText(
+                        label,
+                        x - textPaint.measureText(label) / 2f,
+                        size.height * 0.72f,
+                        textPaint
+                    )
+                } else {
+                    drawCircle(
+                        color = tickColor,
+                        radius = 1.6.dp.toPx(),
+                        center = Offset(x, size.height * 0.56f)
+                    )
+                }
+            } else {
+                drawLine(
+                    color = tickColor,
+                    start = Offset(x, if (major) 2f else size.height * 0.55f),
+                    end = Offset(x, size.height),
+                    strokeWidth = if (major) 2f else 1f
                 )
+                if (major) {
+                    drawContext.canvas.nativeCanvas.drawText(
+                        if (s >= 60) String.format(Locale.US, "%d:%02d", s / 60, s % 60) else "${s}s",
+                        x + 5f,
+                        textSizePx + 1f,
+                        textPaint
+                    )
+                }
             }
         }
     }
@@ -748,6 +902,7 @@ private fun DraggableAudioTrackBar(
     pixelsPerSecDp: Dp,
     pixelsPerSecPx: Float,
     accent: Color,
+    kineMasterMode: Boolean = false,
     onOffsetChange: (Long) -> Unit,
     onToggleMute: () -> Unit
 ) {
@@ -760,24 +915,30 @@ private fun DraggableAudioTrackBar(
     val durMs = if (track.durationMs > 0L) track.durationMs.coerceAtMost(totalMs) else totalMs
     val offsetDp = ((track.offsetMs.coerceIn(0L, totalMs) / 1000f) * pixelsPerSecDp.value).dp
     val barWidthDp = ((durMs / 1000f) * pixelsPerSecDp.value).coerceAtLeast(88f).dp
-    val barColor = if (track.muted) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f) else accent
+    val kmTeal = Color(0xFF14B8A6)
+    val baseAccent = if (kineMasterMode && !track.isVoiceover) kmTeal else accent
+    val barColor = if (track.muted) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f) else baseAccent
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(34.dp)
+            .height(if (kineMasterMode) 30.dp else 34.dp)
             .clip(RoundedCornerShape(6.dp))
-            .background(accent.copy(alpha = 0.08f))
+            .background(if (kineMasterMode) Color.Transparent else baseAccent.copy(alpha = 0.08f))
     ) {
         Box(
             modifier = Modifier
                 .offset(x = offsetDp)
                 .width(barWidthDp)
                 .fillMaxHeight()
-                .padding(vertical = 2.dp)
-                .clip(RoundedCornerShape(5.dp))
-                .background(barColor.copy(alpha = 0.22f))
-                .border(1.dp, barColor.copy(alpha = 0.7f), RoundedCornerShape(5.dp))
+                .padding(vertical = 1.dp)
+                .clip(RoundedCornerShape(if (kineMasterMode) 4.dp else 5.dp))
+                .background(if (kineMasterMode) barColor.copy(alpha = 0.85f) else barColor.copy(alpha = 0.22f))
+                .border(
+                    width = if (kineMasterMode) 0.5.dp else 1.dp,
+                    color = if (kineMasterMode) Color.White.copy(alpha = 0.25f) else barColor.copy(alpha = 0.7f),
+                    shape = RoundedCornerShape(if (kineMasterMode) 4.dp else 5.dp)
+                )
                 .pointerInput(track.id, track.offsetMs, pixelsPerSecPx) {
                     detectHorizontalDragGestures { change, dragAmount ->
                         change.consume()
@@ -788,13 +949,13 @@ private fun DraggableAudioTrackBar(
                 }
         ) {
             if (peaks.isNotEmpty()) {
-                Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 3.dp)) {
+                Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 2.dp)) {
                     val step = size.width / peaks.size
-                    val barW = (step * 0.55f).coerceAtLeast(1.5f)
+                    val barW = (step * 0.58f).coerceAtLeast(1.5f)
                     peaks.forEachIndexed { idx, amp ->
-                        val h = (amp * size.height).coerceAtLeast(3f)
+                        val h = (amp * size.height).coerceAtLeast(2.5f)
                         drawRoundRect(
-                            color = barColor.copy(alpha = 0.65f),
+                            color = if (kineMasterMode) Color.White.copy(alpha = 0.42f) else barColor.copy(alpha = 0.65f),
                             topLeft = Offset(idx * step, (size.height - h) / 2f),
                             size = Size(barW, h),
                             cornerRadius = CornerRadius(1.5f, 1.5f)
@@ -813,17 +974,17 @@ private fun DraggableAudioTrackBar(
                     contentDescription = null,
                     tint = Color.White,
                     modifier = Modifier
-                        .size(16.dp)
+                        .size(14.dp)
                         .clickable { onToggleMute() }
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = "${track.name} (${(track.volume * 100).toInt()}%)",
+                    text = if (kineMasterMode) track.name else "${track.name} (${(track.volume * 100).toInt()}%)",
                     fontSize = 10.sp,
                     color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.SemiBold
                 )
             }
         }
@@ -837,46 +998,73 @@ private fun TimelineClipTile(
     width: Dp,
     height: Dp = 64.dp,
     selected: Boolean,
+    kineMasterMode: Boolean = false,
+    selectedAccent: Color = Color(0xFFFACC15),
     mediaEngine: MediaEngine,
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
-    val sampleMs = remember(clip.safeTrimStartMs, clip.safeTrimEndMs, clip.safeDurationMs) {
-        val trimSpan = (clip.safeTrimEndMs - clip.safeTrimStartMs).coerceAtLeast(0L)
-        val offset = (trimSpan * 0.2f).toLong().coerceAtMost(800L)
-        (clip.safeTrimStartMs + offset).coerceIn(0L, (clip.safeDurationMs - 100L).coerceAtLeast(0L))
+    val frameCount = if (kineMasterMode) (width.value / 56f).toInt().coerceIn(1, 6) else 1
+    var thumbs by remember(clip.uriString, clip.isStillImage, clip.safeTrimStartMs, clip.safeTrimEndMs, frameCount) {
+        mutableStateOf<List<Bitmap?>>(emptyList())
     }
-    var thumb by remember(clip.uriString, clip.isStillImage, sampleMs) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(clip.uriString, clip.isStillImage, sampleMs) {
-        thumb = if (clip.isStillImage) {
-            withContext(Dispatchers.IO) {
+    LaunchedEffect(clip.uriString, clip.isStillImage, clip.safeTrimStartMs, clip.safeTrimEndMs, frameCount) {
+        thumbs = if (clip.isStillImage) {
+            val single = withContext(Dispatchers.IO) {
                 OverlayRenderer.decodeScaledBitmap(context, Uri.parse(clip.uriString), 220)
             }
+            List(frameCount) { single }
         } else {
-            mediaEngine.getThumbnail(clip.uriString, sampleMs, maxWidth = 220)
+            val start = clip.safeTrimStartMs
+            val span = (clip.safeTrimEndMs - start).coerceAtLeast(100L)
+            (0 until frameCount).map { i ->
+                val ratio = if (frameCount == 1) 0.2f else (i + 0.5f) / frameCount
+                val tMs = (start + (span * ratio).toLong()).coerceIn(0L, (clip.safeDurationMs - 80L).coerceAtLeast(0L))
+                mediaEngine.getThumbnail(clip.uriString, tMs, maxWidth = 180)
+            }
         }
     }
+
+    val borderColor = when {
+        selected && kineMasterMode -> selectedAccent
+        selected -> MaterialTheme.colorScheme.primary
+        else -> VideoMixTheme.colors.cardBorderSubtle
+    }
+    val shape = RoundedCornerShape(if (kineMasterMode) 4.dp else VmRadius.xs)
 
     Box(
         modifier = Modifier
             .size(width = width, height = height)
-            .clip(RoundedCornerShape(VmRadius.xs))
-            .background(VideoMixTheme.colors.surfaceSunken)
+            .clip(shape)
+            .background(if (kineMasterMode) Color(0xFF0A0A0D) else VideoMixTheme.colors.surfaceSunken)
             .border(
                 width = if (selected) 2.5.dp else 1.dp,
-                color = if (selected) MaterialTheme.colorScheme.primary else VideoMixTheme.colors.cardBorderSubtle,
-                shape = RoundedCornerShape(VmRadius.xs)
+                color = borderColor,
+                shape = shape
             )
             .clickable(onClick = onClick)
             .testTag("timeline_clip_$index")
     ) {
-        if (thumb != null) {
-            Image(
-                bitmap = thumb!!.asImageBitmap(),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
+        val loadedAny = thumbs.any { it != null }
+        if (loadedAny) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                thumbs.forEach { bmp ->
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    ) {
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                }
+            }
         } else {
             Icon(
                 imageVector = if (clip.isStillImage) VmIcons.Image else VmIcons.Movie,
@@ -906,58 +1094,107 @@ private fun TimelineClipTile(
             }
         }
 
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            if (clip.isStillImage) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.9f))
-                        .padding(horizontal = 3.dp, vertical = 1.dp)
-                ) {
-                    Icon(VmIcons.Freeze, contentDescription = null, tint = Color.White, modifier = Modifier.size(10.dp))
-                }
-            }
-            if (clip.speedRamp != SpeedRampPreset.UNIFORM) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.9f))
-                        .padding(horizontal = 4.dp, vertical = 1.dp)
-                ) {
-                    Text("RAMP", fontSize = 8.sp, color = Color.White, fontWeight = FontWeight.Bold)
-                }
-            } else if (!clip.isStillImage && abs(clip.safeSpeed - 1.0) > 0.01) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(VideoMixTheme.colors.scrimDark)
-                        .padding(horizontal = 4.dp, vertical = 1.dp)
-                ) {
-                    Text(String.format(Locale.US, "%.1f×", clip.safeSpeed), fontSize = 9.sp, color = Color.White)
-                }
-            }
+        // Yellow trim handle ticks on selected clip edges in KineMaster mode
+        if (kineMasterMode && selected) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .width(4.dp)
+                    .fillMaxHeight()
+                    .background(selectedAccent)
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .width(4.dp)
+                    .fillMaxHeight()
+                    .background(selectedAccent)
+            )
         }
 
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .background(VideoMixTheme.colors.scrimDark)
-                .padding(horizontal = 5.dp, vertical = 2.dp)
-        ) {
-            Text(
-                text = "${index + 1}. ${formatDuration(clip.outputDurationMs)}",
-                fontSize = 9.sp,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                fontWeight = FontWeight.Medium
-            )
+        if (kineMasterMode) {
+            // Subtle top-start mute icon + clip name label matching both reference screenshots
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(horizontal = 6.dp, vertical = 3.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(Color.Black.copy(alpha = 0.48f))
+                    .padding(horizontal = 4.dp, vertical = 1.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                if (clip.audioSettings.muted || clip.audioSettings.volume <= 0.01f) {
+                    Icon(
+                        imageVector = VmIcons.VolumeOff,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(11.dp)
+                    )
+                }
+                Text(
+                    text = clip.name.substringBeforeLast('.').take(22),
+                    fontSize = 9.5.sp,
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                if (clip.isStillImage) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.9f))
+                            .padding(horizontal = 3.dp, vertical = 1.dp)
+                    ) {
+                        Icon(VmIcons.Freeze, contentDescription = null, tint = Color.White, modifier = Modifier.size(10.dp))
+                    }
+                }
+                if (clip.speedRamp != SpeedRampPreset.UNIFORM) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.9f))
+                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                    ) {
+                        Text("RAMP", fontSize = 8.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                } else if (!clip.isStillImage && abs(clip.safeSpeed - 1.0) > 0.01) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(VideoMixTheme.colors.scrimDark)
+                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                    ) {
+                        Text(String.format(Locale.US, "%.1f×", clip.safeSpeed), fontSize = 9.sp, color = Color.White)
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(VideoMixTheme.colors.scrimDark)
+                    .padding(horizontal = 5.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = "${index + 1}. ${formatDuration(clip.outputDurationMs)}",
+                    fontSize = 9.sp,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontWeight = FontWeight.Medium
+                )
+            }
         }
     }
 }

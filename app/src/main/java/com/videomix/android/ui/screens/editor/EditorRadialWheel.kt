@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -201,84 +202,89 @@ fun EditorRadialWheel(
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 2.dp
     ) {
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = VmSpacing.sm, vertical = VmSpacing.xs),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+                .fillMaxSize()
+                .padding(horizontal = VmSpacing.xs, vertical = VmSpacing.xs)
         ) {
-            // Single compact Project Settings ratio chip (no duplicate Undo/Redo/Export)
+            // Compact aspect ratio chip pinned in the top corner (does NOT steal vertical height from the wheel)
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .clip(RoundedCornerShape(VmRadius.pill))
+                    .background(surfaceLow)
+                    .border(1.dp, outlineColor, RoundedCornerShape(VmRadius.pill))
+                    .clickable(onClick = onOpenProjectSettings)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .testTag("hub_project_settings_button"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(VmRadius.pill))
-                        .background(surfaceLow)
-                        .border(1.dp, outlineColor, RoundedCornerShape(VmRadius.pill))
-                        .clickable(onClick = onOpenProjectSettings)
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                        .testTag("hub_project_settings_button"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = VmIcons.AspectRatio,
-                        contentDescription = tr("إعدادات المشروع", "Project Settings"),
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = aspectRatioLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-
-                if (showLayerSubWheel) {
-                    Text(
-                        text = tr("إضافة طبقة", "Add Layer"),
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
-                    )
-                } else if (screenFlipped) {
-                    Text(
-                        text = tr("معكوس (Mirror)", "Mirrored"),
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                Icon(
+                    imageVector = VmIcons.AspectRatio,
+                    contentDescription = tr("إعدادات المشروع", "Project Settings"),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = aspectRatioLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
             }
 
-            // Compact radial wheel scaled to BOTH width and height so it never clips in Landscape
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .padding(vertical = 2.dp),
+            if (showLayerSubWheel) {
+                Text(
+                    text = tr("إضافة طبقة", "Add Layer"),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 4.dp, end = 4.dp)
+                )
+            } else if (screenFlipped) {
+                Text(
+                    text = tr("معكوس", "Mirror"),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 4.dp, end = 4.dp)
+                )
+            }
+
+            // Scale wheel strictly to available container height & width so it NEVER clips at the top or bottom
+            val hasBoundedHeight = maxHeight.value.isFinite() && maxHeight > 0.dp
+            val maxDimension = if (hasBoundedHeight) min(maxWidth, maxHeight) else maxWidth
+            val wheelSizeDp = (maxDimension - 4.dp).coerceIn(112.dp, 200.dp)
+            val isCompact = wheelSizeDp < 176.dp
+            val centerSizeDp = when {
+                wheelSizeDp < 140.dp -> 38.dp
+                isCompact -> 44.dp
+                else -> 52.dp
+            }
+            val nodeVisualSize = when {
+                wheelSizeDp < 140.dp -> 26.dp
+                isCompact -> 30.dp
+                else -> 34.dp
+            }
+            val nodeIconSize = if (wheelSizeDp < 140.dp) 14.dp else 17.dp
+            val orbitInset = when {
+                wheelSizeDp < 140.dp -> 42.dp
+                isCompact -> 52.dp
+                else -> 66.dp
+            }
+            val orbitRadiusDp = ((wheelSizeDp - orbitInset) / 2f).coerceAtLeast(32.dp)
+            val bgRadiusPx = with(density) { (wheelSizeDp / 2f - 2.dp).toPx() }
+            val orbitRadiusPx = with(density) { orbitRadiusDp.toPx() }
+
+            Box(
+                modifier = Modifier.align(Alignment.Center),
                 contentAlignment = Alignment.Center
             ) {
-                val maxDimension = if (maxHeight.value.isFinite() && maxHeight > 0.dp) {
-                    min(maxWidth, maxHeight)
-                } else {
-                    maxWidth
-                }
-                val wheelSizeDp = maxDimension.coerceIn(136.dp, 224.dp)
-                val isCompact = wheelSizeDp < 180.dp
-                val centerSizeDp = if (isCompact) 44.dp else 56.dp
-                val nodeVisualSize = if (isCompact) 30.dp else 36.dp
-                val nodeIconSize = if (isCompact) 16.dp else 19.dp
-                val orbitInset = if (isCompact) 48.dp else 72.dp
-                val orbitRadiusDp = ((wheelSizeDp - orbitInset) / 2f).coerceAtLeast(38.dp)
-                val bgRadiusPx = with(density) { (wheelSizeDp / 2f - 2.dp).toPx() }
-                val orbitRadiusPx = with(density) { orbitRadiusDp.toPx() }
-
                 AnimatedContent(
                     targetState = showLayerSubWheel,
                     transitionSpec = {

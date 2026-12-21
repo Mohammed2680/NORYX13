@@ -157,6 +157,15 @@ class PreferencesRepository(context: Context) {
             .apply()
     }
 
+    fun hasRequestedInitialAudioPermission(): Boolean =
+        prefs.getBoolean(KEY_INITIAL_AUDIO_PERMISSION_REQUESTED, false)
+
+    fun markInitialAudioPermissionRequested() {
+        prefs.edit()
+            .putBoolean(KEY_INITIAL_AUDIO_PERMISSION_REQUESTED, true)
+            .apply()
+    }
+
     companion object {
         private const val KEY_LANGUAGE = "language"
         private const val KEY_THEME_MODE = "themeMode"
@@ -167,5 +176,6 @@ class PreferencesRepository(context: Context) {
         private const val KEY_IMPORTED_FONTS = "videomix_imported_fonts_v1"
         private const val KEY_EDITOR_SETTINGS = "videomix_editor_settings_v1"
         private const val KEY_AUDIO_LIBRARY = "videomix_saved_audio_library_v1"
+        private const val KEY_INITIAL_AUDIO_PERMISSION_REQUESTED = "videomix_initial_audio_perm_requested_v1"
     }
 }

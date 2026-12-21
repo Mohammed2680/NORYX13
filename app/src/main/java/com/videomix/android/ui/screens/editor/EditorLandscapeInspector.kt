@@ -1,23 +1,21 @@
 package com.videomix.android.ui.screens.editor
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -31,7 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -43,6 +41,7 @@ import com.videomix.android.ui.designsystem.VmIcons
 import com.videomix.android.ui.designsystem.VmRadius
 import com.videomix.android.ui.designsystem.VmSpacing
 import com.videomix.android.ui.l10n.tr
+import com.videomix.android.ui.theme.VideoMixTheme
 
 data class LandscapeToolItem(
     val id: String,
@@ -54,9 +53,11 @@ data class LandscapeToolItem(
 )
 
 /**
- * KineMaster-style scrollable side inspector panel exclusively for Landscape mode.
- * Replaces the full-width bottom toolbar so opening any editing tool NEVER hides,
- * covers, or pushes the video preview off-screen.
+ * Clean KineMaster-style Landscape side inspector matching the reference screenshot:
+ * - Header: Back arrow (`<`) at start, Delete icon (Trash) at end.
+ * - Optional 3-item quick action bar right under the header (Replace / Trim-Split / Fine Trim).
+ * - Scrollable single-column list of crisp icon + label + chevron rows (subtle accent bar on active row).
+ * - Detail view opens in-place inside the same container with Back returning to the list.
  */
 @Composable
 fun EditorLandscapeInspector(
@@ -64,25 +65,30 @@ fun EditorLandscapeInspector(
     showToolGrid: Boolean,
     tools: List<LandscapeToolItem>,
     onBack: () -> Unit,
+    quickActions: List<LandscapeToolItem> = emptyList(),
+    onDelete: (() -> Unit)? = null,
     onToggleGrid: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     detailContent: @Composable () -> Unit
 ) {
+    val vmColors = VideoMixTheme.colors
+    val activeIndicator = vmColors.accentRose
+
     Surface(
         modifier = modifier
             .fillMaxSize()
             .testTag("landscape_side_inspector"),
         shape = RoundedCornerShape(VmRadius.lg),
-        color = MaterialTheme.colorScheme.surface,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         tonalElevation = 2.dp
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Compact sticky inspector header
+            // Clean header: Back arrow at start, optional detail title, Delete icon at end
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                    .padding(horizontal = VmSpacing.xxs, vertical = 2.dp),
+                    .heightIn(min = 46.dp)
+                    .padding(horizontal = VmSpacing.xxs),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
@@ -93,11 +99,11 @@ fun EditorLandscapeInspector(
                         imageVector = VmIcons.Back,
                         contentDescription = tr("رجوع", "Back"),
                         tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
                 Text(
-                    text = title,
+                    text = if (showToolGrid) "" else title,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -105,7 +111,19 @@ fun EditorLandscapeInspector(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                if (onToggleGrid != null && !showToolGrid) {
+                if (showToolGrid && onDelete != null) {
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier.testTag("landscape_inspector_delete")
+                    ) {
+                        Icon(
+                            imageVector = VmIcons.Delete,
+                            contentDescription = tr("حذف", "Delete"),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                } else if (onToggleGrid != null && !showToolGrid) {
                     IconButton(
                         onClick = onBack,
                         modifier = Modifier.testTag("landscape_inspector_done")
@@ -113,80 +131,122 @@ fun EditorLandscapeInspector(
                         Icon(
                             imageVector = VmIcons.Check,
                             contentDescription = tr("تم", "Done"),
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
+                            tint = activeIndicator,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 
             if (showToolGrid) {
-                // Scrollable 3-column KineMaster-style tool grid
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
+                // Top 3 quick action buttons (Replace / Trim-Split / Fine Trim)
+                if (quickActions.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = VmSpacing.xs),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        quickActions.forEach { action ->
+                            val tint = when {
+                                !action.enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+                                action.active -> activeIndicator
+                                else -> MaterialTheme.colorScheme.onSurface
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 50.dp)
+                                    .alpha(if (action.enabled) 1f else 0.5f)
+                                    .clickable(enabled = action.enabled, onClick = action.onClick)
+                                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                                    .testTag("landscape_tool_${action.id}"),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = action.icon,
+                                    contentDescription = action.label,
+                                    tint = tint,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    text = action.label,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    fontWeight = if (action.active) FontWeight.Bold else FontWeight.Medium,
+                                    color = tint,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                }
+
+                // Scrollable single-column icon + label + chevron list
+                LazyColumn(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth(),
-                    contentPadding = PaddingValues(VmSpacing.xs),
-                    horizontalArrangement = Arrangement.spacedBy(VmSpacing.xxs),
-                    verticalArrangement = Arrangement.spacedBy(VmSpacing.xxs)
+                        .fillMaxWidth()
                 ) {
                     items(tools, key = { it.id }) { tool ->
-                        val bg = if (tool.active) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerLow
-                        }
                         val tint = when {
                             !tool.enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
-                            tool.active -> MaterialTheme.colorScheme.primary
+                            tool.active -> MaterialTheme.colorScheme.onSurface
                             else -> MaterialTheme.colorScheme.onSurface
                         }
-                        val borderCol = if (tool.active) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
-                        } else {
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                        }
-
-                        Column(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 52.dp)
-                                .alpha(if (tool.enabled) 1f else 0.55f)
-                                .clip(RoundedCornerShape(VmRadius.sm))
-                                .background(bg)
-                                .border(1.dp, borderCol, RoundedCornerShape(VmRadius.sm))
+                                .heightIn(min = 48.dp)
+                                .alpha(if (tool.enabled) 1f else 0.48f)
                                 .clickable(enabled = tool.enabled, onClick = tool.onClick)
-                                .padding(horizontal = 3.dp, vertical = 6.dp)
+                                .padding(end = VmSpacing.sm)
                                 .testTag("landscape_tool_${tool.id}"),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .height(26.dp)
+                                    .background(if (tool.active) activeIndicator else Color.Transparent)
+                            )
+                            Spacer(modifier = Modifier.width(VmSpacing.sm))
                             Icon(
                                 imageVector = tool.icon,
                                 contentDescription = tool.label,
-                                tint = tint,
-                                modifier = Modifier.size(18.dp)
+                                tint = if (tool.active) activeIndicator else tint,
+                                modifier = Modifier.size(20.dp)
                             )
-                            Spacer(modifier = Modifier.size(2.dp))
+                            Spacer(modifier = Modifier.width(VmSpacing.sm))
                             Text(
                                 text = tool.label,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 9.5.sp,
-                                    lineHeight = 11.sp
-                                ),
+                                style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = if (tool.active) FontWeight.Bold else FontWeight.Medium,
-                                color = if (tool.active) MaterialTheme.colorScheme.onPrimaryContainer else tint,
+                                color = tint,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                imageVector = VmIcons.ChevronEnd,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                modifier = Modifier.size(18.dp)
                             )
                         }
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                            modifier = Modifier.padding(start = VmSpacing.md)
+                        )
                     }
                 }
             } else {
-                // Scrollable contextual detail panel (Audio / Text / FX / Chroma / Layer etc.)
+                // Scrollable contextual detail panel
                 Column(
                     modifier = Modifier
                         .weight(1f)

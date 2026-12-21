@@ -23,8 +23,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.background
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -44,11 +49,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -57,6 +71,8 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import com.videomix.android.data.DeviceAudioRepository
+import com.videomix.android.data.DeviceAudioTrack
 import com.videomix.android.data.LiveClipAudioProcessor
 import com.videomix.android.data.MediaEngine
 import com.videomix.android.data.PreferencesRepository
@@ -70,7 +86,14 @@ import com.videomix.android.domain.MediaProject
 import com.videomix.android.domain.SavedAudioEntry
 import com.videomix.android.domain.ToolKind
 import com.videomix.android.domain.formatDuration
+import com.videomix.android.ui.screens.editor.AudioBrowserControlRow
+import com.videomix.android.ui.screens.editor.AudioTrackRow
 import com.videomix.android.ui.screens.editor.ChooseAudioOverlay
+import com.videomix.android.ui.screens.editor.EmptyAudioLibraryCard
+import com.videomix.android.ui.screens.editor.buildCombinedAudioItems
+import com.videomix.android.ui.designsystem.VmButtonVariant
+import com.videomix.android.ui.designsystem.VmRadius
+import com.videomix.android.ui.theme.VideoMixTheme
 import com.videomix.android.ui.designsystem.VmButton
 import com.videomix.android.ui.designsystem.VmCard
 import com.videomix.android.ui.designsystem.VmCenteredContainer
@@ -134,6 +157,103 @@ fun ToolEditorScreen(
     var isRecordingAudio by remember { mutableStateOf(false) }
     var recordingElapsedMs by remember { mutableLongStateOf(0L) }
 
+    // Inline direct device audio browser state for ToolKind.REPLACE_AUDIO
+    val requiredAudioPermission = remember { DeviceAudioRepository.requiredAudioPermission() }
+    var hasAudioPermission by remember {
+        mutableStateOf(DeviceAudioRepository.hasAudioPermission(context))
+    }
+    var deviceAudioTracks by remember { mutableStateOf<List<DeviceAudioTrack>>(emptyList()) }
+    var isLoadingDeviceAudio by remember { mutableStateOf(false) }
+    var audioRefreshTrigger by remember { mutableIntStateOf(0) }
+    var inlineAudioSearch by remember { mutableStateOf("") }
+    var previewingAudioUri by remember { mutableStateOf<String?>(null) }
+    var isAudioPreviewPlaying by remember { mutableStateOf(false) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    val inlineAudioPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasAudioPermission = granted || DeviceAudioRepository.hasAudioPermission(context)
+        audioRefreshTrigger += 1
+    }
+
+    if (kind == ToolKind.REPLACE_AUDIO) {
+        DisposableEffect(lifecycleOwner, context) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    hasAudioPermission = DeviceAudioRepository.hasAudioPermission(context)
+                    savedAudioLibrary = prefs.loadSavedAudioLibrary()
+                    audioRefreshTrigger += 1
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+
+        LaunchedEffect(hasAudioPermission, audioRefreshTrigger) {
+            if (hasAudioPermission) {
+                isLoadingDeviceAudio = deviceAudioTracks.isEmpty()
+                deviceAudioTracks = DeviceAudioRepository.queryDeviceAudioTracks(context)
+                isLoadingDeviceAudio = false
+            } else {
+                deviceAudioTracks = emptyList()
+                isLoadingDeviceAudio = false
+            }
+        }
+    }
+
+    val audioPreviewPlayer = remember(kind) {
+        if (kind == ToolKind.REPLACE_AUDIO) ExoPlayer.Builder(context).build() else null
+    }
+
+    DisposableEffect(audioPreviewPlayer) {
+        if (audioPreviewPlayer == null) {
+            onDispose {}
+        } else {
+            val listener = object : Player.Listener {
+                override fun onIsPlayingChanged(playing: Boolean) {
+                    isAudioPreviewPlaying = playing
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_ENDED) {
+                        isAudioPreviewPlaying = false
+                        previewingAudioUri = null
+                    }
+                }
+            }
+            audioPreviewPlayer.addListener(listener)
+            onDispose {
+                audioPreviewPlayer.removeListener(listener)
+                audioPreviewPlayer.release()
+            }
+        }
+    }
+
+    val stopInlineAudioPreview: () -> Unit = {
+        audioPreviewPlayer?.let { runCatching { it.stop() } }
+        previewingAudioUri = null
+        isAudioPreviewPlaying = false
+    }
+
+    val inlineCombinedAudio = remember(savedAudioLibrary, deviceAudioTracks) {
+        buildCombinedAudioItems(
+            projectTracks = emptyList(),
+            libraryTracks = savedAudioLibrary,
+            deviceTracks = deviceAudioTracks
+        )
+    }
+
+    val inlineFilteredAudio = remember(inlineCombinedAudio, inlineAudioSearch) {
+        val q = inlineAudioSearch.trim()
+        if (q.isEmpty()) inlineCombinedAudio
+        else inlineCombinedAudio.filter {
+            it.entry.name.contains(q, ignoreCase = true) ||
+                it.formatLabel.contains(q, ignoreCase = true) ||
+                (it.artist?.contains(q, ignoreCase = true) == true)
+        }
+    }
+
     var startSecText by remember { mutableStateOf("0.00") }
     var endSecText by remember { mutableStateOf("0.00") }
     var trimStartMs by remember { mutableLongStateOf(0L) }
@@ -180,6 +300,26 @@ fun ToolEditorScreen(
                 .build()
         }
         ExoPlayer.Builder(context, renderersFactory).build()
+    }
+    val toggleInlineAudioPreview: (String) -> Unit = { uriString ->
+        val p = audioPreviewPlayer
+        if (p != null) {
+            if (previewingAudioUri == uriString) {
+                if (p.isPlaying) p.pause() else p.play()
+            } else {
+                runCatching { player.pause() }
+                runCatching {
+                    p.stop()
+                    p.setMediaItem(MediaItem.fromUri(uriString.toUri()))
+                    p.prepare()
+                    p.play()
+                    previewingAudioUri = uriString
+                }.onFailure {
+                    previewingAudioUri = null
+                    isAudioPreviewPlaying = false
+                }
+            }
+        }
     }
     var isPlaying by remember { mutableStateOf(false) }
     var currentPosMs by remember { mutableLongStateOf(0L) }
@@ -310,6 +450,7 @@ fun ToolEditorScreen(
     }
 
     val applyToolAudioEntry: (SavedAudioEntry) -> Unit = { entry ->
+        stopInlineAudioPreview()
         prefs.rememberAudioEntry(entry)
         savedAudioLibrary = prefs.loadSavedAudioLibrary()
         audioUri = Uri.parse(entry.uriString)
@@ -391,6 +532,7 @@ fun ToolEditorScreen(
     }
 
     val runExportInternal: () -> Unit = {
+        stopInlineAudioPreview()
         val currentVideos = videos
         if (!processing && currentVideos.isNotEmpty()) {
             processing = true
@@ -685,16 +827,140 @@ fun ToolEditorScreen(
                                 onMuteChange = { muteEnabled = it }
                             )
                         }
-                        ToolKind.REPLACE_AUDIO -> item {
-                            ReplaceAudioSettingsCard(
-                                audioName = audioName,
-                                audioGain = audioGain,
-                                onPickAudio = {
-                                    savedAudioLibrary = prefs.loadSavedAudioLibrary()
-                                    showChooseAudio = true
-                                },
-                                onGainChange = { audioGain = it }
-                            )
+                        ToolKind.REPLACE_AUDIO -> {
+                            item {
+                                ReplaceAudioSettingsCard(
+                                    audioName = audioName,
+                                    audioGain = audioGain,
+                                    showEmptyActionButton = false,
+                                    onPickAudio = {
+                                        stopInlineAudioPreview()
+                                        savedAudioLibrary = prefs.loadSavedAudioLibrary()
+                                        showChooseAudio = true
+                                    },
+                                    onGainChange = { audioGain = it }
+                                )
+                            }
+                            item {
+                                val vmColors = VideoMixTheme.colors
+                                val actionGradient = remember(vmColors.trimRail, vmColors.accentPrimary) {
+                                    Brush.linearGradient(listOf(vmColors.trimRail, vmColors.accentPrimary))
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)) {
+                                    VmSectionHeader(
+                                        title = tr("اختر الصوت", "Choose Audio"),
+                                        countBadge = if (inlineFilteredAudio.isNotEmpty()) {
+                                            inlineFilteredAudio.size.toString()
+                                        } else null
+                                    )
+                                    AudioBrowserControlRow(
+                                        searchQuery = inlineAudioSearch,
+                                        onSearchQueryChange = { inlineAudioSearch = it },
+                                        actionGradient = actionGradient,
+                                        showRecordAction = true,
+                                        isRecording = isRecordingAudio,
+                                        onBrowseFolders = {
+                                            stopInlineAudioPreview()
+                                            audioPicker.launch(arrayOf("audio/*"))
+                                        },
+                                        onToggleRecord = {
+                                            stopInlineAudioPreview()
+                                            toggleToolRecording()
+                                        }
+                                    )
+                                    if (isRecordingAudio) {
+                                        VmStatusBanner(
+                                            tone = VmStatusTone.Error,
+                                            icon = VmIcons.Mic,
+                                            text = tr(
+                                                "جارٍ تسجيل الصوت… ${formatDuration(recordingElapsedMs)} — اضغط إيقاف لتطبيقه مباشرة.",
+                                                "Recording audio… ${formatDuration(recordingElapsedMs)} — tap Stop to apply."
+                                            )
+                                        )
+                                    } else if (!hasAudioPermission && inlineCombinedAudio.isNotEmpty()) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(VmRadius.md))
+                                                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                                .padding(horizontal = VmSpacing.sm, vertical = VmSpacing.xs),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                        ) {
+                                            Icon(
+                                                imageVector = VmIcons.Info,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = tr(
+                                                    "اسمح بالوصول لعرض ملفات الصوت في جهازك",
+                                                    "Allow audio access to list device tracks"
+                                                ),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.weight(1f),
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            VmButton(
+                                                label = tr("سماح", "Allow"),
+                                                variant = VmButtonVariant.Tonal,
+                                                compact = true,
+                                                onClick = { inlineAudioPermLauncher.launch(requiredAudioPermission) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (isLoadingDeviceAudio && inlineCombinedAudio.isEmpty()) {
+                                item {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = VmSpacing.lg),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(28.dp),
+                                            strokeWidth = 2.5.dp
+                                        )
+                                    }
+                                }
+                            } else if (inlineFilteredAudio.isEmpty()) {
+                                item {
+                                    EmptyAudioLibraryCard(
+                                        isSearching = inlineAudioSearch.isNotBlank(),
+                                        needsPermission = !hasAudioPermission,
+                                        showRecordAction = true,
+                                        isRecording = isRecordingAudio,
+                                        onRequestPermission = { inlineAudioPermLauncher.launch(requiredAudioPermission) },
+                                        onBrowseFolders = {
+                                            stopInlineAudioPreview()
+                                            audioPicker.launch(arrayOf("audio/*"))
+                                        },
+                                        onToggleRecord = {
+                                            stopInlineAudioPreview()
+                                            toggleToolRecording()
+                                        }
+                                    )
+                                }
+                            } else {
+                                items(
+                                    items = inlineFilteredAudio,
+                                    key = { "inline_audio_${it.entry.uriString}" }
+                                ) { audioItem ->
+                                    AudioTrackRow(
+                                        item = audioItem,
+                                        isActive = previewingAudioUri == audioItem.entry.uriString,
+                                        isPlaying = previewingAudioUri == audioItem.entry.uriString && isAudioPreviewPlaying,
+                                        isSelected = audioUri?.toString() == audioItem.entry.uriString,
+                                        onSelect = { applyToolAudioEntry(audioItem.entry) },
+                                        onTogglePreview = { toggleInlineAudioPreview(audioItem.entry.uriString) }
+                                    )
+                                }
+                            }
                         }
                         ToolKind.SPEED -> item {
                             SpeedSettingsCard(

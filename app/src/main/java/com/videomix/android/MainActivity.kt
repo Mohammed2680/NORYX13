@@ -4,6 +4,7 @@ import android.content.pm.ActivityInfo
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,6 +23,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.videomix.android.data.DeviceAudioRepository
 import com.videomix.android.domain.AppThemePreference
 import com.videomix.android.domain.EditorOrientationMode
 import com.videomix.android.domain.MediaProject
@@ -93,6 +95,19 @@ class MainActivity : ComponentActivity() {
             val activeDraft by vm.activeDraft.collectAsStateWithLifecycle()
             val draftHistory by vm.draftHistory.collectAsStateWithLifecycle()
             val savedExportTick by ExportManager.savedProjectTick.collectAsStateWithLifecycle()
+
+            val initialAudioPermissionLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestPermission()
+            ) { /* Permission result is observed on resume inside audio views */ }
+
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                if (!DeviceAudioRepository.hasAudioPermission(this@MainActivity) &&
+                    !vm.prefs.hasRequestedInitialAudioPermission()
+                ) {
+                    vm.prefs.markInitialAudioPermissionRequested()
+                    initialAudioPermissionLauncher.launch(DeviceAudioRepository.requiredAudioPermission())
+                }
+            }
 
             androidx.compose.runtime.LaunchedEffect(savedExportTick) {
                 vm.refreshProjects()

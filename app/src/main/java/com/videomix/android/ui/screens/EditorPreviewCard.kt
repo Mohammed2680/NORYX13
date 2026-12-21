@@ -142,6 +142,7 @@ fun EditorPreviewCard(
     stageHeight: Dp = VmSizes.previewHeight + 16.dp,
     isExpandedPreview: Boolean = false,
     fillAvailableHeight: Boolean = false,
+    minimalOverlay: Boolean = false,
     onToggleExpandPreview: (() -> Unit)? = null,
     showTransportBar: Boolean = true
 ) {
@@ -678,63 +679,65 @@ fun EditorPreviewCard(
 
                 } // end centered dynamic aspect-ratio project canvas
 
-                // Stage corner badges (ratio + mode + speed)
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(VmSpacing.xxs),
-                    horizontalArrangement = Arrangement.spacedBy(VmSpacing.xxs),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    VmBadge(
-                        text = draft.canvasRatio.localizedLabel(isArabic),
-                        containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
-                        contentColor = Color.White
-                    )
+                // Stage corner badges (hidden in minimal KineMaster-style reference view)
+                if (!minimalOverlay) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(VmSpacing.xxs),
+                        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xxs),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        VmBadge(
+                            text = draft.canvasRatio.localizedLabel(isArabic),
+                            containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
+                            contentColor = Color.White
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(VmRadius.pill))
+                                .background(vmColors.scrimDark)
+                                .padding(horizontal = VmSpacing.xs, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = when {
+                                    enginePreviewActive -> tr("معاينة المحرك", "Engine")
+                                    selectedClip?.isStillImage == true -> tr("صورة", "Image")
+                                    draft.imageDisplayMode == ImageDisplayMode.FILL -> tr("ملء", "Fill")
+                                    draft.imageDisplayMode == ImageDisplayMode.FIT -> tr("توافق", "Fit")
+                                    else -> tr("تلقائي", "Auto")
+                                },
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                        if (selectedClip != null && abs(selectedClip.safeSpeed - 1.0) > 0.01) {
+                            VmBadge(
+                                text = String.format(Locale.US, "%.2f×", selectedClip.safeSpeed),
+                                containerColor = Color(0xFF0F766E).copy(alpha = 0.9f),
+                                contentColor = Color.White
+                            )
+                        }
+                    }
+
+                    // Timer pill on outer stage top-end
                     Box(
                         modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(VmSpacing.xxs)
                             .clip(RoundedCornerShape(VmRadius.pill))
                             .background(vmColors.scrimDark)
-                            .padding(horizontal = VmSpacing.xs, vertical = 3.dp)
+                            .padding(horizontal = VmSpacing.sm, vertical = 3.dp)
                     ) {
                         Text(
-                            text = when {
-                                enginePreviewActive -> tr("معاينة المحرك", "Engine")
-                                selectedClip?.isStillImage == true -> tr("صورة", "Image")
-                                draft.imageDisplayMode == ImageDisplayMode.FILL -> tr("ملء", "Fill")
-                                draft.imageDisplayMode == ImageDisplayMode.FIT -> tr("توافق", "Fit")
-                                else -> tr("تلقائي", "Auto")
-                            },
+                            text = "\u2066${formatDuration(positionMs)} / ${formatDuration(durationMs)}\u2069",
                             color = Color.White,
                             style = MaterialTheme.typography.labelSmall
                         )
                     }
-                    if (selectedClip != null && abs(selectedClip.safeSpeed - 1.0) > 0.01) {
-                        VmBadge(
-                            text = String.format(Locale.US, "%.2f×", selectedClip.safeSpeed),
-                            containerColor = Color(0xFF0F766E).copy(alpha = 0.9f),
-                            contentColor = Color.White
-                        )
-                    }
                 }
 
-                // Timer pill on outer stage top-end
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(VmSpacing.xxs)
-                        .clip(RoundedCornerShape(VmRadius.pill))
-                        .background(vmColors.scrimDark)
-                        .padding(horizontal = VmSpacing.sm, vertical = 3.dp)
-                ) {
-                    Text(
-                        text = "\u2066${formatDuration(positionMs)} / ${formatDuration(durationMs)}\u2069",
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                }
-
-                // Expand / Collapse Preview toggle button (floating Reset pill removed for a clean canvas)
+                // Expand / Collapse Preview toggle button (matches reference screenshots)
                 if (onToggleExpandPreview != null) {
                     IconButton(
                         onClick = onToggleExpandPreview,
