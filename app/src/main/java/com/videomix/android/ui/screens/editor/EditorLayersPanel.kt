@@ -610,12 +610,53 @@ fun EditorLayersPanel(
                             }
 
                             LayerType.EFFECT -> {
-                                VmStatusBanner(
-                                    text = tr(
-                                        "افتح تبويب «التأثيرات» أعلاه لاختيار نوع التأثير وشدته وتوقيت ظهوره المستقل.",
-                                        "Open the Effects tab above to pick the overlay effect and intensity."
-                                    ),
-                                    tone = VmStatusTone.Info
+                                val fxList = listOf(
+                                    com.videomix.android.domain.EditorEffect.BLUR,
+                                    com.videomix.android.domain.EditorEffect.PIXELATE,
+                                    com.videomix.android.domain.EditorEffect.SHAPE_MASK,
+                                    com.videomix.android.domain.EditorEffect.LINEAR_MASK,
+                                    com.videomix.android.domain.EditorEffect.VIGNETTE,
+                                    com.videomix.android.domain.EditorEffect.GLOW,
+                                    com.videomix.android.domain.EditorEffect.VHS,
+                                    com.videomix.android.domain.EditorEffect.FILM_GRAIN,
+                                    com.videomix.android.domain.EditorEffect.LIGHT_FLASH,
+                                    com.videomix.android.domain.EditorEffect.OUTLINE,
+                                    com.videomix.android.domain.EditorEffect.MAGNIFIER
+                                )
+                                Text(
+                                    text = tr("نوع طبقة الضبابية / التأثير", "Blur / Effect Layer Type"),
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)) {
+                                    items(fxList) { fx ->
+                                        VmChip(
+                                            label = fx.localizedLabel(isArabic),
+                                            selected = selected.style.visualEffect == fx,
+                                            onClick = {
+                                                onUpdateLayer(
+                                                    selected.copy(
+                                                        name = fx.localizedLabel(isArabic),
+                                                        style = selected.style.copy(visualEffect = fx)
+                                                    )
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+                                VmValueSlider(
+                                    label = if (selected.style.visualEffect == com.videomix.android.domain.EditorEffect.BLUR ||
+                                        selected.style.visualEffect == com.videomix.android.domain.EditorEffect.PIXELATE
+                                    ) {
+                                        tr("شدة الضبابية والتمويه", "Blur / Mosaic Strength")
+                                    } else {
+                                        tr("شدة التأثير", "Effect Intensity")
+                                    },
+                                    value = selected.style.effectIntensity,
+                                    valueText = "${(selected.style.effectIntensity * 100).toInt()}%",
+                                    valueRange = 0.05f..1f,
+                                    onValueChange = {
+                                        onUpdateLayer(selected.copy(style = selected.style.copy(effectIntensity = it)))
+                                    }
                                 )
                             }
                         }

@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import com.videomix.android.domain.ChromaKeySettings
 import kotlin.math.max
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
@@ -46,12 +47,14 @@ object ChromaKeyProcessor {
         val invSpan = 1f / (edge1 - edge0)
         val spill = settings.spillSuppression.coerceIn(0f, 1f)
         val isGreenDominant = keyG >= keyB
+        val detailGamma = 2f.pow((0.5f - settings.detailCurve.coerceIn(0f, 1f)) * 2.2f)
+        val showMask = settings.showMask
 
         for (i in 0 until count) {
             val argb = srcPixels[i]
             val srcA = (argb ushr 24) and 0xFF
             if (srcA == 0) {
-                outPixels[i] = 0
+                outPixels[i] = if (showMask) (0xFF shl 24) else 0
                 continue
             }
             var r = ((argb ushr 16) and 0xFF) / 255f
@@ -64,9 +67,16 @@ object ChromaKeyProcessor {
             val dCr = cr - keyCr
             val dist = sqrt(dCb * dCb + dCr * dCr)
 
-            // Smoothstep(edge0, edge1, dist)
+            // Smoothstep(edge0, edge1, dist) shaped by detailCurve gamma
             val t = ((dist - edge0) * invSpan).coerceIn(0f, 1f)
-            val mask = t * t * (3f - 2f * t)
+            val baseMask = t * t * (3f - 2f * t)
+            val mask = baseMask.coerceIn(0f, 1f).pow(detailGamma).coerceIn(0f, 1f)
+
+            if (showMask) {
+                val m = (mask * 255f).roundToInt().coerceIn(0, 255)
+                outPixels[i] = (0xFF shl 24) or (m shl 16) or (m shl 8) or m
+                continue
+            }
 
             // Edge spill suppression reduces reflected green/blue tint near transparent boundary
             if (spill > 0.005f && mask < 0.995f) {
@@ -138,6 +148,8 @@ object ChromaKeyProcessor {
         h = 31 * h + (settings.smoothness * 100f).roundToInt()
         h = 31 * h + (settings.feathering * 100f).roundToInt()
         h = 31 * h + (settings.spillSuppression * 100f).roundToInt()
+        h = 31 * h + (settings.detailCurve * 100f).roundToInt()
+        h = 31 * h + (if (settings.showMask) 1 else 0)
         h = 31 * h + (settings.backgroundImageUri?.hashCode() ?: 0)
         h = 31 * h + (settings.backgroundVideoUri?.hashCode() ?: 0)
         return h

@@ -438,7 +438,7 @@ class CoreEngineLogicTest {
 
     @Test
     fun unifiedToolbar_hasTwelveCategoriesAndPersistsLayerChromaAndPan() {
-        assertEquals(12, EditorPanel.entries.size)
+        assertEquals(25, EditorPanel.entries.size)
 
         val draft = EditorDraft(
             clips = listOf(

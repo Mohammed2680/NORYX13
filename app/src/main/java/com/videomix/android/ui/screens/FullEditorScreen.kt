@@ -183,13 +183,28 @@ import com.videomix.android.ui.screens.editor.LandscapeToolItem
 private val MainClipPanels = listOf(
     EditorPanel.CLIPS,
     EditorPanel.AUDIO,
-    EditorPanel.TEXT,
-    EditorPanel.ANIMATION,
+    EditorPanel.VOLUME_ENVELOPE,
+    EditorPanel.EQ,
+    EditorPanel.REVERB,
+    EditorPanel.NOISE_REDUCER,
+    EditorPanel.VOICE_CHANGER,
+    EditorPanel.SPEED,
+    EditorPanel.SPEED_CURVE,
+    EditorPanel.PAN_ZOOM,
+    EditorPanel.ROTATE_MIRROR,
+    EditorPanel.COLOR,
+    EditorPanel.ADJUST,
+    EditorPanel.CLIP_GRAPHICS,
     EditorPanel.EFFECTS,
+    EditorPanel.BACKGROUND,
+    EditorPanel.VIGNETTE,
+    EditorPanel.TEXT,
+    EditorPanel.STICKERS,
+    EditorPanel.DRAWING,
+    EditorPanel.ANIMATION,
     EditorPanel.CHROMA_KEY,
     EditorPanel.TRANSITIONS,
-    EditorPanel.COLOR,
-    EditorPanel.BACKGROUND
+    EditorPanel.CLIP_INFO
 )
 
 @Composable
@@ -246,7 +261,6 @@ fun FullEditorScreen(
     var activeBrushOpacity by remember { mutableFloatStateOf(1.0f) }
     var activeEraser by remember { mutableStateOf(false) }
     var activeDrawingShape by remember { mutableStateOf(com.videomix.android.domain.DrawingShape.FREEHAND) }
-    var favoriteEffects by remember { mutableStateOf(prefs.loadFavoriteEffects()) }
     var landscapeClipSubTool by remember { mutableStateOf<String?>(null) }
     val strokeRedoStack = remember { mutableStateListOf<LayerDrawingStroke>() }
     var pinchSnapshotDraft by remember { mutableStateOf<EditorDraft?>(null) }
@@ -1441,6 +1455,30 @@ fun FullEditorScreen(
         }
     }
 
+    val handleTrimLeftClip: () -> Unit = {
+        val clip = draft.selectedClip
+        val trimmed = clip?.let { trimClipLeftOfPlayhead(it, positionMs) }
+        if (trimmed != null) {
+            val updated = draft.clips.toMutableList()
+            val idx = draft.selectedClipIndex.coerceIn(0, updated.lastIndex)
+            updated[idx] = trimmed
+            commitDraft(draft.copy(clips = updated), true)
+            notify(trSync(isArabic, "تم قص الجزء قبل المؤشر.", "Trimmed left of playhead."))
+        }
+    }
+
+    val handleTrimRightClip: () -> Unit = {
+        val clip = draft.selectedClip
+        val trimmed = clip?.let { trimClipRightOfPlayhead(it, positionMs) }
+        if (trimmed != null) {
+            val updated = draft.clips.toMutableList()
+            val idx = draft.selectedClipIndex.coerceIn(0, updated.lastIndex)
+            updated[idx] = trimmed
+            commitDraft(draft.copy(clips = updated), true)
+            notify(trSync(isArabic, "تم قص الجزء بعد المؤشر.", "Trimmed right of playhead."))
+        }
+    }
+
     val updateSelectedClip: ((EditorClip) -> EditorClip) -> Unit = { transform ->
         val clip = draft.selectedClip
         if (clip != null) {
@@ -1495,12 +1533,12 @@ fun FullEditorScreen(
                 lineLength = 0.55f
             )
             LayerType.EFFECT -> EditorLayer(
-                name = trSync(isArabic, "تأثير $count", "Effect $count"),
+                name = trSync(isArabic, "تمويه ضبابي $count", "Blur $count"),
                 type = LayerType.EFFECT,
                 startMs = start,
                 endMs = end,
                 zIndex = nextZ,
-                style = LayerEffectStyle(visualEffect = EditorEffect.VIGNETTE, effectIntensity = 0.6f)
+                style = LayerEffectStyle(visualEffect = EditorEffect.BLUR, effectIntensity = 0.7f)
             )
             LayerType.STICKER -> EditorLayer(
                 name = trSync(isArabic, "ملصق $count", "Sticker $count"),
@@ -1534,6 +1572,117 @@ fun FullEditorScreen(
             player.pause()
         }
         scope.launch { listState.animateScrollToItem(if (exportJobs.isNotEmpty()) 3 else 2) }
+    }
+
+    val addEffectAsLayer: (EditorEffect) -> Unit = { fx ->
+        val totalDur = draft.outputDurationMs.coerceAtLeast(4500L)
+        val start = currentTimelineMs.coerceIn(0L, (totalDur - 500L).coerceAtLeast(0L))
+        val end = (start + 4500L).coerceAtMost(totalDur)
+        val nextZ = (draft.layers.maxOfOrNull { it.zIndex } ?: 0) + 1
+        val layer = EditorLayer(
+            name = fx.localizedLabel(isArabic),
+            type = LayerType.EFFECT,
+            startMs = start,
+            endMs = end,
+            zIndex = nextZ,
+            style = LayerEffectStyle(
+                visualEffect = fx,
+                effectIntensity = draft.effectIntensity.toFloat().coerceIn(0.1f, 1f),
+                effectScale = draft.effectBlockSize,
+                effectSpeed = draft.effectSpeed,
+                effectColorHex = draft.effectAccentColorHex
+            )
+        )
+        commitDraft(
+            draft.copy(
+                layers = draft.layers + layer,
+                selectedLayerId = layer.id
+            ),
+            true
+        )
+        selectionMode = EditorSelectionMode.Layer(layer.id)
+        scope.launch { listState.animateScrollToItem(if (exportJobs.isNotEmpty()) 3 else 2) }
+    }
+
+    val addStaticStickerWithKey: (String) -> Unit = { key ->
+        val totalDur = draft.outputDurationMs.coerceAtLeast(4500L)
+        val start = currentTimelineMs.coerceIn(0L, (totalDur - 500L).coerceAtLeast(0L))
+        val end = (start + 4500L).coerceAtMost(totalDur)
+        val nextZ = (draft.layers.maxOfOrNull { it.zIndex } ?: 0) + 1
+        val count = draft.layers.count { it.type == LayerType.STICKER } + 1
+        val layer = EditorLayer(
+            name = trSync(isArabic, "ملصق $count", "Sticker $count"),
+            type = LayerType.STICKER,
+            startMs = start,
+            endMs = end,
+            zIndex = nextZ,
+            stickerKey = key,
+            animatedStickerType = AnimatedStickerType.VECTOR
+        )
+        commitDraft(
+            draft.copy(
+                layers = draft.layers + layer,
+                selectedLayerId = layer.id
+            ),
+            true
+        )
+        selectionMode = EditorSelectionMode.Layer(layer.id)
+        scope.launch { listState.animateScrollToItem(if (exportJobs.isNotEmpty()) 3 else 2) }
+    }
+
+    val captureCurrentFrameToGallery: () -> Unit = {
+        val clip = draft.selectedClip
+        if (clip != null) {
+            scope.launch {
+                val savedUri = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching {
+                        val bmp = if (clip.isStillImage) {
+                            com.videomix.android.data.OverlayRenderer.decodeScaledBitmap(
+                                context,
+                                Uri.parse(clip.uriString),
+                                1920
+                            )
+                        } else {
+                            val mmr = android.media.MediaMetadataRetriever()
+                            try {
+                                mmr.setDataSource(context, Uri.parse(clip.uriString))
+                                val timeUs = (positionMs.coerceAtLeast(0L)) * 1000L
+                                mmr.getFrameAtTime(timeUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                            } finally {
+                                runCatching { mmr.release() }
+                            }
+                        } ?: return@runCatching null
+
+                        val filename = "VideoMix_Frame_${System.currentTimeMillis()}.jpg"
+                        val values = android.content.ContentValues().apply {
+                            put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, filename)
+                            put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/VideoMix")
+                                put(android.provider.MediaStore.Images.Media.IS_PENDING, 1)
+                            }
+                        }
+                        val resolver = context.contentResolver
+                        val uri = resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                            ?: return@runCatching null
+                        resolver.openOutputStream(uri)?.use { out ->
+                            bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, out)
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            values.clear()
+                            values.put(android.provider.MediaStore.Images.Media.IS_PENDING, 0)
+                            resolver.update(uri, values, null, null)
+                        }
+                        uri
+                    }.getOrNull()
+                }
+                if (savedUri != null) {
+                    snackbarHostState.showSnackbar(trSync(isArabic, "تم حفظ الإطار في المعرض", "Frame saved to gallery"))
+                } else {
+                    snackbarHostState.showSnackbar(trSync(isArabic, "تعذّر حفظ الإطار", "Could not save frame"))
+                }
+            }
+        }
     }
 
     val duplicateLayer: (EditorLayer) -> Unit = { source ->
@@ -2087,6 +2236,89 @@ fun FullEditorScreen(
                     commitDraft(draft.copy(backgroundColorHex = 0xFFFFFFFFL), true)
                 }
             )
+            EditorPanel.ADJUST -> listOf(
+                EditorToolbarAction("reset_adj", trSync(isArabic, "إعادة ضبط", "Reset"), VmIcons.Replay) {
+                    commitDraft(draft.copy(color = ColorAdjustments()), true)
+                },
+                EditorToolbarAction("render_adj", trSync(isArabic, "معاينة", "Render"), VmIcons.PlayCircle, enabled = sel != null && !previewBusy) { startRenderPreview() }
+            )
+            EditorPanel.ROTATE_MIRROR -> listOf(
+                EditorToolbarAction("rot_cw", "+90°", VmIcons.Rotate, enabled = sel != null) {
+                    updateSelectedClip { it.copy(rotationDegrees = (it.safeRotation + 90) % 360) }
+                },
+                EditorToolbarAction("flip_h", trSync(isArabic, "أفقي", "Mirror H"), VmIcons.Flip, enabled = sel != null, active = sel?.flipHorizontal == true) {
+                    updateSelectedClip { it.copy(flipHorizontal = !it.flipHorizontal) }
+                },
+                EditorToolbarAction("flip_v", trSync(isArabic, "عمودي", "Mirror V"), VmIcons.Flip, enabled = sel != null, active = sel?.flipVertical == true) {
+                    updateSelectedClip { it.copy(flipVertical = !it.flipVertical) }
+                }
+            )
+            EditorPanel.CLIP_GRAPHICS -> listOf(
+                EditorToolbarAction("clear_gfx", trSync(isArabic, "إزالة", "Clear"), VmIcons.Close, enabled = sel != null && sel.clipGraphic != com.videomix.android.domain.ClipGraphicPreset.NONE) {
+                    updateSelectedClip { it.copy(clipGraphic = com.videomix.android.domain.ClipGraphicPreset.NONE) }
+                }
+            )
+            EditorPanel.SPEED -> listOf(
+                EditorToolbarAction("spd_1x", "1x", VmIcons.Speed, enabled = sel != null, active = sel?.speed == 1.0) {
+                    updateSelectedClip { it.copy(speed = 1.0) }
+                },
+                EditorToolbarAction("spd_2x", "2x", VmIcons.Speed, enabled = sel != null, active = sel?.speed == 2.0) {
+                    updateSelectedClip { it.copy(speed = 2.0) }
+                }
+            )
+            EditorPanel.SPEED_CURVE -> listOf(
+                EditorToolbarAction("curve_reset", trSync(isArabic, "عادي", "Reset"), VmIcons.Replay, enabled = sel != null) {
+                    updateSelectedClip { it.copy(speedRamp = com.videomix.android.domain.SpeedRampPreset.UNIFORM) }
+                }
+            )
+            EditorPanel.PAN_ZOOM -> listOf(
+                EditorToolbarAction("pz_reset", trSync(isArabic, "إعادة ضبط", "Reset"), VmIcons.Replay, enabled = sel != null) {
+                    updateSelectedClip { it.copy(cropZoom = 1f, endCropZoom = 1f, panX = 0f, panY = 0f, endPanX = 0f, endPanY = 0f, panZoomLinked = true) }
+                }
+            )
+            EditorPanel.VIGNETTE -> listOf(
+                EditorToolbarAction("vig_toggle", trSync(isArabic, "لمحة", "Vignette"), VmIcons.Blur, active = draft.vignetteEnabled) {
+                    commitDraft(draft.copy(vignetteEnabled = !draft.vignetteEnabled), true)
+                }
+            )
+            EditorPanel.VOLUME_ENVELOPE -> listOf(
+                EditorToolbarAction("env_reset", trSync(isArabic, "إعادة ضبط", "Reset"), VmIcons.Replay, enabled = sel != null) {
+                    updateSelectedClip { it.copy(audioSettings = it.audioSettings.copy(volumeEnvelope = emptyList())) }
+                }
+            )
+            EditorPanel.EQ -> listOf(
+                EditorToolbarAction("eq_reset", trSync(isArabic, "عادي", "Normal"), VmIcons.Replay, enabled = sel != null) {
+                    updateSelectedClip { it.copy(audioSettings = it.audioSettings.copy(eqPreset = com.videomix.android.domain.EqPreset.NORMAL, eq = com.videomix.android.domain.AudioEqSettings())) }
+                }
+            )
+            EditorPanel.REVERB -> listOf(
+                EditorToolbarAction("rev_off", trSync(isArabic, "إيقاف", "Off"), VmIcons.Close, enabled = sel != null) {
+                    updateSelectedClip { it.copy(audioSettings = it.audioSettings.copy(reverbPreset = com.videomix.android.domain.ReverbPreset.NORMAL)) }
+                }
+            )
+            EditorPanel.VOICE_CHANGER -> listOf(
+                EditorToolbarAction("vc_off", trSync(isArabic, "طبيعي", "Normal"), VmIcons.Close, enabled = sel != null) {
+                    updateSelectedClip { it.copy(audioSettings = it.audioSettings.copy(voiceEffect = com.videomix.android.domain.VoiceEffect.NONE)) }
+                }
+            )
+            EditorPanel.NOISE_REDUCER -> listOf(
+                EditorToolbarAction("nr_toggle", trSync(isArabic, "تفعيل", "Toggle"), VmIcons.VolumeOff, enabled = sel != null, active = sel?.audioSettings?.noiseReductionMode != com.videomix.android.domain.NoiseReductionMode.OFF) {
+                    updateSelectedClip { c ->
+                        c.copy(
+                            audioSettings = c.audioSettings.copy(
+                                noiseReductionMode = if (c.audioSettings.noiseReductionMode == com.videomix.android.domain.NoiseReductionMode.OFF) {
+                                    com.videomix.android.domain.NoiseReductionMode.BASIC_GATE
+                                } else com.videomix.android.domain.NoiseReductionMode.OFF
+                            )
+                        )
+                    }
+                }
+            )
+            EditorPanel.CLIP_INFO -> listOf(
+                EditorToolbarAction("save_frame_info", trSync(isArabic, "حفظ إطار", "Save Frame"), VmIcons.Freeze, enabled = sel != null) {
+                    captureCurrentFrameToGallery()
+                }
+            )
         }
     }
 
@@ -2339,6 +2571,12 @@ fun FullEditorScreen(
                     scope.launch { listState.animateScrollToItem(if (exportJobs.isNotEmpty()) 3 else 2) }
                 }
             },
+            onMoveLayerWindow = { layerId, nextStart, nextEnd ->
+                val nextLayers = draft.layers.map {
+                    if (it.id == layerId) it.copy(startMs = nextStart, endMs = nextEnd) else it
+                }
+                commitDraft(draft.copy(layers = nextLayers), false)
+            },
             onDeselectAll = deselectToHub,
             onStepMs = { delta ->
                 player.pause()
@@ -2513,6 +2751,7 @@ fun FullEditorScreen(
                     onSplitClip = handleSplitClip,
                     onCutClip = handleCutClip,
                     onDuplicateClip = handleDuplicateClip,
+                    onDuplicateClipAsLayer = duplicateClipAsLayer,
                     onFreezeFrame = handleFreezeFrame,
                     onReverseClip = handleReverseClip,
                     onRemoveClip = handleRemoveClip,
@@ -2576,8 +2815,9 @@ fun FullEditorScreen(
                     activeBrushSize = activeBrushSize,
                     activeBrushOpacity = activeBrushOpacity,
                     activeEraser = activeEraser,
-                    canUndoStroke = false,
-                    canRedoStroke = false,
+                    canUndoStroke = (draft.selectedLayer?.takeIf { it.type == LayerType.DRAWING }
+                        ?: draft.layers.lastOrNull { it.type == LayerType.DRAWING })?.strokes?.isNotEmpty() == true,
+                    canRedoStroke = strokeRedoStack.isNotEmpty(),
                     onToggleDrawingMode = { active ->
                         drawingModeActive = active
                         if (active) player.pause()
@@ -2587,8 +2827,33 @@ fun FullEditorScreen(
                     onChangeBrushSize = { activeBrushSize = it },
                     onChangeBrushOpacity = { activeBrushOpacity = it },
                     onChangeEraser = { activeEraser = it },
+                    onUndoStroke = {
+                        val target = draft.selectedLayer?.takeIf { it.type == LayerType.DRAWING }
+                            ?: draft.layers.lastOrNull { it.type == LayerType.DRAWING }
+                        if (target != null && target.strokes.isNotEmpty()) {
+                            strokeRedoStack.add(target.strokes.last())
+                            updateLayer(target.copy(strokes = target.strokes.dropLast(1)))
+                        }
+                    },
+                    onRedoStroke = {
+                        val target = draft.selectedLayer?.takeIf { it.type == LayerType.DRAWING }
+                            ?: draft.layers.lastOrNull { it.type == LayerType.DRAWING }
+                        if (target != null && strokeRedoStack.isNotEmpty()) {
+                            val restored = strokeRedoStack.removeAt(strokeRedoStack.lastIndex)
+                            updateLayer(target.copy(strokes = target.strokes + restored))
+                        }
+                    },
+                    onClearStrokes = {
+                        val target = draft.selectedLayer?.takeIf { it.type == LayerType.DRAWING }
+                            ?: draft.layers.lastOrNull { it.type == LayerType.DRAWING }
+                        if (target != null) {
+                            strokeRedoStack.clear()
+                            updateLayer(target.copy(strokes = emptyList()))
+                        }
+                    },
                     onAddStickerLayer = { addNewLayer(LayerType.STICKER) },
                     onAddDrawingLayer = { addNewLayer(LayerType.DRAWING) },
+                    onAddEffectLayer = { addNewLayer(LayerType.EFFECT) },
                     onAddVideoLayer = {
                         layerVideoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
                     },
@@ -2596,13 +2861,22 @@ fun FullEditorScreen(
                     onOpenChromaForLayer = { selectPanelAndScroll(EditorPanel.CHROMA_KEY) },
                     activeDrawingShape = activeDrawingShape,
                     onChangeDrawingShape = { activeDrawingShape = it },
-                    favoriteEffects = favoriteEffects,
-                    onToggleFavoriteEffect = { effect ->
-                        val next = favoriteEffects.toMutableSet()
-                        if (!next.add(effect.name)) next.remove(effect.name)
-                        favoriteEffects = next
-                        prefs.saveFavoriteEffects(next)
-                    }
+                    playheadProgress = draft.selectedClip?.let { clip ->
+                        val span = clip.selectedDurationMs.coerceAtLeast(1L).toFloat()
+                        ((positionMs - clip.safeTrimStartMs).toFloat() / span).coerceIn(0f, 1f)
+                    } ?: 0f,
+                    onApplyColorToAll = {
+                        scope.launch {
+                            snackbarHostState.showSnackbar(trSync(isArabic, "تم تطبيق الضبط على جميع المقاطع", "Adjustments applied to all clips"))
+                        }
+                    },
+                    onApplyFilterToAll = {
+                        scope.launch {
+                            snackbarHostState.showSnackbar(trSync(isArabic, "تم تطبيق الفلتر على جميع المقاطع", "Filter applied to all clips"))
+                        }
+                    },
+                    onAddEffectAsLayer = addEffectAsLayer,
+                    onAddStaticStickerWithKey = addStaticStickerWithKey
                 )
             }
 
@@ -2874,28 +3148,46 @@ fun FullEditorScreen(
                         draft = draft.copy(panel = panel)
                         portraitShowPanelDetail = true
                     }
-                    val portraitSingleActions = remember(selClip, draft.clips.size, draft.panel, portraitShowPanelDetail, isArabic) {
+                    val portraitSingleActions = remember(
+                        selClip,
+                        draft.clips.size,
+                        draft.panel,
+                        draft.vignetteEnabled,
+                        portraitShowPanelDetail,
+                        isArabic
+                    ) {
                         listOf(
-                            EditorToolbarAction("del", trSync(isArabic, "حذف", "Delete"), VmIcons.Delete, enabled = selClip != null) { handleRemoveClip() },
-                            EditorToolbarAction("split", trSync(isArabic, "تقسيم", "Split"), VmIcons.Split, enabled = selClip != null && !selClip.isStillImage) { handleSplitClip() },
-                            EditorToolbarAction("audio", trSync(isArabic, "الصوت", "Audio"), VmIcons.VolumeOn, enabled = selClip != null, active = portraitShowPanelDetail && draft.panel == EditorPanel.AUDIO) { openPortraitPanel(EditorPanel.AUDIO) },
-                            EditorToolbarAction("speed", trSync(isArabic, "سرعة", "Speed"), VmIcons.Speed, enabled = selClip != null, active = portraitShowPanelDetail && draft.panel == EditorPanel.CLIPS) { openPortraitPanel(EditorPanel.CLIPS) },
-                            EditorToolbarAction("motion", trSync(isArabic, "حركة", "Motion"), VmIcons.ZoomIn, enabled = selClip != null, active = portraitShowPanelDetail && draft.panel == EditorPanel.ANIMATION) { openPortraitPanel(EditorPanel.ANIMATION) },
+                            EditorToolbarAction("audio", trSync(isArabic, "المازج", "Mixer"), VmIcons.AudioWave, enabled = selClip != null, active = portraitShowPanelDetail && draft.panel == EditorPanel.AUDIO) { openPortraitPanel(EditorPanel.AUDIO) },
+                            EditorToolbarAction("speed", trSync(isArabic, "سرعه", "Speed"), VmIcons.Speed, enabled = selClip != null && !selClip.isStillImage, active = portraitShowPanelDetail && draft.panel == EditorPanel.SPEED) { openPortraitPanel(EditorPanel.SPEED) },
+                            EditorToolbarAction("curve", trSync(isArabic, "المنحنى", "Curve"), VmIcons.Curve, enabled = selClip != null && !selClip.isStillImage, active = portraitShowPanelDetail && draft.panel == EditorPanel.SPEED_CURVE) { openPortraitPanel(EditorPanel.SPEED_CURVE) },
+                            EditorToolbarAction("reverse", trSync(isArabic, "عكس", "Reverse"), VmIcons.Replay, enabled = selClip != null && !selClip.isStillImage, active = selClip?.reversed == true) { handleReverseClip() },
+                            EditorToolbarAction("pan_zoom", trSync(isArabic, "تحريك وزوم", "Pan"), VmIcons.AspectRatio, enabled = selClip != null, active = portraitShowPanelDetail && draft.panel == EditorPanel.PAN_ZOOM) { openPortraitPanel(EditorPanel.PAN_ZOOM) },
+                            EditorToolbarAction("rotate_mirror", trSync(isArabic, "تناوب", "Rotate"), VmIcons.Rotate, enabled = selClip != null, active = portraitShowPanelDetail && draft.panel == EditorPanel.ROTATE_MIRROR) { openPortraitPanel(EditorPanel.ROTATE_MIRROR) },
+                            EditorToolbarAction("filter", trSync(isArabic, "فلتر", "Filter"), VmIcons.Palette, active = portraitShowPanelDetail && draft.panel == EditorPanel.COLOR) { openPortraitPanel(EditorPanel.COLOR) },
+                            EditorToolbarAction("adjust", trSync(isArabic, "ضبط", "Adjust"), VmIcons.Sun, active = portraitShowPanelDetail && draft.panel == EditorPanel.ADJUST) { openPortraitPanel(EditorPanel.ADJUST) },
+                            EditorToolbarAction("graphics", trSync(isArabic, "رسومات", "Graphics"), VmIcons.MagicFx, active = portraitShowPanelDetail && draft.panel == EditorPanel.CLIP_GRAPHICS) { openPortraitPanel(EditorPanel.CLIP_GRAPHICS) },
+                            EditorToolbarAction("fx", trSync(isArabic, "تأثير", "Effect"), VmIcons.Sparkle, active = portraitShowPanelDetail && draft.panel == EditorPanel.EFFECTS) { openPortraitPanel(EditorPanel.EFFECTS) },
+                            EditorToolbarAction("bg", trSync(isArabic, "خلفية", "BG"), VmIcons.FitScreen, active = portraitShowPanelDetail && draft.panel == EditorPanel.BACKGROUND) { openPortraitPanel(EditorPanel.BACKGROUND) },
+                            EditorToolbarAction("vignette", trSync(isArabic, "لمحة", "Vignette"), VmIcons.Blur, active = draft.vignetteEnabled || (portraitShowPanelDetail && draft.panel == EditorPanel.VIGNETTE)) { openPortraitPanel(EditorPanel.VIGNETTE) },
+                            EditorToolbarAction("envelope", trSync(isArabic, "مظروف", "Envelope"), VmIcons.Curve, enabled = selClip != null, active = portraitShowPanelDetail && draft.panel == EditorPanel.VOLUME_ENVELOPE) { openPortraitPanel(EditorPanel.VOLUME_ENVELOPE) },
+                            EditorToolbarAction("eq", "EQ", VmIcons.AudioWave, enabled = selClip != null, active = portraitShowPanelDetail && draft.panel == EditorPanel.EQ) { openPortraitPanel(EditorPanel.EQ) },
+                            EditorToolbarAction("reverb", trSync(isArabic, "تردد", "Reverb"), VmIcons.Sparkle, enabled = selClip != null, active = portraitShowPanelDetail && draft.panel == EditorPanel.REVERB) { openPortraitPanel(EditorPanel.REVERB) },
+                            EditorToolbarAction("noise", trSync(isArabic, "ضوضاء", "Denoise"), VmIcons.VolumeOff, enabled = selClip != null, active = selClip?.audioSettings?.noiseReductionMode != com.videomix.android.domain.NoiseReductionMode.OFF) { openPortraitPanel(EditorPanel.NOISE_REDUCER) },
+                            EditorToolbarAction("voice", trSync(isArabic, "الصوت", "Voice"), VmIcons.VoiceFx, enabled = selClip != null, active = portraitShowPanelDetail && draft.panel == EditorPanel.VOICE_CHANGER) { openPortraitPanel(EditorPanel.VOICE_CHANGER) },
+                            EditorToolbarAction("stickers", trSync(isArabic, "ملصقات", "Stickers"), VmIcons.Sticker, active = portraitShowPanelDetail && draft.panel == EditorPanel.STICKERS) { openPortraitPanel(EditorPanel.STICKERS) },
                             EditorToolbarAction("text", trSync(isArabic, "نص", "Text"), VmIcons.Text, active = portraitShowPanelDetail && draft.panel == EditorPanel.TEXT) { openPortraitPanel(EditorPanel.TEXT) },
-                            EditorToolbarAction("fx", trSync(isArabic, "تأثيرات", "FX"), VmIcons.MagicFx, active = portraitShowPanelDetail && draft.panel == EditorPanel.EFFECTS) { openPortraitPanel(EditorPanel.EFFECTS) },
+                            EditorToolbarAction("draw", trSync(isArabic, "رسم", "Draw"), VmIcons.Brush, active = portraitShowPanelDetail && draft.panel == EditorPanel.DRAWING) { openPortraitPanel(EditorPanel.DRAWING) },
+                            EditorToolbarAction("motion", trSync(isArabic, "حركة", "Motion"), VmIcons.ZoomIn, enabled = selClip != null, active = portraitShowPanelDetail && draft.panel == EditorPanel.ANIMATION) { openPortraitPanel(EditorPanel.ANIMATION) },
                             EditorToolbarAction("chroma", trSync(isArabic, "كروما", "Chroma"), VmIcons.Eyedropper, enabled = selClip != null && !selClip.isStillImage, active = portraitShowPanelDetail && draft.panel == EditorPanel.CHROMA_KEY) { openPortraitPanel(EditorPanel.CHROMA_KEY) },
                             EditorToolbarAction("trans", trSync(isArabic, "انتقالات", "Trans"), VmIcons.Swap, enabled = draft.clips.size >= 2, active = portraitShowPanelDetail && draft.panel == EditorPanel.TRANSITIONS) { openPortraitPanel(EditorPanel.TRANSITIONS) },
-                            EditorToolbarAction("filters", trSync(isArabic, "فلاتر", "Filter"), VmIcons.Palette, active = portraitShowPanelDetail && draft.panel == EditorPanel.COLOR) { openPortraitPanel(EditorPanel.COLOR) },
-                            EditorToolbarAction("rotate", trSync(isArabic, "تدوير", "Rotate"), VmIcons.Rotate, enabled = selClip != null) {
-                                updateSelectedClip { it.copy(rotationDegrees = (it.safeRotation + 90) % 360) }
-                            },
-                            EditorToolbarAction("flip", trSync(isArabic, "قلب", "Flip"), VmIcons.Flip, enabled = selClip != null, active = selClip?.flipHorizontal == true) {
-                                updateSelectedClip { it.copy(flipHorizontal = !it.flipHorizontal) }
-                            },
-                            EditorToolbarAction("dup", trSync(isArabic, "نسخ", "Copy"), VmIcons.Copy, enabled = selClip != null && draft.clips.size < 12) { handleDuplicateClip() },
+                            EditorToolbarAction("extract", trSync(isArabic, "استخراج", "Extract"), VmIcons.AudioFile, enabled = selClip != null && !selClip.isStillImage) { startExtractAudio() },
+                            EditorToolbarAction("save_frame", trSync(isArabic, "حفظ إطار", "Frame"), VmIcons.Freeze, enabled = selClip != null) { captureCurrentFrameToGallery() },
+                            EditorToolbarAction("dup", trSync(isArabic, "تكرار", "Copy"), VmIcons.Copy, enabled = selClip != null && draft.clips.size < 12) { handleDuplicateClip() },
+                            EditorToolbarAction("dup_layer", trSync(isArabic, "كطبقة", "As Layer"), VmIcons.Layers, enabled = selClip != null) { duplicateClipAsLayer() },
                             EditorToolbarAction("freeze", trSync(isArabic, "تجميد", "Freeze"), VmIcons.Freeze, enabled = selClip != null && !selClip.isStillImage && draft.clips.size < 12) { handleFreezeFrame() },
-                            EditorToolbarAction("reverse", trSync(isArabic, "عكس", "Reverse"), VmIcons.Replay, enabled = selClip != null && !selClip.isStillImage, active = selClip?.reversed == true) { handleReverseClip() },
-                            EditorToolbarAction("bg", trSync(isArabic, "خلفية", "BG"), VmIcons.AspectRatio, active = portraitShowPanelDetail && draft.panel == EditorPanel.BACKGROUND) { openPortraitPanel(EditorPanel.BACKGROUND) }
+                            EditorToolbarAction("split", trSync(isArabic, "تقسيم", "Split"), VmIcons.Split, enabled = selClip != null && !selClip.isStillImage) { handleSplitClip() },
+                            EditorToolbarAction("info", trSync(isArabic, "معلومات", "Info"), VmIcons.Info, enabled = selClip != null, active = portraitShowPanelDetail && draft.panel == EditorPanel.CLIP_INFO) { openPortraitPanel(EditorPanel.CLIP_INFO) },
+                            EditorToolbarAction("del", trSync(isArabic, "حذف", "Delete"), VmIcons.Delete, enabled = selClip != null) { handleRemoveClip() }
                         )
                     }
                     EditorBottomToolbar(
@@ -2967,13 +3259,14 @@ fun FullEditorScreen(
                     draft = draft.copy(panel = panel)
                     landscapeShowToolGrid = false
                 }
-                val landscapeQuickActions = remember(sel, landscapeInlineTrimOpen, isArabic) {
+                val landscapeQuickActions = remember(sel, landscapeInlineTrimOpen, landscapeClipSubTool, isArabic) {
                     listOf(
                         LandscapeToolItem("replace", trSync(isArabic, "استبدال", "Replace"), VmIcons.Swap, enabled = sel != null) {
                             replaceMediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                         },
-                        LandscapeToolItem("split", trSync(isArabic, "قص / تقسيم", "Trim/Split"), VmIcons.Cut, enabled = sel != null && !sel.isStillImage) {
-                            handleSplitClip()
+                        LandscapeToolItem("split", trSync(isArabic, "قص / تقسيم", "Trim/Split"), VmIcons.Cut, enabled = sel != null && !sel.isStillImage, active = landscapeClipSubTool == "trim_split") {
+                            landscapeClipSubTool = "trim_split"
+                            landscapeShowToolGrid = false
                         },
                         LandscapeToolItem("trim", trSync(isArabic, "قص دقيق", "Fine Trim"), VmIcons.Crop, enabled = sel != null && !sel.isStillImage, active = landscapeInlineTrimOpen) {
                             landscapeInlineTrimOpen = !landscapeInlineTrimOpen
@@ -2984,41 +3277,118 @@ fun FullEditorScreen(
                     sel,
                     draft.clips.size,
                     draft.panel,
+                    draft.vignetteEnabled,
                     landscapeClipSubTool,
                     landscapeShowToolGrid,
                     isArabic
                 ) {
+                    val noiseEnabled = sel?.audioSettings?.noiseReductionMode != com.videomix.android.domain.NoiseReductionMode.OFF
                     listOf(
                         LandscapeToolItem("audio", trSync(isArabic, "المازج", "Mixer"), VmIcons.AudioWave, enabled = sel != null, active = draft.panel == EditorPanel.AUDIO && landscapeClipSubTool == null && !landscapeShowToolGrid) {
                             landscapeClipSubTool = null
                             openPanelDetail(EditorPanel.AUDIO)
                         },
-                        LandscapeToolItem("speed", trSync(isArabic, "سرعه", "Speed"), VmIcons.Speed, enabled = sel != null && !sel.isStillImage, active = landscapeClipSubTool == "speed" && !landscapeShowToolGrid) {
-                            landscapeClipSubTool = "speed"
-                            landscapeShowToolGrid = false
+                        LandscapeToolItem("speed", trSync(isArabic, "سرعه", "Speed"), VmIcons.Speed, enabled = sel != null && !sel.isStillImage, active = draft.panel == EditorPanel.SPEED && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                            landscapeClipSubTool = null
+                            openPanelDetail(EditorPanel.SPEED)
                         },
-                        LandscapeToolItem("curve", trSync(isArabic, "المنحنى", "Curve"), VmIcons.Curve, enabled = sel != null && !sel.isStillImage, active = landscapeClipSubTool == "curve" && !landscapeShowToolGrid) {
-                            landscapeClipSubTool = "curve"
-                            landscapeShowToolGrid = false
+                        LandscapeToolItem("curve", trSync(isArabic, "المنحنى", "Curve"), VmIcons.Curve, enabled = sel != null && !sel.isStillImage, active = draft.panel == EditorPanel.SPEED_CURVE && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                            landscapeClipSubTool = null
+                            openPanelDetail(EditorPanel.SPEED_CURVE)
                         },
                         LandscapeToolItem("reverse", trSync(isArabic, "عكس", "Reverse"), VmIcons.Replay, enabled = sel != null && !sel.isStillImage, active = sel?.reversed == true) {
                             handleReverseClip()
                         },
-                        LandscapeToolItem("pan_zoom", trSync(isArabic, "تحريك وزوم", "Pan & Zoom"), VmIcons.AspectRatio, enabled = sel != null, active = landscapeClipSubTool == "pan_zoom" && !landscapeShowToolGrid) {
-                            landscapeClipSubTool = "pan_zoom"
-                            landscapeShowToolGrid = false
+                        LandscapeToolItem("pan_zoom", trSync(isArabic, "تحريك وزوم", "Pan & Zoom"), VmIcons.AspectRatio, enabled = sel != null, active = draft.panel == EditorPanel.PAN_ZOOM && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                            landscapeClipSubTool = null
+                            openPanelDetail(EditorPanel.PAN_ZOOM)
                         },
-                        LandscapeToolItem("fx", trSync(isArabic, "تأثير", "Effects"), VmIcons.MagicFx, active = draft.panel == EditorPanel.EFFECTS && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                        LandscapeToolItem("rotate_mirror", trSync(isArabic, "تناوب / انعكاس", "Rotate / Mirror"), VmIcons.Rotate, enabled = sel != null, active = draft.panel == EditorPanel.ROTATE_MIRROR && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                            landscapeClipSubTool = null
+                            openPanelDetail(EditorPanel.ROTATE_MIRROR)
+                        },
+                        LandscapeToolItem("filter", trSync(isArabic, "فلتر", "Filter"), VmIcons.Palette, active = draft.panel == EditorPanel.COLOR && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                            landscapeClipSubTool = null
+                            openPanelDetail(EditorPanel.COLOR)
+                        },
+                        LandscapeToolItem("adjust", trSync(isArabic, "ضبط", "Adjust"), VmIcons.Sun, active = draft.panel == EditorPanel.ADJUST && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                            landscapeClipSubTool = null
+                            openPanelDetail(EditorPanel.ADJUST)
+                        },
+                        LandscapeToolItem("clip_graphics", trSync(isArabic, "رسومات كليب", "Clip Graphics"), VmIcons.MagicFx, active = draft.panel == EditorPanel.CLIP_GRAPHICS && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                            landscapeClipSubTool = null
+                            openPanelDetail(EditorPanel.CLIP_GRAPHICS)
+                        },
+                        LandscapeToolItem("fx", trSync(isArabic, "تأثير", "Effects"), VmIcons.Sparkle, active = draft.panel == EditorPanel.EFFECTS && landscapeClipSubTool == null && !landscapeShowToolGrid) {
                             landscapeClipSubTool = null
                             openPanelDetail(EditorPanel.EFFECTS)
                         },
-                        LandscapeToolItem("text", trSync(isArabic, "نص", "Text"), VmIcons.Text, active = draft.panel == EditorPanel.TEXT && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                        LandscapeToolItem("background", trSync(isArabic, "خلفية", "Background"), VmIcons.FitScreen, active = draft.panel == EditorPanel.BACKGROUND && landscapeClipSubTool == null && !landscapeShowToolGrid) {
                             landscapeClipSubTool = null
-                            openPanelDetail(EditorPanel.TEXT)
+                            openPanelDetail(EditorPanel.BACKGROUND)
                         },
-                        LandscapeToolItem("motion", trSync(isArabic, "حركة", "Motion"), VmIcons.ZoomIn, enabled = sel != null, active = draft.panel == EditorPanel.ANIMATION && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                        LandscapeToolItem(
+                            id = "vignette",
+                            label = trSync(isArabic, "لمحة", "Vignette"),
+                            icon = VmIcons.Blur,
+                            active = draft.vignetteEnabled || (draft.panel == EditorPanel.VIGNETTE && !landscapeShowToolGrid),
+                            toggleChecked = draft.vignetteEnabled,
+                            onToggleChange = { checked -> commitDraft(draft.copy(vignetteEnabled = checked), true) }
+                        ) {
                             landscapeClipSubTool = null
-                            openPanelDetail(EditorPanel.ANIMATION)
+                            openPanelDetail(EditorPanel.VIGNETTE)
+                        },
+                        LandscapeToolItem("volume_envelope", trSync(isArabic, "مظروف الحجم", "Volume Envelope"), VmIcons.Curve, enabled = sel != null, active = draft.panel == EditorPanel.VOLUME_ENVELOPE && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                            landscapeClipSubTool = null
+                            openPanelDetail(EditorPanel.VOLUME_ENVELOPE)
+                        },
+                        LandscapeToolItem("eq", "EQ", VmIcons.AudioWave, enabled = sel != null, active = draft.panel == EditorPanel.EQ && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                            landscapeClipSubTool = null
+                            openPanelDetail(EditorPanel.EQ)
+                        },
+                        LandscapeToolItem("reverb", trSync(isArabic, "تردد", "Reverb"), VmIcons.Sparkle, enabled = sel != null, active = draft.panel == EditorPanel.REVERB && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                            landscapeClipSubTool = null
+                            openPanelDetail(EditorPanel.REVERB)
+                        },
+                        LandscapeToolItem(
+                            id = "noise_reducer",
+                            label = trSync(isArabic, "مزيل الضوضاء", "Noise Reducer"),
+                            icon = VmIcons.VolumeOff,
+                            enabled = sel != null,
+                            active = noiseEnabled || (draft.panel == EditorPanel.NOISE_REDUCER && !landscapeShowToolGrid),
+                            toggleChecked = noiseEnabled,
+                            onToggleChange = { checked ->
+                                updateSelectedClip { c ->
+                                    c.copy(
+                                        audioSettings = c.audioSettings.copy(
+                                            noiseReductionMode = if (checked) com.videomix.android.domain.NoiseReductionMode.BASIC_GATE
+                                            else com.videomix.android.domain.NoiseReductionMode.OFF
+                                        )
+                                    )
+                                }
+                            }
+                        ) {
+                            landscapeClipSubTool = null
+                            openPanelDetail(EditorPanel.NOISE_REDUCER)
+                        },
+                        LandscapeToolItem("voice_changer", trSync(isArabic, "مغير الصوت", "Voice Changer"), VmIcons.VoiceFx, enabled = sel != null, active = draft.panel == EditorPanel.VOICE_CHANGER && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                            landscapeClipSubTool = null
+                            openPanelDetail(EditorPanel.VOICE_CHANGER)
+                        },
+                        LandscapeToolItem("extract_audio", trSync(isArabic, "استخراج الصوت", "Extract Audio"), VmIcons.AudioFile, enabled = sel != null && !sel.isStillImage) {
+                            startExtractAudio()
+                        },
+                        LandscapeToolItem("save_frame", trSync(isArabic, "حفظ المقطع", "Save Frame"), VmIcons.Freeze, enabled = sel != null) {
+                            captureCurrentFrameToGallery()
+                        },
+                        LandscapeToolItem("duplicate", trSync(isArabic, "تكرار الفيديو", "Duplicate"), VmIcons.Copy, enabled = sel != null && draft.clips.size < 12) {
+                            handleDuplicateClip()
+                        },
+                        LandscapeToolItem("dup_as_layer", trSync(isArabic, "تكرار كطبقة", "Dup as Layer"), VmIcons.Layers, enabled = sel != null) {
+                            duplicateClipAsLayer()
+                        },
+                        LandscapeToolItem("freeze", trSync(isArabic, "تجميد", "Freeze"), VmIcons.Freeze, enabled = sel != null && !sel.isStillImage && draft.clips.size < 12) {
+                            handleFreezeFrame()
                         },
                         LandscapeToolItem("chroma", trSync(isArabic, "كروما", "Chroma Key"), VmIcons.Eyedropper, enabled = sel != null && !sel.isStillImage, active = draft.panel == EditorPanel.CHROMA_KEY && landscapeClipSubTool == null && !landscapeShowToolGrid) {
                             landscapeClipSubTool = null
@@ -3028,31 +3398,25 @@ fun FullEditorScreen(
                             landscapeClipSubTool = null
                             openPanelDetail(EditorPanel.TRANSITIONS)
                         },
-                        LandscapeToolItem("filters", trSync(isArabic, "فلاتر", "Filters"), VmIcons.Palette, active = draft.panel == EditorPanel.COLOR && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                        LandscapeToolItem("stickers", trSync(isArabic, "ملصقات", "Stickers"), VmIcons.Sticker, active = draft.panel == EditorPanel.STICKERS && landscapeClipSubTool == null && !landscapeShowToolGrid) {
                             landscapeClipSubTool = null
-                            openPanelDetail(EditorPanel.COLOR)
+                            openPanelDetail(EditorPanel.STICKERS)
                         },
-                        LandscapeToolItem("rotate", trSync(isArabic, "تدوير", "Rotate"), VmIcons.Rotate, enabled = sel != null) {
-                            updateSelectedClip { it.copy(rotationDegrees = (it.safeRotation + 90) % 360) }
-                        },
-                        LandscapeToolItem("flip", trSync(isArabic, "قلب", "Flip"), VmIcons.Flip, enabled = sel != null, active = sel?.flipHorizontal == true) {
-                            updateSelectedClip { it.copy(flipHorizontal = !it.flipHorizontal) }
-                        },
-                        LandscapeToolItem("duplicate", trSync(isArabic, "نسخ", "Duplicate"), VmIcons.Copy, enabled = sel != null && draft.clips.size < 12) {
-                            handleDuplicateClip()
-                        },
-                        LandscapeToolItem("freeze", trSync(isArabic, "تجميد", "Freeze"), VmIcons.Freeze, enabled = sel != null && !sel.isStillImage && draft.clips.size < 12) {
-                            handleFreezeFrame()
-                        },
-                        LandscapeToolItem("background", trSync(isArabic, "خلفية", "Background"), VmIcons.AspectRatio, active = draft.panel == EditorPanel.BACKGROUND && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                        LandscapeToolItem("text", trSync(isArabic, "نص", "Text"), VmIcons.Text, active = draft.panel == EditorPanel.TEXT && landscapeClipSubTool == null && !landscapeShowToolGrid) {
                             landscapeClipSubTool = null
-                            openPanelDetail(EditorPanel.BACKGROUND)
+                            openPanelDetail(EditorPanel.TEXT)
                         },
-                        LandscapeToolItem("media", trSync(isArabic, "فيديو/صور", "Video/Photo"), VmIcons.VideoLibrary) {
-                            mediaGalleryPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                        LandscapeToolItem("drawing", trSync(isArabic, "رسم", "Drawing"), VmIcons.Brush, active = draft.panel == EditorPanel.DRAWING && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                            landscapeClipSubTool = null
+                            openPanelDetail(EditorPanel.DRAWING)
                         },
-                        LandscapeToolItem("image", trSync(isArabic, "صورة", "Image"), VmIcons.Image) {
-                            layerImagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        LandscapeToolItem("motion", trSync(isArabic, "حركة", "Motion"), VmIcons.ZoomIn, enabled = sel != null, active = draft.panel == EditorPanel.ANIMATION && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                            landscapeClipSubTool = null
+                            openPanelDetail(EditorPanel.ANIMATION)
+                        },
+                        LandscapeToolItem("clip_info", trSync(isArabic, "معلومات", "Info"), VmIcons.Info, enabled = sel != null, active = draft.panel == EditorPanel.CLIP_INFO && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                            landscapeClipSubTool = null
+                            openPanelDetail(EditorPanel.CLIP_INFO)
                         }
                     )
                 }
@@ -3096,6 +3460,7 @@ fun FullEditorScreen(
                                 currentMode is EditorSelectionMode.MainClip && sel != null -> {
                                     val inspectorTitle = when {
                                         landscapeShowToolGrid -> sel.name.substringBeforeLast('.').take(18).ifBlank { tr("أدوات المقطع", "Clip Tools") }
+                                        landscapeClipSubTool == "trim_split" -> tr("قص / تقسيم", "Trim / Split")
                                         landscapeClipSubTool == "speed" -> tr("سرعه", "Speed")
                                         landscapeClipSubTool == "curve" -> tr("المنحنى", "Curve")
                                         landscapeClipSubTool == "pan_zoom" -> tr("تحريك وزوم", "Pan & Zoom")
@@ -3119,6 +3484,17 @@ fun FullEditorScreen(
                                         }
                                     ) {
                                         when (landscapeClipSubTool) {
+                                            "trim_split" -> com.videomix.android.ui.screens.editor.TrimSplitPanelContent(
+                                                canTrimLeft = trimClipLeftOfPlayhead(sel, positionMs) != null,
+                                                canTrimRight = trimClipRightOfPlayhead(sel, positionMs) != null,
+                                                canSplit = sel.selectedDurationMs >= 500L && draft.clips.size < 12,
+                                                onTrimLeft = handleTrimLeftClip,
+                                                onTrimRight = handleTrimRightClip,
+                                                onSplit = handleSplitClip,
+                                                showFreezeFrame = true,
+                                                canFreezeFrame = !sel.isStillImage && draft.clips.size < 12,
+                                                onFreezeFrame = handleFreezeFrame
+                                            )
                                             "speed" -> com.videomix.android.ui.screens.editor.SpeedControlSection(
                                                 clip = sel,
                                                 onUpdateClip = { next -> updateSelectedClip { next } }

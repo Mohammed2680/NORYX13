@@ -49,6 +49,8 @@ data class LandscapeToolItem(
     val icon: ImageVector,
     val enabled: Boolean = true,
     val active: Boolean = false,
+    val toggleChecked: Boolean? = null,
+    val onToggleChange: ((Boolean) -> Unit)? = null,
     val onClick: () -> Unit
 )
 
@@ -232,12 +234,25 @@ fun EditorLandscapeInspector(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
-                            Icon(
-                                imageVector = VmIcons.ChevronEnd,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                                modifier = Modifier.size(18.dp)
-                            )
+                            if (tool.toggleChecked != null && tool.onToggleChange != null) {
+                                androidx.compose.material3.Switch(
+                                    checked = tool.toggleChecked,
+                                    onCheckedChange = tool.onToggleChange,
+                                    enabled = tool.enabled,
+                                    colors = androidx.compose.material3.SwitchDefaults.colors(
+                                        checkedTrackColor = activeIndicator,
+                                        checkedThumbColor = Color.White
+                                    ),
+                                    modifier = Modifier.testTag("landscape_switch_${tool.id}")
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = VmIcons.ChevronEnd,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                         HorizontalDivider(
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),

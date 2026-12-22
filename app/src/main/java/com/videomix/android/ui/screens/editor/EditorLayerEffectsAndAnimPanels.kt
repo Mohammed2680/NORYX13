@@ -61,8 +61,22 @@ fun LayerEffectsControls(
             color = MaterialTheme.colorScheme.primary
         )
 
-        // Visual effect preset
-        Text(tr("فلتر/تأثير بصري", "Visual Effect"), style = MaterialTheme.typography.labelLarge)
+        // Visual effect preset (Blur & Mosaic first as primary effect layers)
+        Text(tr("نوع الطبقة / التأثير البصري", "Effect Layer Type"), style = MaterialTheme.typography.labelLarge)
+        val supportedEffects = listOf(
+            EditorEffect.BLUR,
+            EditorEffect.PIXELATE,
+            EditorEffect.VIGNETTE,
+            EditorEffect.GLOW,
+            EditorEffect.SHAPE_MASK,
+            EditorEffect.LINEAR_MASK,
+            EditorEffect.FILM_GRAIN,
+            EditorEffect.VHS,
+            EditorEffect.FADE,
+            EditorEffect.LIGHT_FLASH,
+            EditorEffect.OUTLINE,
+            EditorEffect.MAGNIFIER
+        )
         LazyRow(horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)) {
             item {
                 VmChip(
@@ -71,13 +85,6 @@ fun LayerEffectsControls(
                     onClick = { onUpdate(layer.copy(style = style.copy(visualEffect = null))) }
                 )
             }
-            val supportedEffects = listOf(
-                EditorEffect.VIGNETTE,
-                EditorEffect.GLOW,
-                EditorEffect.FILM_GRAIN,
-                EditorEffect.VHS,
-                EditorEffect.FADE
-            )
             items(supportedEffects) { fx ->
                 VmChip(
                     label = fx.localizedLabel(isArabic),
@@ -88,7 +95,11 @@ fun LayerEffectsControls(
         }
         if (style.visualEffect != null) {
             VmValueSlider(
-                label = tr("شدة التأثير", "Effect Intensity"),
+                label = if (style.visualEffect == EditorEffect.BLUR || style.visualEffect == EditorEffect.PIXELATE) {
+                    tr("شدة التمويه", "Blur Strength")
+                } else {
+                    tr("شدة التأثير", "Effect Intensity")
+                },
                 value = style.effectIntensity,
                 valueText = "${(style.effectIntensity * 100).toInt()}%",
                 valueRange = 0.05f..1f,

@@ -49,17 +49,16 @@ object OverlayRenderer {
         val hasText = includeTitle && draft.overlayText.isNotBlank()
         val hasSticker = draft.stickerKey.isNotBlank()
         val hasImage = includePip && !draft.overlayImageUri.isNullOrBlank()
-        val hasVignette = draft.effects.contains(EditorEffect.VIGNETTE)
         val hasFade = draft.effects.contains(EditorEffect.FADE)
-        val hasGrain = draft.effects.contains(EditorEffect.FILM_GRAIN)
-        val hasGlow = draft.effects.contains(EditorEffect.GLOW)
-        val hasVhs = draft.effects.contains(EditorEffect.VHS)
         val hasBlurRegion = draft.blurMode == BlurMode.SELECTED_REGION
-        val hasFullBlur = draft.blurMode == BlurMode.FULL_FRAME
+        // Note: VIGNETTE, GLOW, VHS, FILM_GRAIN, and FULL_FRAME blur are now rendered on GPU by VisualEffectsGlEffect!
+        val hasVignette = false
+        val hasGlow = false
+        val hasVhs = false
+        val hasGrain = false
+        val hasFullBlur = false
 
-        if (!hasText && !hasSticker && !hasImage && !hasVignette && !hasFade &&
-            !hasGrain && !hasGlow && !hasVhs && !hasBlurRegion && !hasFullBlur
-        ) {
+        if (!hasText && !hasSticker && !hasImage && !hasFade && !hasBlurRegion) {
             return null
         }
 
@@ -68,12 +67,6 @@ object OverlayRenderer {
         val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val intensity = draft.effectIntensity.toFloat().coerceIn(0f, 1f)
-
-        // Subtle atmospheric veil for full-frame blur softener
-        if (hasFullBlur) {
-            val alpha = ((draft.blurStrength.toFloat() / 30f) * 95f).toInt().coerceIn(18, 110)
-            canvas.drawColor(Color.argb(alpha, 232, 236, 248))
-        }
 
         // Frosted privacy patch for selected region mode
         if (hasBlurRegion) {
@@ -589,6 +582,39 @@ object OverlayRenderer {
     }.getOrNull()
 
     private fun drawSticker(canvas: Canvas, key: String, cx: Float, cy: Float, size: Float) {
+        val emoji = OpenSourceStickerLibrary.parseEmojiKey(key)
+        if (emoji != null) {
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = size * 0.92f
+                textAlign = Paint.Align.CENTER
+            }
+            val fm = paint.fontMetrics
+            val baseline = cy - (fm.ascent + fm.descent) / 2f
+            canvas.drawText(emoji, cx, baseline, paint)
+            return
+        }
+        val badge = OpenSourceStickerLibrary.parseBadgeKey(key)
+        if (badge != null) {
+            val (label, bgLong) = badge
+            val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = size * 0.34f
+                isFakeBoldText = true
+                textAlign = Paint.Align.CENTER
+            }
+            val tw = paint.measureText(label)
+            val padH = size * 0.24f
+            val padV = size * 0.14f
+            val rect = RectF(cx - tw / 2f - padH, cy - size * 0.22f - padV, cx + tw / 2f + padH, cy + size * 0.22f + padV)
+            val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = bgLong.toInt()
+                setShadowLayer(8f, 0f, 3f, Color.argb(140, 0, 0, 0))
+            }
+            canvas.drawRoundRect(rect, rect.height() / 2f, rect.height() / 2f, bg)
+            val fm = paint.fontMetrics
+            canvas.drawText(label, cx, cy - (fm.ascent + fm.descent) / 2f, paint)
+            return
+        }
         val r = size / 2f
         val path = Path()
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -640,6 +666,350 @@ object OverlayRenderer {
             else -> return
         }
         canvas.drawPath(path, fillPaint)
+    }
+
+    /**
+     * Renders any of the 31 Clip Graphics presets identically for export.
+     */
+    fun createClipGraphicBitmap(
+        context: Context,
+        preset: com.videomix.android.domain.ClipGraphicPreset,
+        text: String,
+        width: Int,
+        height: Int
+    ): Bitmap {
+        val w = width.coerceIn(64, 1920)
+        val h = height.coerceIn(64, 1920)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        if (preset == com.videomix.android.domain.ClipGraphicPreset.NONE) return bmp
+        val canvas = Canvas(bmp)
+        val label = text.ifBlank { preset.labelAr }
+
+        val blackBar = Paint().apply { color = Color.argb(215, 0, 0, 0) }
+        val whiteStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = Color.WHITE
+            strokeWidth = (min(w, h) * 0.012f).coerceAtLeast(3f)
+        }
+        val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = (min(w, h) * 0.068f).coerceAtLeast(22f)
+            isFakeBoldText = true
+            textAlign = Paint.Align.CENTER
+            setShadowLayer(8f, 0f, 3f, Color.argb(180, 0, 0, 0))
+        }
+
+        when (preset) {
+            com.videomix.android.domain.ClipGraphicPreset.NONE -> Unit
+            com.videomix.android.domain.ClipGraphicPreset.TITLE_CINEMA -> {
+                canvas.drawRect(0f, 0f, w.toFloat(), h * 0.14f, blackBar)
+                canvas.drawRect(0f, h * 0.86f, w.toFloat(), h.toFloat(), blackBar)
+                canvas.drawText(label, w / 2f, h * 0.94f, titlePaint)
+            }
+            com.videomix.android.domain.ClipGraphicPreset.TITLE_LOWER_THIRD -> {
+                val bar = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E11D48") }
+                canvas.drawRoundRect(RectF(w * 0.06f, h * 0.78f, w * 0.62f, h * 0.89f), 14f, 14f, bar)
+                titlePaint.textSize *= 0.8f
+                canvas.drawText(label, w * 0.34f, h * 0.855f, titlePaint)
+            }
+            com.videomix.android.domain.ClipGraphicPreset.FILM_STYLE -> {
+                val side = w * 0.06f
+                canvas.drawRect(0f, 0f, side, h.toFloat(), blackBar)
+                canvas.drawRect(w - side, 0f, w.toFloat(), h.toFloat(), blackBar)
+                val hole = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(190, 255, 255, 255) }
+                var y = h * 0.04f
+                while (y < h * 0.95f) {
+                    canvas.drawRoundRect(RectF(side * 0.25f, y, side * 0.75f, y + h * 0.05f), 4f, 4f, hole)
+                    canvas.drawRoundRect(RectF(w - side * 0.75f, y, w - side * 0.25f, y + h * 0.05f), 4f, 4f, hole)
+                    y += h * 0.095f
+                }
+            }
+            com.videomix.android.domain.ClipGraphicPreset.POLAROID -> {
+                val white = Paint().apply { color = Color.WHITE }
+                val m = min(w, h) * 0.05f
+                canvas.drawRect(0f, 0f, w.toFloat(), m, white)
+                canvas.drawRect(0f, 0f, m, h.toFloat(), white)
+                canvas.drawRect(w - m, 0f, w.toFloat(), h.toFloat(), white)
+                canvas.drawRect(0f, h - m * 2.8f, w.toFloat(), h.toFloat(), white)
+                titlePaint.color = Color.parseColor("#1E293B")
+                titlePaint.clearShadowLayer()
+                canvas.drawText(label, w / 2f, h - m * 0.95f, titlePaint)
+            }
+            com.videomix.android.domain.ClipGraphicPreset.OUTLINE_FRAME -> {
+                val m = min(w, h) * 0.04f
+                canvas.drawRect(m, m, w - m, h - m, whiteStroke)
+            }
+            com.videomix.android.domain.ClipGraphicPreset.ORNATE_FRAME -> {
+                val m = min(w, h) * 0.045f
+                whiteStroke.color = Color.parseColor("#FBBF24")
+                canvas.drawRect(m, m, w - m, h - m, whiteStroke)
+                canvas.drawRect(m * 1.45f, m * 1.45f, w - m * 1.45f, h - m * 1.45f, whiteStroke.apply { strokeWidth *= 0.45f })
+            }
+            com.videomix.android.domain.ClipGraphicPreset.VLOG_STYLE -> {
+                val m = min(w, h) * 0.05f
+                canvas.drawRect(m, m, w - m, h - m, whiteStroke.apply { strokeWidth *= 0.55f })
+                val rec = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#EF4444") }
+                canvas.drawCircle(m * 1.9f, m * 1.9f, min(w, h) * 0.02f, rec)
+                val recPaint = TextPaint(titlePaint).apply {
+                    textAlign = Paint.Align.LEFT
+                    textSize = min(w, h) * 0.04f
+                }
+                canvas.drawText("REC  $label", m * 2.6f, m * 2.1f, recPaint)
+            }
+            com.videomix.android.domain.ClipGraphicPreset.MODERN_GRID -> {
+                val grid = Paint().apply {
+                    color = Color.argb(120, 255, 255, 255)
+                    strokeWidth = 2.5f
+                }
+                canvas.drawLine(w / 3f, 0f, w / 3f, h.toFloat(), grid)
+                canvas.drawLine(w * 2f / 3f, 0f, w * 2f / 3f, h.toFloat(), grid)
+                canvas.drawLine(0f, h / 2f, w.toFloat(), h / 2f, grid)
+            }
+            com.videomix.android.domain.ClipGraphicPreset.TIMELINE_BAR -> {
+                val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(110, 255, 255, 255) }
+                val fg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E11D48") }
+                canvas.drawRoundRect(RectF(w * 0.08f, h * 0.88f, w * 0.92f, h * 0.905f), 8f, 8f, bg)
+                canvas.drawRoundRect(RectF(w * 0.08f, h * 0.88f, w * 0.56f, h * 0.905f), 8f, 8f, fg)
+                canvas.drawText(label, w / 2f, h * 0.855f, titlePaint)
+            }
+            com.videomix.android.domain.ClipGraphicPreset.HEART_TUNNEL,
+            com.videomix.android.domain.ClipGraphicPreset.LOVE_STORY -> {
+                val vig = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(
+                        w / 2f, h / 2f, maxOf(w, h) * 0.65f,
+                        intArrayOf(Color.TRANSPARENT, Color.argb(135, 219, 39, 119)),
+                        floatArrayOf(0.45f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), vig)
+                canvas.drawText(label, w / 2f, h * 0.86f, titlePaint)
+            }
+            com.videomix.android.domain.ClipGraphicPreset.BREAKING_NEWS -> {
+                val redPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#DC2626") }
+                val darkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(230, 15, 23, 42) }
+                val goldLine = Paint().apply { color = Color.parseColor("#FACC15"); strokeWidth = (h * 0.008f).coerceAtLeast(3f) }
+                canvas.drawRect(0f, h * 0.80f, w.toFloat(), h * 0.92f, darkPaint)
+                canvas.drawRect(0f, h * 0.80f, w.toFloat(), h * 0.808f, goldLine)
+                canvas.drawRoundRect(RectF(w * 0.04f, h * 0.74f, w * 0.28f, h * 0.81f), 8f, 8f, redPaint)
+                val badgePaint = TextPaint(titlePaint).apply { textSize = min(w, h) * 0.036f; clearShadowLayer() }
+                canvas.drawText("LIVE • عاجل", w * 0.16f, h * 0.787f, badgePaint)
+                titlePaint.textSize = min(w, h) * 0.056f
+                canvas.drawText(label, w * 0.50f, h * 0.88f, titlePaint)
+            }
+            com.videomix.android.domain.ClipGraphicPreset.CYBERPUNK_HUD -> {
+                val cyan = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.parseColor("#00E5FF")
+                    style = Paint.Style.STROKE
+                    strokeWidth = (min(w, h) * 0.009f).coerceAtLeast(3f)
+                }
+                val mag = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.parseColor("#FF2A85")
+                    style = Paint.Style.STROKE
+                    strokeWidth = (min(w, h) * 0.006f).coerceAtLeast(2f)
+                }
+                val m = min(w, h) * 0.05f
+                val arm = min(w, h) * 0.12f
+                // Four neon HUD corner brackets
+                canvas.drawLine(m, m, m + arm, m, cyan); canvas.drawLine(m, m, m, m + arm, cyan)
+                canvas.drawLine(w - m, m, w - m - arm, m, cyan); canvas.drawLine(w - m, m, w - m, m + arm, cyan)
+                canvas.drawLine(m, h - m, m + arm, h - m, mag); canvas.drawLine(m, h - m, m, h - m - arm, mag)
+                canvas.drawLine(w - m, h - m, w - m - arm, h - m, mag); canvas.drawLine(w - m, h - m, w - m, h - m - arm, mag)
+                val hudPill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(170, 5, 15, 35) }
+                canvas.drawRoundRect(RectF(w * 0.16f, h * 0.84f, w * 0.84f, h * 0.92f), 12f, 12f, hudPill)
+                titlePaint.color = Color.parseColor("#00E5FF")
+                titlePaint.textSize = min(w, h) * 0.048f
+                canvas.drawText(label, w / 2f, h * 0.895f, titlePaint)
+            }
+            com.videomix.android.domain.ClipGraphicPreset.VHS_CAMCORDER -> {
+                val monoPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE
+                    textSize = min(w, h) * 0.042f
+                    typeface = Typeface.MONOSPACE
+                    isFakeBoldText = true
+                    setShadowLayer(4f, 2f, 2f, Color.BLACK)
+                }
+                val m = min(w, h) * 0.06f
+                val recDot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#EF4444") }
+                canvas.drawCircle(m, m * 0.95f, min(w, h) * 0.018f, recDot)
+                canvas.drawText("PLAY  ►  REC", m * 1.45f, m * 1.1f, monoPaint)
+                monoPaint.textAlign = Paint.Align.RIGHT
+                canvas.drawText("SP  1998", w - m, m * 1.1f, monoPaint)
+                monoPaint.textAlign = Paint.Align.LEFT
+                canvas.drawText("BATTERY ████", m, h - m * 0.7f, monoPaint)
+                monoPaint.textAlign = Paint.Align.CENTER
+                canvas.drawText(label, w / 2f, h - m * 1.6f, monoPaint)
+            }
+            com.videomix.android.domain.ClipGraphicPreset.PODCAST_WAVE -> {
+                val pill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(215, 17, 24, 39) }
+                canvas.drawRoundRect(RectF(w * 0.08f, h * 0.74f, w * 0.92f, h * 0.91f), 28f, 28f, pill)
+                val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#22D3EE") }
+                val barCount = 18
+                val startX = w * 0.14f
+                val spanW = w * 0.72f
+                val step = spanW / barCount
+                val heights = floatArrayOf(0.3f, 0.7f, 0.45f, 0.9f, 0.6f, 0.35f, 0.8f, 1.0f, 0.55f, 0.75f, 0.4f, 0.85f, 0.5f, 0.65f, 0.9f, 0.45f, 0.7f, 0.35f)
+                for (i in 0 until barCount) {
+                    val bh = h * 0.055f * heights[i % heights.size]
+                    val bx = startX + i * step
+                    val by = h * 0.80f
+                    canvas.drawRoundRect(RectF(bx, by - bh / 2f, bx + step * 0.55f, by + bh / 2f), 6f, 6f, barPaint)
+                }
+                titlePaint.textSize = min(w, h) * 0.048f
+                canvas.drawText(label, w / 2f, h * 0.885f, titlePaint)
+            }
+            com.videomix.android.domain.ClipGraphicPreset.MAGAZINE_COVER -> {
+                val whiteFrame = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    color = Color.WHITE
+                    strokeWidth = (min(w, h) * 0.018f).coerceAtLeast(6f)
+                }
+                val m = min(w, h) * 0.035f
+                canvas.drawRect(m, m, w - m, h - m, whiteFrame)
+                val mastPaint = TextPaint(titlePaint).apply {
+                    textSize = min(w, h) * 0.105f
+                    typeface = Typeface.SERIF
+                    isFakeBoldText = true
+                }
+                canvas.drawText(label.uppercase(), w / 2f, h * 0.16f, mastPaint)
+                val line = Paint().apply { color = Color.WHITE; strokeWidth = 2.5f }
+                canvas.drawLine(w * 0.14f, h * 0.19f, w * 0.86f, h * 0.19f, line)
+                val subPaint = TextPaint(titlePaint).apply {
+                    textSize = min(w, h) * 0.034f
+                    clearShadowLayer()
+                }
+                canvas.drawText("SPECIAL EDITION  •  2026", w / 2f, h * 0.92f, subPaint)
+            }
+            com.videomix.android.domain.ClipGraphicPreset.SOCIAL_STORY -> {
+                val barBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(110, 255, 255, 255) }
+                val barFg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+                val segs = 4
+                val pad = w * 0.04f
+                val gap = w * 0.015f
+                val segW = (w - pad * 2f - gap * (segs - 1)) / segs
+                for (i in 0 until segs) {
+                    val left = pad + i * (segW + gap)
+                    canvas.drawRoundRect(RectF(left, h * 0.035f, left + segW, h * 0.048f), 6f, 6f, if (i < 2) barFg else barBg)
+                }
+                val chip = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(225, 255, 255, 255) }
+                canvas.drawRoundRect(RectF(w * 0.18f, h * 0.83f, w * 0.82f, h * 0.92f), 40f, 40f, chip)
+                titlePaint.color = Color.parseColor("#0F172A")
+                titlePaint.textSize = min(w, h) * 0.05f
+                titlePaint.clearShadowLayer()
+                canvas.drawText(label, w / 2f, h * 0.892f, titlePaint)
+            }
+            com.videomix.android.domain.ClipGraphicPreset.NEON_CORNERS -> {
+                val neon = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = (min(w, h) * 0.015f).coerceAtLeast(4f)
+                    shader = LinearGradient(
+                        0f, 0f, w.toFloat(), h.toFloat(),
+                        intArrayOf(Color.parseColor("#FF0080"), Color.parseColor("#7928CA"), Color.parseColor("#00DFD8")),
+                        null,
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                val m = min(w, h) * 0.04f
+                val arm = min(w, h) * 0.18f
+                canvas.drawLine(m, m, m + arm, m, neon); canvas.drawLine(m, m, m, m + arm, neon)
+                canvas.drawLine(w - m, m, w - m - arm, m, neon); canvas.drawLine(w - m, m, w - m, m + arm, neon)
+                canvas.drawLine(m, h - m, m + arm, h - m, neon); canvas.drawLine(m, h - m, m, h - m - arm, neon)
+                canvas.drawLine(w - m, h - m, w - m - arm, h - m, neon); canvas.drawLine(w - m, h - m, w - m, h - m - arm, neon)
+                canvas.drawText(label, w / 2f, h * 0.89f, titlePaint)
+            }
+            com.videomix.android.domain.ClipGraphicPreset.COMIC_POP -> {
+                val yellow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FACC15") }
+                val blackBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.BLACK
+                    style = Paint.Style.STROKE
+                    strokeWidth = (min(w, h) * 0.014f).coerceAtLeast(5f)
+                }
+                val m = min(w, h) * 0.03f
+                canvas.drawRect(m, m, w - m, h - m, blackBorder)
+                val burst = RectF(w * 0.14f, h * 0.75f, w * 0.86f, h * 0.91f)
+                canvas.drawRoundRect(burst, 24f, 24f, yellow)
+                canvas.drawRoundRect(burst, 24f, 24f, blackBorder)
+                titlePaint.color = Color.BLACK
+                titlePaint.clearShadowLayer()
+                titlePaint.textSize = min(w, h) * 0.062f
+                canvas.drawText(label, w / 2f, h * 0.855f, titlePaint)
+            }
+            com.videomix.android.domain.ClipGraphicPreset.GOLD_WEDDING -> {
+                val gold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    color = Color.parseColor("#EAB308")
+                    strokeWidth = (min(w, h) * 0.009f).coerceAtLeast(3f)
+                }
+                val m = min(w, h) * 0.05f
+                canvas.drawRect(m, m, w - m, h - m, gold)
+                canvas.drawRect(m * 1.4f, m * 1.4f, w - m * 1.4f, h - m * 1.4f, gold.apply { strokeWidth *= 0.5f })
+                val veil = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(120, 20, 14, 6) }
+                canvas.drawRoundRect(RectF(w * 0.18f, h * 0.78f, w * 0.82f, h * 0.90f), 16f, 16f, veil)
+                titlePaint.color = Color.parseColor("#FDE68A")
+                titlePaint.typeface = Typeface.SERIF
+                canvas.drawText(label, w / 2f, h * 0.86f, titlePaint)
+            }
+            com.videomix.android.domain.ClipGraphicPreset.TRAVEL_STAMP -> {
+                val r = min(w, h) * 0.11f
+                val cx = w * 0.82f
+                val cy = h * 0.18f
+                val stampStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    color = Color.parseColor("#F43F5E")
+                    strokeWidth = (min(w, h) * 0.008f).coerceAtLeast(3f)
+                }
+                canvas.save()
+                canvas.rotate(-12f, cx, cy)
+                canvas.drawCircle(cx, cy, r, stampStroke)
+                canvas.drawCircle(cx, cy, r * 0.78f, stampStroke.apply { strokeWidth *= 0.5f })
+                val stText = TextPaint(titlePaint).apply {
+                    color = Color.parseColor("#F43F5E")
+                    textSize = r * 0.34f
+                    clearShadowLayer()
+                }
+                canvas.drawText("PASSPORT", cx, cy + r * 0.12f, stText)
+                canvas.restore()
+                val pill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(185, 12, 74, 110) }
+                canvas.drawRoundRect(RectF(w * 0.08f, h * 0.80f, w * 0.70f, h * 0.90f), 14f, 14f, pill)
+                titlePaint.textSize = min(w, h) * 0.048f
+                canvas.drawText(label, w * 0.39f, h * 0.868f, titlePaint)
+            }
+            com.videomix.android.domain.ClipGraphicPreset.QUOTE_CARD -> {
+                val card = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(195, 15, 23, 42) }
+                val accent = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#8B5CF6") }
+                canvas.drawRoundRect(RectF(w * 0.08f, h * 0.70f, w * 0.92f, h * 0.91f), 22f, 22f, card)
+                canvas.drawRoundRect(RectF(w * 0.10f, h * 0.73f, w * 0.116f, h * 0.88f), 8f, 8f, accent)
+                val qMark = TextPaint(titlePaint).apply {
+                    color = Color.parseColor("#A78BFA")
+                    textSize = min(w, h) * 0.09f
+                    clearShadowLayer()
+                    textAlign = Paint.Align.LEFT
+                }
+                canvas.drawText("“", w * 0.14f, h * 0.79f, qMark)
+                titlePaint.textSize = min(w, h) * 0.05f
+                canvas.drawText(label, w * 0.52f, h * 0.84f, titlePaint)
+            }
+            com.videomix.android.domain.ClipGraphicPreset.SPORTS_SCORE -> {
+                val darkBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(235, 15, 23, 42) }
+                val homeBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#2563EB") }
+                val awayBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#DC2626") }
+                val board = RectF(w * 0.05f, h * 0.05f, w * 0.58f, h * 0.14f)
+                canvas.drawRoundRect(board, 14f, 14f, darkBg)
+                canvas.drawRoundRect(RectF(board.left, board.top, board.left + board.width() * 0.16f, board.bottom), 14f, 14f, homeBg)
+                canvas.drawRoundRect(RectF(board.right - board.width() * 0.16f, board.top, board.right, board.bottom), 14f, 14f, awayBg)
+                val scPaint = TextPaint(titlePaint).apply {
+                    textSize = min(w, h) * 0.042f
+                    clearShadowLayer()
+                }
+                canvas.drawText("2 - 1  •  $label", board.centerX(), board.centerY() + scPaint.textSize * 0.35f, scPaint)
+            }
+            else -> {
+                val bar = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(165, 15, 23, 42) }
+                canvas.drawRoundRect(RectF(w * 0.14f, h * 0.78f, w * 0.86f, h * 0.90f), 16f, 16f, bar)
+                canvas.drawText(label, w / 2f, h * 0.855f, titlePaint)
+            }
+        }
+        return bmp
     }
 
     private fun rememberImportedFontsSafe(context: Context): List<ImportedFontRecord> =

@@ -7,7 +7,9 @@ import kotlin.math.roundToLong
 
 @Serializable
 enum class EditorPanel {
-    CLIPS, AUDIO, TEXT, OVERLAYS, ANIMATION, EFFECTS, CHROMA_KEY, STICKERS, DRAWING, TRANSITIONS, COLOR, BACKGROUND
+    CLIPS, AUDIO, TEXT, OVERLAYS, ANIMATION, EFFECTS, CHROMA_KEY, STICKERS, DRAWING, TRANSITIONS, COLOR, BACKGROUND,
+    ADJUST, ROTATE_MIRROR, CLIP_GRAPHICS, SPEED, SPEED_CURVE, PAN_ZOOM, VIGNETTE,
+    VOLUME_ENVELOPE, EQ, REVERB, VOICE_CHANGER, NOISE_REDUCER, CLIP_INFO
 }
 
 /**
@@ -31,12 +33,20 @@ enum class BlurMode {
 enum class EditorEffect {
     GLITCH, VHS, FILM_GRAIN, VIGNETTE, GLOW, SHAKE, ZOOM, RGB_SPLIT, PIXELATE, MIRROR, FADE,
     BLUR, COLOR_INVERT, HORROR_SHAKE, RIPPLE, FISHEYE, SWING, SHARPEN, AUTO_HDR,
-    COLOR_ISOLATION, OUTLINE, LIGHT_FLASH, WAVE_WARP, SLICE, MIRROR_WARP, POP_OUT
+    COLOR_ISOLATION, OUTLINE, LIGHT_FLASH, WAVE_WARP, SLICE, MIRROR_WARP, POP_OUT,
+    OVERALL_ANIMATION, GOOD_VIBES, SHAPE_MASK, LINEAR_MASK, CUBE_3D, MAGNIFIER, MOVING_LAYOUT,
+    // Open-source GitHub GLSL Shader Library (MIT / Apache 2.0)
+    HALFTONE, CROSSHATCH, SWIRL, KALEIDOSCOPE, EMBOSS, SKETCH, SEPIA, POSTERIZE, SOLARIZE, ZOOM_BLUR
 }
 
 @Serializable
 enum class EditorTransition {
-    FADE, DISSOLVE, SLIDE, PUSH, WIPE, ZOOM, BLUR, FLASH, SPIN
+    FADE, DISSOLVE, SLIDE, PUSH, WIPE, ZOOM, BLUR, FLASH, SPIN,
+    CUBE_3D, DOORWAY, PAGE_CURL, FLIP_3D,
+    WINDOW_SLICE, DIRECTIONAL_WIPE, SPLIT_HORIZONTAL,
+    LIGHT_LEAK, DREAMY, DIP_BLACK, DIP_WHITE,
+    CIRCLE_CROP, RADIAL, HEART, PIXELIZE,
+    RIPPLE, SWIRL, CROSS_ZOOM, GLITCH_MEMORIES
 }
 
 @Serializable
@@ -110,7 +120,9 @@ enum class AnimationEasing {
 
 @Serializable
 enum class MotionPreset {
-    NONE, KEN_BURNS_IN, KEN_BURNS_OUT, PAN_LEFT, PAN_RIGHT, BOUNCE_POP, CAMERA_SHAKE, SLOW_SPIN
+    NONE, KEN_BURNS_IN, KEN_BURNS_OUT, PAN_LEFT, PAN_RIGHT, BOUNCE_POP, CAMERA_SHAKE, SLOW_SPIN,
+    // Open-source Motion Library (Animate.css MIT / EaseMotion MIT / LottieFiles MIT)
+    HEARTBEAT, RUBBER_BAND, JELLO, WOBBLE, PULSE_ZOOM, FLOAT_DRIFT, TILT_3D, ZOOM_PUNCH, SWING_PENDULUM, SLIDE_REVEAL
 }
 
 @Serializable
@@ -210,7 +222,9 @@ data class ChromaKeySettings(
     val feathering: Float = 0.0f,
     val spillSuppression: Float = 0.35f,
     val backgroundImageUri: String? = null,
-    val backgroundVideoUri: String? = null
+    val backgroundVideoUri: String? = null,
+    val showMask: Boolean = false,
+    val detailCurve: Float = 0.5f
 )
 
 @Serializable
@@ -312,6 +326,30 @@ data class AudioEqSettings(
     }
 }
 
+@Serializable
+data class VolumeEnvelopePoint(
+    val timeFraction: Float, // [0f..1f] across clip duration
+    val volume: Float = 1.0f // [0f..2.0f]
+)
+
+fun sampleVolumeEnvelope(points: List<VolumeEnvelopePoint>, progress: Float): Float {
+    if (points.isEmpty()) return 1.0f
+    val sorted = points.sortedBy { it.timeFraction }
+    val p = progress.coerceIn(0f, 1f)
+    if (p <= sorted.first().timeFraction) return sorted.first().volume.coerceIn(0f, 2.0f)
+    if (p >= sorted.last().timeFraction) return sorted.last().volume.coerceIn(0f, 2.0f)
+    for (i in 0 until sorted.lastIndex) {
+        val a = sorted[i]
+        val b = sorted[i + 1]
+        if (p in a.timeFraction..b.timeFraction) {
+            val span = (b.timeFraction - a.timeFraction).coerceAtLeast(0.0001f)
+            val t = ((p - a.timeFraction) / span).coerceIn(0f, 1f)
+            return (a.volume + (b.volume - a.volume) * t).coerceIn(0f, 2.0f)
+        }
+    }
+    return 1.0f
+}
+
 /**
  * Independent original-audio settings stored per video clip on the timeline.
  * Persists with the project and drives both real-time preview and final export.
@@ -321,6 +359,8 @@ data class ClipAudioSettings(
     val muted: Boolean = false,
     val autoVolume: Boolean = false,
     val volume: Float = 1.0f,
+    val leftVolume: Float = 1.0f,
+    val rightVolume: Float = 1.0f,
     val fadeInSec: Float = 0f,
     val fadeOutSec: Float = 0f,
     val noiseReductionMode: NoiseReductionMode = NoiseReductionMode.OFF,
@@ -328,32 +368,45 @@ data class ClipAudioSettings(
     val eqPreset: EqPreset = EqPreset.NORMAL,
     val eq: AudioEqSettings = AudioEqSettings(),
     val reverbPreset: ReverbPreset = ReverbPreset.NORMAL,
-    val voiceEffect: VoiceEffect = VoiceEffect.NONE
+    val voiceEffect: VoiceEffect = VoiceEffect.NONE,
+    val volumeEnvelope: List<VolumeEnvelopePoint> = emptyList()
 ) {
     val effectiveVolume: Float
         get() = if (muted) 0f else (if (autoVolume) (volume * 1.18f) else volume).coerceIn(0f, 2.0f)
+
+    val effectiveLeftGain: Float
+        get() = (effectiveVolume * leftVolume.coerceIn(0f, 1.0f)).coerceIn(0f, 2.0f)
+
+    val effectiveRightGain: Float
+        get() = (effectiveVolume * rightVolume.coerceIn(0f, 1.0f)).coerceIn(0f, 2.0f)
 
     val isDefault: Boolean
         get() = !muted &&
             !autoVolume &&
             kotlin.math.abs(volume - 1.0f) < 0.01f &&
+            kotlin.math.abs(leftVolume - 1.0f) < 0.01f &&
+            kotlin.math.abs(rightVolume - 1.0f) < 0.01f &&
             fadeInSec <= 0.05f &&
             fadeOutSec <= 0.05f &&
             noiseReductionMode == NoiseReductionMode.OFF &&
             kotlin.math.abs(pitchSemitones) < 0.05f &&
             eq.isNeutral &&
             reverbPreset == ReverbPreset.NORMAL &&
-            voiceEffect == VoiceEffect.NONE
+            voiceEffect == VoiceEffect.NONE &&
+            volumeEnvelope.isEmpty()
 
     fun hasActiveEffects(): Boolean =
         autoVolume ||
+            kotlin.math.abs(leftVolume - 1.0f) >= 0.01f ||
+            kotlin.math.abs(rightVolume - 1.0f) >= 0.01f ||
             noiseReductionMode != NoiseReductionMode.OFF ||
             kotlin.math.abs(pitchSemitones) >= 0.05f ||
             !eq.isNeutral ||
             reverbPreset != ReverbPreset.NORMAL ||
             voiceEffect != VoiceEffect.NONE ||
             fadeInSec > 0.05f ||
-            fadeOutSec > 0.05f
+            fadeOutSec > 0.05f ||
+            volumeEnvelope.isNotEmpty()
 }
 
 @Serializable
@@ -395,6 +448,47 @@ data class CaptionItem(
 )
 
 @Serializable
+enum class ClipGraphicPreset(
+    val labelAr: String,
+    val labelEn: String,
+    val categoryAr: String,
+    val categoryEn: String
+) {
+    NONE("لا شيء", "None", "لا شيء", "None"),
+    TITLE_BASIC("عنوان أساسي", "Basic Title", "تأثيرات العنوان", "Title FX"),
+    TITLE_CINEMA("عنوان سينمائي", "Cinema Title", "تأثيرات العنوان", "Title FX"),
+    TITLE_LOWER_THIRD("شريط سفلي أنيق", "Lower Third", "تأثيرات العنوان", "Title FX"),
+    EMOTIONAL("عاطفي", "Sentimental", "عاطفي", "Sentimental"),
+    POWERFUL("قوي وديناميكي", "Powerful", "قوي", "Powerful"),
+    TRAVEL("رحلات وأنشطة", "Travel", "رحلات وأنشطة", "Travel"),
+    HEART_TUNNEL("نفق القلب", "Heart Tunnel", "حب ورومانسية", "Love"),
+    LOVE_STORY("قصة حب", "Love Story", "حب ورومانسية", "Love"),
+    OUTLINE_FRAME("إطار خارجي", "Outline Frame", "إطارات", "Frames"),
+    FILM_STYLE("نمط الأفلام", "Film Strip", "إطارات", "Frames"),
+    VLOG_STYLE("أسلوب الفلوق", "Vlog Frame", "فلوق", "Vlog"),
+    POLAROID("طباعة صور", "Photo Print", "إطارات", "Frames"),
+    TIMELINE_BAR("شريط زمني", "Timeline Bar", "حديث", "Modern"),
+    MODERN_GRID("الشبكة الحديثة", "Modern Grid", "حديث", "Modern"),
+    ORNATE_FRAME("إطار مزخرف", "Ornate Frame", "إطارات", "Frames"),
+    PHOTO_GALLERY("معرض الصور", "Photo Gallery", "حديث", "Modern"),
+    PROMO_BADGE("حدث ترويجي", "Promo Event", "حديث", "Modern"),
+    CUTE_NOTES("ملاحظات جميلة", "Cute Notes", "فلوق", "Vlog"),
+    // Open-source Clip Graphics Library templates
+    BREAKING_NEWS("أخبار عاجلة", "Breaking News", "بث وأخبار", "Broadcast"),
+    CYBERPUNK_HUD("واجهة سايبربانك", "Cyberpunk HUD", "ساي فاي", "Sci-Fi"),
+    VHS_CAMCORDER("كاميرا VHS", "VHS Camcorder", "ريترُو", "Retro"),
+    PODCAST_WAVE("بودكاست وموجة", "Podcast Wave", "صوتيات", "Audio"),
+    MAGAZINE_COVER("غلاف مجلة", "Magazine Cover", "إطارات", "Frames"),
+    SOCIAL_STORY("ستوري تواصل", "Social Story", "تواصل", "Social"),
+    NEON_CORNERS("زوايا نيون", "Neon Corners", "نيون", "Neon"),
+    COMIC_POP("كوميكس بوب", "Comic Pop", "فن وبوب", "Pop Art"),
+    GOLD_WEDDING("دعوة ذهبية", "Gold Wedding", "مناسبات", "Events"),
+    TRAVEL_STAMP("ختم سفر", "Travel Stamp", "رحلات وأنشطة", "Travel"),
+    QUOTE_CARD("بطاقة اقتباس", "Quote Card", "تأثيرات العنوان", "Title FX"),
+    SPORTS_SCORE("شريط رياضي", "Sports Score", "بث وأخبار", "Broadcast")
+}
+
+@Serializable
 data class EditorClip(
     val id: String,
     val uriString: String,
@@ -425,7 +519,9 @@ data class EditorClip(
     val panZoomLinked: Boolean = true,
     val endCropZoom: Float = 1.0f,
     val endPanX: Float = 0.0f,
-    val endPanY: Float = 0.0f
+    val endPanY: Float = 0.0f,
+    val clipGraphic: ClipGraphicPreset = ClipGraphicPreset.NONE,
+    val clipGraphicText: String = ""
 ) {
     val safeDurationMs: Long get() = durationMs.coerceAtLeast(1L)
     val safeTrimStartMs: Long get() = trimStartMs.coerceIn(0L, safeDurationMs - 1L)
@@ -454,7 +550,12 @@ data class ColorAdjustments(
     val tint: Double = 0.0,
     val highlights: Double = 0.0,
     val shadows: Double = 0.0,
-    val sharpness: Double = 0.0
+    val sharpness: Double = 0.0,
+    val vibrance: Double = 0.0,
+    val gain: Double = 0.0,
+    val gamma: Double = 0.0,
+    val lift: Double = 0.0,
+    val hue: Double = 0.0
 )
 
 @Serializable
@@ -465,10 +566,18 @@ data class EditorDraft(
     val selectedClipIndex: Int = 0,
     val panel: EditorPanel = EditorPanel.CLIPS,
     val color: ColorAdjustments = ColorAdjustments(),
+    val filterPresetId: String = "none",
+    val filterIntensity: Double = 1.0,
     val effects: Set<EditorEffect> = emptySet(),
     val effectIntensity: Double = 0.55,
+    val effectBlockSize: Float = 0.5f,
+    val effectSpeed: Float = 1.0f,
+    val effectAccentColorHex: Long = 0xFF8B5CF6L,
     val blurMode: BlurMode = BlurMode.NONE,
     val blurStrength: Double = 12.0,
+    val backgroundTransparent: Boolean = false,
+    val vignetteEnabled: Boolean = false,
+    val vignetteIntensity: Float = 0.55f,
     val regionLeft: Double = 0.25,
     val regionTop: Double = 0.25,
     val regionWidth: Double = 0.5,
@@ -643,10 +752,13 @@ data class EditorDraft(
         return filtered
     }
 
-    fun targetCanvasSize(sourceWidth: Int, sourceHeight: Int): Pair<Int, Int> {
+    fun targetCanvasSize(sourceWidth: Int, sourceHeight: Int, rotationDegrees: Int = 0): Pair<Int, Int> {
         val safeH = evenDimension(outputHeight.coerceIn(480, 2160))
-        val safeSrcW = if (sourceWidth > 0) sourceWidth else 16
-        val safeSrcH = if (sourceHeight > 0) sourceHeight else 9
+        val swap = ((rotationDegrees % 360) + 360) % 360 in listOf(90, 270)
+        val rawSrcW = if (swap) sourceHeight else sourceWidth
+        val rawSrcH = if (swap) sourceWidth else sourceHeight
+        val safeSrcW = if (rawSrcW > 0) rawSrcW else 16
+        val safeSrcH = if (rawSrcH > 0) rawSrcH else 9
         val rawW = when (canvasRatio) {
             CanvasRatio.ORIGINAL -> safeH.toDouble() * safeSrcW / safeSrcH
             CanvasRatio.LANDSCAPE -> safeH.toDouble() * 16.0 / 9.0

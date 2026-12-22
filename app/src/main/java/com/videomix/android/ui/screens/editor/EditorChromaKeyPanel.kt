@@ -1,18 +1,22 @@
 package com.videomix.android.ui.screens.editor
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -22,9 +26,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlin.math.pow
 import com.videomix.android.domain.ChromaKeySettings
 import com.videomix.android.domain.EditorDraft
 import com.videomix.android.domain.EditorLayer
@@ -206,6 +215,7 @@ fun ChromaKeyPanelContent(
     }
 
     if (ck.enabled) {
+        // Key Color square swatch + Eyedropper matching reference layout
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -217,16 +227,24 @@ fun ChromaKeyPanelContent(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(8.dp))
                         .background(Color(ck.keyColorHex))
-                        .border(2.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                        .border(2.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                        .testTag("chroma_key_color_swatch")
                 )
-                Text(
-                    text = "#${String.format(Locale.US, "%06X", ck.keyColorHex and 0xFFFFFFL)}",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold
-                )
+                Column {
+                    Text(
+                        text = tr("اللون الرئيسي", "Key Color"),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "#${String.format(Locale.US, "%06X", ck.keyColorHex and 0xFFFFFFL)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
             VmButton(
                 label = if (eyedropperActive) {
@@ -271,25 +289,25 @@ fun ChromaKeyPanelContent(
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
         VmValueSlider(
-            label = tr("التشابه (Similarity)", "Similarity"),
+            label = tr("المقدمة / العتبة", "Foreground / Threshold"),
             value = ck.similarity,
             valueRange = 0.08f..0.75f,
             valueText = "${(ck.similarity * 100f).toInt()}%",
             onValueChange = { updateCk(ck.copy(similarity = it)) }
         )
         VmValueSlider(
-            label = tr("التفاوت / العتبة (Tolerance)", "Tolerance / Threshold"),
+            label = tr("الخلفية / التنعيم", "Background / Smoothing"),
+            value = ck.smoothness,
+            valueRange = 0.02f..0.50f,
+            valueText = "${(ck.smoothness * 100f).toInt()}%",
+            onValueChange = { updateCk(ck.copy(smoothness = it)) }
+        )
+        VmValueSlider(
+            label = tr("التفاوت الدقيق (Tolerance)", "Tolerance"),
             value = ck.tolerance,
             valueRange = -0.25f..0.40f,
             valueText = String.format(Locale.US, "%+d%%", (ck.tolerance * 100f).toInt()),
             onValueChange = { updateCk(ck.copy(tolerance = it)) }
-        )
-        VmValueSlider(
-            label = tr("تنعيم الحواف (Edge Smoothing)", "Edge Smoothing"),
-            value = ck.smoothness,
-            valueRange = 0.02f..0.40f,
-            valueText = "${(ck.smoothness * 100f).toInt()}%",
-            onValueChange = { updateCk(ck.copy(smoothness = it)) }
         )
         VmValueSlider(
             label = tr("التدرج الريشي (Feathering)", "Feathering"),
@@ -304,6 +322,58 @@ fun ChromaKeyPanelContent(
             valueRange = 0f..1.0f,
             valueText = "${(ck.spillSuppression * 100f).toInt()}%",
             onValueChange = { updateCk(ck.copy(spillSuppression = it)) }
+        )
+
+        // Detail Curve slider + real-time curve preview canvas
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(VmSpacing.sm)
+        ) {
+            val curveColor = MaterialTheme.colorScheme.primary
+            val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+            Canvas(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                    .border(1.dp, gridColor, RoundedCornerShape(8.dp))
+            ) {
+                val w = size.width
+                val h = size.height
+                drawLine(gridColor, Offset(0f, h / 2f), Offset(w, h / 2f), strokeWidth = 1f)
+                drawLine(gridColor, Offset(w / 2f, 0f), Offset(w / 2f, h), strokeWidth = 1f)
+                val gamma = 2f.pow((0.5f - ck.detailCurve.coerceIn(0f, 1f)) * 2.2f)
+                val p = Path()
+                for (step in 0..24) {
+                    val x = step / 24f
+                    val y = x.pow(gamma).coerceIn(0f, 1f)
+                    if (step == 0) p.moveTo(x * w, h - y * h) else p.lineTo(x * w, h - y * h)
+                }
+                drawPath(p, color = curveColor, style = Stroke(width = 2.5.dp.toPx()))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                VmValueSlider(
+                    label = tr("منحنى التفاصيل", "Detail Curve"),
+                    value = ck.detailCurve.coerceIn(0f, 1f),
+                    valueRange = 0f..1f,
+                    valueText = "${(ck.detailCurve.coerceIn(0f, 1f) * 100f).toInt()}%",
+                    onValueChange = { updateCk(ck.copy(detailCurve = it)) }
+                )
+            }
+        }
+
+        // Real B&W Alpha Mask preview toggle
+        VmSwitchRow(
+            title = tr("إظهار القناع", "Show Mask"),
+            subtitle = tr(
+                "يعرض قناع العزل بالأبيض والأسود (الأبيض ظاهر، الأسود شفاف) لضبط الحواف بدقة.",
+                "Displays the black & white alpha matte (white kept, black removed) for precise edges."
+            ),
+            checked = ck.showMask,
+            onCheckedChange = { updateCk(ck.copy(showMask = it)) },
+            modifier = Modifier.testTag("chroma_show_mask_switch")
         )
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

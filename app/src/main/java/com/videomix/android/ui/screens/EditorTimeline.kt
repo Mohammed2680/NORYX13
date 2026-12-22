@@ -115,7 +115,8 @@ fun EditorTimeline(
     isTimelineExpanded: Boolean = false,
     onToggleExpandTimeline: (() -> Unit)? = null,
     onJumpPrevClip: () -> Unit = {},
-    onJumpNextClip: () -> Unit = {}
+    onJumpNextClip: () -> Unit = {},
+    onMoveLayerWindow: (layerId: String, nextStartMs: Long, nextEndMs: Long) -> Unit = { _, _, _ -> }
 ) {
     val selected = draft.selectedClip
     val isMainClipSelected = selectionMode is EditorSelectionMode.MainClip
@@ -582,6 +583,12 @@ fun EditorTimeline(
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(accent.copy(alpha = 0.08f))
                             ) {
+                                val latestLayerStart by rememberUpdatedState(lStart)
+                                val latestLayerEnd by rememberUpdatedState(lEnd)
+                                val latestTotalMs by rememberUpdatedState(totalMs)
+                                val latestPxPerSec by rememberUpdatedState(pixelsPerSecPx)
+                                val latestOnSelectLayer by rememberUpdatedState(onSelectLayer)
+                                val latestOnMoveLayerWindow by rememberUpdatedState(onMoveLayerWindow)
                                 Row(
                                     modifier = Modifier
                                         .offset(x = startDp)
@@ -598,6 +605,29 @@ fun EditorTimeline(
                                         .clickable {
                                             onSelectLayer(layer.id)
                                         }
+                                        .then(
+                                            if (!layer.locked) {
+                                                Modifier.pointerInput(layer.id) {
+                                                    var accumStartMs = 0f
+                                                    var durMs = 500L
+                                                    detectHorizontalDragGestures(
+                                                        onDragStart = {
+                                                            accumStartMs = latestLayerStart.toFloat()
+                                                            durMs = (latestLayerEnd - latestLayerStart).coerceAtLeast(350L)
+                                                            latestOnSelectLayer(layer.id)
+                                                        }
+                                                    ) { change, dragAmount ->
+                                                        change.consume()
+                                                        val pps = latestPxPerSec.coerceAtLeast(1f)
+                                                        val maxStart = (latestTotalMs - durMs).coerceAtLeast(0L).toFloat()
+                                                        accumStartMs = (accumStartMs + (dragAmount / pps) * 1000f)
+                                                            .coerceIn(0f, maxStart)
+                                                        val s = accumStartMs.roundToLong()
+                                                        latestOnMoveLayerWindow(layer.id, s, (s + durMs).coerceAtMost(latestTotalMs))
+                                                    }
+                                                }
+                                            } else Modifier
+                                        )
                                         .padding(horizontal = 6.dp)
                                         .testTag("timeline_layer_${layer.id}"),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -927,6 +957,10 @@ private fun DraggableAudioTrackBar(
             .clip(RoundedCornerShape(6.dp))
             .background(if (kineMasterMode) Color.Transparent else baseAccent.copy(alpha = 0.08f))
     ) {
+        val latestTrackOffsetMs by rememberUpdatedState(track.offsetMs)
+        val latestTotalMsAudio by rememberUpdatedState(totalMs)
+        val latestPxPerSecAudio by rememberUpdatedState(pixelsPerSecPx)
+        val latestOnOffsetChange by rememberUpdatedState(onOffsetChange)
         Box(
             modifier = Modifier
                 .offset(x = offsetDp)
@@ -940,12 +974,16 @@ private fun DraggableAudioTrackBar(
                     color = if (kineMasterMode) Color.White.copy(alpha = 0.25f) else barColor.copy(alpha = 0.7f),
                     shape = RoundedCornerShape(if (kineMasterMode) 4.dp else 5.dp)
                 )
-                .pointerInput(track.id, track.offsetMs, pixelsPerSecPx) {
-                    detectHorizontalDragGestures { change, dragAmount ->
+                .pointerInput(track.id) {
+                    var accumMs = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { accumMs = latestTrackOffsetMs.toFloat() }
+                    ) { change, dragAmount ->
                         change.consume()
-                        val deltaMs = ((dragAmount / pixelsPerSecPx) * 1000f).roundToLong()
-                        val next = (track.offsetMs + deltaMs).coerceIn(0L, (totalMs - 500L).coerceAtLeast(0L))
-                        onOffsetChange(next)
+                        val pps = latestPxPerSecAudio.coerceAtLeast(1f)
+                        val maxOff = (latestTotalMsAudio - 500L).coerceAtLeast(0L).toFloat()
+                        accumMs = (accumMs + (dragAmount / pps) * 1000f).coerceIn(0f, maxOff)
+                        latestOnOffsetChange(accumMs.roundToLong())
                     }
                 }
         ) {
@@ -1125,7 +1163,7 @@ private fun TimelineClipTile(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                if (clip.audioSettings.muted || clip.audioSettings.volume <= 0.01f) {
+                if (clip.audioSettings.muted || clip.audioSettings.effectiveVolume <= 0.01f) {
                     Icon(
                         imageVector = VmIcons.VolumeOff,
                         contentDescription = null,
@@ -1273,17 +1311,28 @@ private fun TrimFilmstrip(
             drawLine(color = Color.White, start = Offset(playheadX, 0f), end = Offset(playheadX, size.height), strokeWidth = 3f)
         }
 
+        val latestStartX by rememberUpdatedState(startX)
+        val latestEndX by rememberUpdatedState(endX)
+        val latestUsableW by rememberUpdatedState(usableW)
+        val latestClip by rememberUpdatedState(clip)
+        val latestOnTrimChanged by rememberUpdatedState(onChanged)
+        val latestDurationMs by rememberUpdatedState(duration)
+
         Box(
             modifier = Modifier
                 .offset { IntOffset((startX + handleWidthPx / 2f - touchHalfWidthPx).roundToInt(), 0) }
                 .size(width = VmSizes.minTouchTarget, height = stripHeight)
-                .pointerInput(clip.id, clip.safeTrimStartMs, clip.safeTrimEndMs, usableW) {
-                    detectHorizontalDragGestures { change, dragAmount ->
+                .pointerInput(clip.id) {
+                    var dragPx = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { dragPx = latestStartX }
+                    ) { change, dragAmount ->
                         change.consume()
-                        val nextRatio = ((startX + dragAmount) / usableW).coerceIn(0f, 1f)
-                        val nextStart = (nextRatio * duration).roundToLong()
-                            .coerceIn(0L, (clip.safeTrimEndMs - minGapMs).coerceAtLeast(0L))
-                        onChanged(nextStart, clip.safeTrimEndMs)
+                        val uw = latestUsableW.coerceAtLeast(1f)
+                        dragPx = (dragPx + dragAmount).coerceIn(0f, uw)
+                        val nextStart = ((dragPx / uw) * latestDurationMs).roundToLong()
+                            .coerceIn(0L, (latestClip.safeTrimEndMs - minGapMs).coerceAtLeast(0L))
+                        latestOnTrimChanged(nextStart, latestClip.safeTrimEndMs)
                     }
                 },
             contentAlignment = Alignment.Center
@@ -1304,13 +1353,17 @@ private fun TrimFilmstrip(
             modifier = Modifier
                 .offset { IntOffset((endX + handleWidthPx / 2f - touchHalfWidthPx).roundToInt(), 0) }
                 .size(width = VmSizes.minTouchTarget, height = stripHeight)
-                .pointerInput(clip.id, clip.safeTrimStartMs, clip.safeTrimEndMs, usableW) {
-                    detectHorizontalDragGestures { change, dragAmount ->
+                .pointerInput(clip.id) {
+                    var dragPx = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { dragPx = latestEndX }
+                    ) { change, dragAmount ->
                         change.consume()
-                        val nextRatio = ((endX + dragAmount) / usableW).coerceIn(0f, 1f)
-                        val nextEnd = (nextRatio * duration).roundToLong()
-                            .coerceIn((clip.safeTrimStartMs + minGapMs).coerceAtMost(clip.safeDurationMs), clip.safeDurationMs)
-                        onChanged(clip.safeTrimStartMs, nextEnd)
+                        val uw = latestUsableW.coerceAtLeast(1f)
+                        dragPx = (dragPx + dragAmount).coerceIn(0f, uw)
+                        val nextEnd = ((dragPx / uw) * latestDurationMs).roundToLong()
+                            .coerceIn((latestClip.safeTrimStartMs + minGapMs).coerceAtMost(latestClip.safeDurationMs), latestClip.safeDurationMs)
+                        latestOnTrimChanged(latestClip.safeTrimStartMs, nextEnd)
                     }
                 },
             contentAlignment = Alignment.Center

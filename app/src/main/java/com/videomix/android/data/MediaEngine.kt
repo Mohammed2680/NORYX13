@@ -710,7 +710,11 @@ class MediaEngine(private val context: Context) {
             }
             val clipAudio = clip.audioSettings
             val removeAudio = clip.isStillImage || !clip.hasAudio || clipAudio.muted || clipAudio.effectiveVolume <= 0.01f
-            val effectiveClipSpeed = (clip.safeSpeed * clip.speedRamp.averageFactor()).coerceIn(0.25, 4.0)
+            val effectiveClipSpeed = (clip.safeSpeed * clip.speedRamp.averageFactor()).coerceIn(0.125, 4.0)
+            val pitchShiftFromSpeed = if (clip.keepPitch) 0f else {
+                (12.0 * kotlin.math.ln(effectiveClipSpeed) / kotlin.math.ln(2.0)).toFloat()
+            }
+            val effectivePitchSemitones = (clipAudio.pitchSemitones + pitchShiftFromSpeed).coerceIn(-12f, 12f)
             val audioProcessors = if (removeAudio) {
                 emptyList()
             } else {
@@ -724,8 +728,11 @@ class MediaEngine(private val context: Context) {
                     eq = clipAudio.eq,
                     noiseReduction = clipAudio.noiseReductionMode != com.videomix.android.domain.NoiseReductionMode.OFF,
                     noiseReductionMode = clipAudio.noiseReductionMode,
-                    pitchSemitones = clipAudio.pitchSemitones,
-                    reverbPreset = clipAudio.reverbPreset
+                    pitchSemitones = effectivePitchSemitones,
+                    reverbPreset = clipAudio.reverbPreset,
+                    volumeEnvelope = clipAudio.volumeEnvelope,
+                    leftVolume = clipAudio.leftVolume,
+                    rightVolume = clipAudio.rightVolume
                 )
             }
             EditedMediaItem.Builder(mediaItem)

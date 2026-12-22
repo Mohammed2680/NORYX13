@@ -212,6 +212,34 @@ fun EditorLayerContextPanel(
                     }
                 }
                 item {
+                    val trimmedLeft = com.videomix.android.ui.screens.trimLayerLeftOfPlayhead(
+                        layer = layer,
+                        playheadMs = currentTimelineMs,
+                        totalDurationMs = draft.outputDurationMs.coerceAtLeast(1000L)
+                    )
+                    QuickLayerChip(
+                        label = tr("قص يسار", "Trim L"),
+                        icon = VmIcons.Back,
+                        enabled = trimmedLeft != null && !layer.locked,
+                        onClick = { if (trimmedLeft != null) onUpdateLayer(trimmedLeft) },
+                        tag = "layer_action_trim_left"
+                    )
+                }
+                item {
+                    val trimmedRight = com.videomix.android.ui.screens.trimLayerRightOfPlayhead(
+                        layer = layer,
+                        playheadMs = currentTimelineMs,
+                        totalDurationMs = draft.outputDurationMs.coerceAtLeast(1000L)
+                    )
+                    QuickLayerChip(
+                        label = tr("قص يمين", "Trim R"),
+                        icon = VmIcons.Forward,
+                        enabled = trimmedRight != null && !layer.locked,
+                        onClick = { if (trimmedRight != null) onUpdateLayer(trimmedRight) },
+                        tag = "layer_action_trim_right"
+                    )
+                }
+                item {
                     QuickLayerChip(
                         label = tr("تقسيم", "Split"),
                         icon = VmIcons.Split,
@@ -457,7 +485,9 @@ fun EditorLayerContextPanel(
                     BlendModeSelectorRow(
                         selected = layer.blendMode,
                         onSelect = { nextMode -> onUpdateLayer(layer.copy(blendMode = nextMode)) },
-                        showSurfaceViewNote = true
+                        showSurfaceViewNote = true,
+                        opacity = layer.opacity,
+                        onOpacityChange = { nextOpacity -> onUpdateLayer(layer.copy(opacity = nextOpacity)) }
                     )
                     VmButton(
                         label = tr("إعادة ضبط التحويل", "Reset Transform"),
@@ -722,10 +752,58 @@ fun EditorLayerContextPanel(
                         }
 
                         LayerType.EFFECT -> {
+                            val fxList = listOf(
+                                com.videomix.android.domain.EditorEffect.BLUR,
+                                com.videomix.android.domain.EditorEffect.PIXELATE,
+                                com.videomix.android.domain.EditorEffect.SHAPE_MASK,
+                                com.videomix.android.domain.EditorEffect.LINEAR_MASK,
+                                com.videomix.android.domain.EditorEffect.VIGNETTE,
+                                com.videomix.android.domain.EditorEffect.GLOW,
+                                com.videomix.android.domain.EditorEffect.VHS,
+                                com.videomix.android.domain.EditorEffect.FILM_GRAIN,
+                                com.videomix.android.domain.EditorEffect.LIGHT_FLASH,
+                                com.videomix.android.domain.EditorEffect.OUTLINE,
+                                com.videomix.android.domain.EditorEffect.MAGNIFIER
+                            )
+                            Text(
+                                text = tr("نوع طبقة الضبابية / التأثير", "Blur / Effect Layer Type"),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)) {
+                                items(fxList) { fx ->
+                                    VmChip(
+                                        label = fx.localizedLabel(isArabic),
+                                        selected = layer.style.visualEffect == fx,
+                                        onClick = {
+                                            onUpdateLayer(
+                                                layer.copy(
+                                                    name = fx.localizedLabel(isArabic),
+                                                    style = layer.style.copy(visualEffect = fx)
+                                                )
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                            VmValueSlider(
+                                label = if (layer.style.visualEffect == com.videomix.android.domain.EditorEffect.BLUR ||
+                                    layer.style.visualEffect == com.videomix.android.domain.EditorEffect.PIXELATE
+                                ) {
+                                    tr("شدة الضبابية والتمويه", "Blur / Mosaic Strength")
+                                } else {
+                                    tr("شدة التأثير", "Effect Intensity")
+                                },
+                                value = layer.style.effectIntensity,
+                                valueText = "${(layer.style.effectIntensity * 100).toInt()}%",
+                                valueRange = 0.05f..1f,
+                                onValueChange = {
+                                    onUpdateLayer(layer.copy(style = layer.style.copy(effectIntensity = it)))
+                                }
+                            )
                             VmStatusBanner(
                                 text = tr(
-                                    "افتح تبويب «التأثيرات» أعلاه لاختيار نوع التأثير وشدته.",
-                                    "Open the Effects tab above to configure the overlay effect."
+                                    "تُطبَّق طبقة الضبابية/التمويه فقط خلال مدتها على الشريط الزمني.",
+                                    "This blur/effect layer applies only during its timeline window."
                                 ),
                                 tone = VmStatusTone.Info
                             )

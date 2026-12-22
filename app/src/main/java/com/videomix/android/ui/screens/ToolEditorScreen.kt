@@ -19,17 +19,21 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.background
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +41,7 @@ import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -655,6 +660,43 @@ fun ToolEditorScreen(
                 }
             )
         },
+        bottomBar = {
+            if (kind == ToolKind.REPLACE_AUDIO && videos.isNotEmpty()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    tonalElevation = 4.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                    ) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        VmCenteredContainer(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = VmSpacing.md, vertical = VmSpacing.sm)
+                        ) {
+                            VmButton(
+                                label = if (processing) {
+                                    tr("جارٍ التصدير…", "Exporting…")
+                                } else {
+                                    tr("استبدال الصوت وحفظ", "Replace audio & save")
+                                },
+                                icon = if (audioUri != null) VmIcons.Check else VmIcons.Upload,
+                                enabled = canExport,
+                                loading = processing,
+                                onClick = startExport,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("export_tool_button")
+                            )
+                        }
+                    }
+                }
+            }
+        },
         contentWindowInsets = WindowInsets.safeDrawing
     ) { innerPadding ->
         VmCenteredContainer(
@@ -841,6 +883,39 @@ fun ToolEditorScreen(
                                     onGainChange = { audioGain = it }
                                 )
                             }
+                            if (errorMsg != null) {
+                                item {
+                                    VmStatusBanner(
+                                        tone = VmStatusTone.Error,
+                                        text = errorMsg.orEmpty()
+                                    )
+                                }
+                            }
+                            if (processing) {
+                                item {
+                                    VmLoadingCard(
+                                        title = tr("جارٍ المعالجة على جهازك", "Processing on your device"),
+                                        subtitle = tr("لا تغلق التطبيق حتى يكتمل الحفظ", "Keep the app open until export finishes"),
+                                        progress = progress,
+                                        cancelLabel = tr("إلغاء العملية", "Cancel operation"),
+                                        onCancel = {
+                                            mediaEngine.cancelActive()
+                                            activeJob?.cancel()
+                                        }
+                                    )
+                                }
+                            }
+                            if (outputs.isNotEmpty()) {
+                                item {
+                                    ToolResultCard(
+                                        kind = kind,
+                                        outputs = outputs,
+                                        sourceSizeBytes = primaryVideo?.metadata?.fileSizeBytes ?: 0L,
+                                        encoderLabel = encoderLabel,
+                                        onShare = onShare
+                                    )
+                                }
+                            }
                             item {
                                 val vmColors = VideoMixTheme.colors
                                 val actionGradient = remember(vmColors.trimRail, vmColors.accentPrimary) {
@@ -999,69 +1074,71 @@ fun ToolEditorScreen(
                         else -> Unit
                     }
 
-                    val err = errorMsg
-                    if (err != null) {
+                    if (kind != ToolKind.REPLACE_AUDIO) {
+                        val err = errorMsg
+                        if (err != null) {
+                            item {
+                                VmStatusBanner(
+                                    tone = VmStatusTone.Error,
+                                    text = err
+                                )
+                            }
+                        }
+
+                        if (processing) {
+                            item {
+                                VmLoadingCard(
+                                    title = tr("جارٍ المعالجة على جهازك", "Processing on your device"),
+                                    subtitle = tr("لا تغلق التطبيق حتى يكتمل الحفظ", "Keep the app open until export finishes"),
+                                    progress = progress,
+                                    cancelLabel = tr("إلغاء العملية", "Cancel operation"),
+                                    onCancel = {
+                                        mediaEngine.cancelActive()
+                                        activeJob?.cancel()
+                                    }
+                                )
+                            }
+                        }
+
+                        if (outputs.isNotEmpty()) {
+                            item {
+                                ToolResultCard(
+                                    kind = kind,
+                                    outputs = outputs,
+                                    sourceSizeBytes = primaryVideo?.metadata?.fileSizeBytes ?: 0L,
+                                    encoderLabel = encoderLabel,
+                                    onShare = onShare
+                                )
+                            }
+                        }
+
                         item {
-                            VmStatusBanner(
-                                tone = VmStatusTone.Error,
-                                text = err
+                            VmButton(
+                                label = if (processing) {
+                                    tr("جارٍ التصدير…", "Exporting…")
+                                } else {
+                                    when (kind) {
+                                        ToolKind.TRIM -> tr("حفظ المقطع", "Save trimmed video")
+                                        ToolKind.COMPRESS -> tr("ضغط وحفظ الفيديو", "Compress and save")
+                                        ToolKind.SPLIT -> tr("بدء التقسيم", "Split video")
+                                        ToolKind.MERGE -> tr("دمج الفيديوهات", "Merge videos")
+                                        ToolKind.SPEED -> tr("حفظ بالسرعة الجديدة", "Save speed video")
+                                        ToolKind.CROP_ROTATE -> tr("حفظ بعد التدوير والقص", "Save cropped video")
+                                        ToolKind.MP3 -> tr("استخراج الصوت", "Extract audio")
+                                        ToolKind.MUTE -> tr("حفظ نسخة صامتة", "Save silent copy")
+                                        ToolKind.REPLACE_AUDIO -> tr("استبدال الصوت وحفظ", "Replace audio & save")
+                                        ToolKind.VOICE_CHANGER -> tr("حفظ بالصوت الجديد", "Save voice effect")
+                                    }
+                                },
+                                icon = VmIcons.Upload,
+                                enabled = canExport,
+                                loading = processing,
+                                onClick = startExport,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("export_tool_button")
                             )
                         }
-                    }
-
-                    if (processing) {
-                        item {
-                            VmLoadingCard(
-                                title = tr("جارٍ المعالجة على جهازك", "Processing on your device"),
-                                subtitle = tr("لا تغلق التطبيق حتى يكتمل الحفظ", "Keep the app open until export finishes"),
-                                progress = progress,
-                                cancelLabel = tr("إلغاء العملية", "Cancel operation"),
-                                onCancel = {
-                                    mediaEngine.cancelActive()
-                                    activeJob?.cancel()
-                                }
-                            )
-                        }
-                    }
-
-                    if (outputs.isNotEmpty()) {
-                        item {
-                            ToolResultCard(
-                                kind = kind,
-                                outputs = outputs,
-                                sourceSizeBytes = primaryVideo?.metadata?.fileSizeBytes ?: 0L,
-                                encoderLabel = encoderLabel,
-                                onShare = onShare
-                            )
-                        }
-                    }
-
-                    item {
-                        VmButton(
-                            label = if (processing) {
-                                tr("جارٍ التصدير…", "Exporting…")
-                            } else {
-                                when (kind) {
-                                    ToolKind.TRIM -> tr("حفظ المقطع", "Save trimmed video")
-                                    ToolKind.COMPRESS -> tr("ضغط وحفظ الفيديو", "Compress and save")
-                                    ToolKind.SPLIT -> tr("بدء التقسيم", "Split video")
-                                    ToolKind.MERGE -> tr("دمج الفيديوهات", "Merge videos")
-                                    ToolKind.SPEED -> tr("حفظ بالسرعة الجديدة", "Save speed video")
-                                    ToolKind.CROP_ROTATE -> tr("حفظ بعد التدوير والقص", "Save cropped video")
-                                    ToolKind.MP3 -> tr("استخراج الصوت", "Extract audio")
-                                    ToolKind.MUTE -> tr("حفظ نسخة صامتة", "Save silent copy")
-                                    ToolKind.REPLACE_AUDIO -> tr("استبدال الصوت وحفظ", "Replace audio & save")
-                                    ToolKind.VOICE_CHANGER -> tr("حفظ بالصوت الجديد", "Save voice effect")
-                                }
-                            },
-                            icon = VmIcons.Upload,
-                            enabled = canExport,
-                            loading = processing,
-                            onClick = startExport,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("export_tool_button")
-                        )
                     }
                 }
             }

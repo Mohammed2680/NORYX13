@@ -15,9 +15,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -67,6 +70,12 @@ fun LayerBlendMode.toComposeBlendMode(): BlendMode = when (this) {
     LayerBlendMode.DARKEN -> BlendMode.Darken
     LayerBlendMode.LIGHTEN -> BlendMode.Lighten
     LayerBlendMode.ADD -> BlendMode.Plus
+    LayerBlendMode.COLOR_BURN -> BlendMode.ColorBurn
+    LayerBlendMode.COLOR_DODGE -> BlendMode.ColorDodge
+    LayerBlendMode.SOFT_LIGHT -> BlendMode.Softlight
+    LayerBlendMode.HARD_LIGHT -> BlendMode.Hardlight
+    LayerBlendMode.DIFFERENCE -> BlendMode.Difference
+    LayerBlendMode.EXCLUSION -> BlendMode.Exclusion
 }
 
 /**
@@ -91,30 +100,64 @@ fun BlendModeSelectorRow(
     selected: LayerBlendMode,
     onSelect: (LayerBlendMode) -> Unit,
     showSurfaceViewNote: Boolean = true,
+    opacity: Float? = null,
+    onOpacityChange: ((Float) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isArabic = LocalIsArabic.current
+    val accentCoral = VideoMixTheme.colors.accentRose
     Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("blend_mode_selector_row"),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Text(
-            text = tr("المازج (Blend Mode)", "Blend Mode"),
+            text = tr("دمج (Blend Mode)", "Blend Mode"),
             style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(bottom = 4.dp)
         )
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
-            modifier = Modifier.testTag("blend_mode_selector_row")
-        ) {
-            items(LayerBlendMode.entries) { mode ->
-                VmChip(
-                    label = mode.localizedLabel(isArabic),
-                    selected = selected == mode,
+        // Clean radio-button list matching reference screenshot
+        LayerBlendMode.entries.forEach { mode ->
+            val isSelected = selected == mode
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(VmRadius.sm))
+                    .background(if (isSelected) accentCoral.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface.copy(alpha = 0f))
+                    .clickable { onSelect(mode) }
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                    .testTag("blend_mode_${mode.name.lowercase(Locale.US)}"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RadioButton(
+                    selected = isSelected,
                     onClick = { onSelect(mode) },
-                    modifier = Modifier.testTag("blend_mode_${mode.name.lowercase(Locale.US)}")
+                    colors = RadioButtonDefaults.colors(
+                        selectedColor = accentCoral,
+                        unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = mode.localizedLabel(isArabic),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                    color = if (isSelected) accentCoral else MaterialTheme.colorScheme.onSurface
                 )
             }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.18f))
+        }
+        if (opacity != null && onOpacityChange != null) {
+            Spacer(modifier = Modifier.size(6.dp))
+            VmValueSlider(
+                label = tr("ألفا / الشفافية", "Alpha / Opacity"),
+                value = opacity.coerceIn(0f, 1f),
+                valueRange = 0f..1f,
+                valueText = "${(opacity.coerceIn(0f, 1f) * 100).toInt()}%",
+                onValueChange = onOpacityChange
+            )
         }
         if (showSurfaceViewNote && selected != LayerBlendMode.NORMAL) {
             VmStatusBanner(

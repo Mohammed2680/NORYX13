@@ -269,7 +269,22 @@ object VmIcons {
         EditorPanel.TRANSITIONS -> Swap
         EditorPanel.COLOR -> Icons.Rounded.Palette
         EditorPanel.BACKGROUND -> AspectRatio
+        EditorPanel.ADJUST -> Sun
+        EditorPanel.ROTATE_MIRROR -> Crop
+        EditorPanel.CLIP_GRAPHICS -> MagicFx
+        EditorPanel.SPEED -> Speed
+        EditorPanel.SPEED_CURVE -> Curve
+        EditorPanel.PAN_ZOOM -> OpenInFullIcon
+        EditorPanel.VIGNETTE -> Blur
+        EditorPanel.VOLUME_ENVELOPE -> Curve
+        EditorPanel.EQ -> AudioWave
+        EditorPanel.REVERB -> Sparkle
+        EditorPanel.VOICE_CHANGER -> VoiceFx
+        EditorPanel.NOISE_REDUCER -> VolumeOff
+        EditorPanel.CLIP_INFO -> Info
     }
+
+    private val OpenInFullIcon: ImageVector = Icons.Rounded.OpenInFull
 
     fun forSticker(key: String): ImageVector = when (key) {
         "star" -> Star

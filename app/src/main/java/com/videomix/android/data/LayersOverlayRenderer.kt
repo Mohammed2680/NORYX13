@@ -169,6 +169,115 @@ object LayersOverlayRenderer {
                     canvas.drawRect(gx, gy, gx + 2f, gy + 2f, grainPaint)
                 }
             }
+            EditorEffect.BLUR -> {
+                canvas.drawColor(Color.argb((intensity * 58).toInt(), 232, 236, 248))
+            }
+            EditorEffect.PIXELATE -> {
+                val cell = (16f + intensity * 28f).coerceAtLeast(12f)
+                val p = Paint()
+                var y = 0f
+                while (y < h) {
+                    var x = 0f
+                    while (x < w) {
+                        val shade = if (((x / cell).toInt() + (y / cell).toInt()) % 2 == 0) 255 else 0
+                        p.color = Color.argb((intensity * 26).toInt(), shade, shade, shade)
+                        canvas.drawRect(x, y, x + cell, y + cell, p)
+                        x += cell
+                    }
+                    y += cell
+                }
+            }
+            EditorEffect.LIGHT_FLASH -> {
+                canvas.drawColor(Color.argb((intensity * 78).toInt(), 255, 255, 255))
+            }
+            EditorEffect.SHAPE_MASK -> {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(
+                        w / 2f, h / 2f, min(w, h) * 0.56f,
+                        intArrayOf(Color.TRANSPARENT, Color.TRANSPARENT, Color.argb((intensity * 220).toInt(), 0, 0, 0)),
+                        floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
+            }
+            EditorEffect.LINEAR_MASK -> {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = android.graphics.LinearGradient(
+                        0f, 0f, 0f, h.toFloat(),
+                        intArrayOf(
+                            Color.argb((intensity * 195).toInt(), 0, 0, 0),
+                            Color.TRANSPARENT,
+                            Color.TRANSPARENT,
+                            Color.argb((intensity * 195).toInt(), 0, 0, 0)
+                        ),
+                        floatArrayOf(0f, 0.28f, 0.72f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
+            }
+            EditorEffect.GOOD_VIBES -> {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = android.graphics.LinearGradient(
+                        0f, 0f, w.toFloat(), h.toFloat(),
+                        intArrayOf(
+                            Color.argb((intensity * 48).toInt(), 0, 229, 255),
+                            Color.argb((intensity * 42).toInt(), 255, 64, 129)
+                        ),
+                        null, Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
+            }
+            EditorEffect.COLOR_INVERT -> {
+                canvas.drawColor(Color.argb((intensity * 58).toInt(), 156, 39, 176))
+            }
+            EditorEffect.COLOR_ISOLATION -> {
+                canvas.drawColor(Color.argb((intensity * 54).toInt(), 96, 125, 139))
+            }
+            EditorEffect.SLICE -> {
+                val scan = Paint().apply {
+                    color = Color.argb((30 + intensity * 60).toInt(), 0, 0, 0)
+                    strokeWidth = 4f
+                }
+                var y = 0f
+                while (y < h) {
+                    canvas.drawLine(0f, y, w.toFloat(), y, scan)
+                    y += 22f
+                }
+            }
+            EditorEffect.OUTLINE -> {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = 6f + intensity * 12f
+                    color = Color.argb((intensity * 210).toInt(), 255, 255, 255)
+                }
+                canvas.drawRect(p.strokeWidth / 2f, p.strokeWidth / 2f, w - p.strokeWidth / 2f, h - p.strokeWidth / 2f, p)
+            }
+            EditorEffect.MAGNIFIER -> {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = 6f
+                    color = Color.argb((intensity * 185).toInt(), 255, 255, 255)
+                }
+                canvas.drawCircle(w / 2f, h / 2f, min(w, h) * 0.25f, p)
+            }
+            EditorEffect.RIPPLE, EditorEffect.WAVE_WARP -> {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = 4f
+                    color = Color.argb((intensity * 90).toInt(), 255, 255, 255)
+                }
+                canvas.drawCircle(w / 2f, h / 2f, min(w, h) * 0.26f, p)
+                canvas.drawCircle(w / 2f, h / 2f, min(w, h) * 0.40f, p)
+            }
+            EditorEffect.RGB_SPLIT, EditorEffect.GLITCH -> {
+                val p = Paint()
+                p.color = Color.argb((intensity * 38).toInt(), 255, 23, 68)
+                canvas.drawRect(0f, h * 0.30f, w.toFloat(), h * 0.33f, p)
+                p.color = Color.argb((intensity * 36).toInt(), 0, 229, 255)
+                canvas.drawRect(0f, h * 0.35f, w.toFloat(), h * 0.375f, p)
+            }
             else -> Unit
         }
     }
@@ -499,6 +608,49 @@ object LayersOverlayRenderer {
                 }
                 return
             }
+        }
+
+        val emojiGlyph = OpenSourceStickerLibrary.parseEmojiKey(layer.stickerKey)
+        if (emojiGlyph != null) {
+            val sizePx = (min(w, h) * 0.16f).coerceIn(36f, 220f)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = sizePx
+                textAlign = Paint.Align.CENTER
+                alpha = (alphaFactor * 255f).roundToInt().coerceIn(0, 255)
+            }
+            val fm = paint.fontMetrics
+            canvas.drawText(emojiGlyph, 0f, -(fm.ascent + fm.descent) / 2f, paint)
+            return
+        }
+        val badgeSpec = OpenSourceStickerLibrary.parseBadgeKey(layer.stickerKey)
+        if (badgeSpec != null) {
+            val (label, bgLong) = badgeSpec
+            val unit = (min(w, h) * 0.052f).coerceIn(18f, 76f)
+            val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = applyAlpha(Color.WHITE, alphaFactor)
+                textSize = unit
+                isFakeBoldText = true
+                textAlign = Paint.Align.CENTER
+            }
+            val tw = tp.measureText(label)
+            val padH = unit * 0.72f
+            val padV = unit * 0.4f
+            val rect = RectF(-tw / 2f - padH, -unit * 0.62f - padV, tw / 2f + padH, unit * 0.62f + padV)
+            val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = applyAlpha(bgLong.toInt(), alphaFactor)
+                if (layer.style.shadowEnabled) {
+                    setShadowLayer(
+                        layer.style.shadowBlur.coerceAtLeast(1f),
+                        0f,
+                        layer.style.shadowDistance,
+                        applyAlpha(layer.style.shadowColorHex.toInt(), layer.style.shadowOpacity * alphaFactor)
+                    )
+                }
+            }
+            canvas.drawRoundRect(rect, rect.height() / 2f, rect.height() / 2f, bg)
+            val fm = tp.fontMetrics
+            canvas.drawText(label, 0f, -(fm.ascent + fm.descent) / 2f, tp)
+            return
         }
 
         val r = (min(w, h) * 0.085f).coerceIn(24f, 160f)

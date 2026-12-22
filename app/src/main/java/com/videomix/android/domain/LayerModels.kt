@@ -21,7 +21,13 @@ enum class LayerBlendMode(val glModeId: Int, val isExportSupported: Boolean = tr
     OVERLAY(3),
     DARKEN(4),
     LIGHTEN(5),
-    ADD(6)
+    ADD(6),
+    COLOR_BURN(7),
+    COLOR_DODGE(8),
+    SOFT_LIGHT(9),
+    HARD_LIGHT(10),
+    DIFFERENCE(11),
+    EXCLUSION(12)
 }
 
 @Serializable
@@ -117,6 +123,9 @@ data class LayerEffectStyle(
     val glowRadius: Float = 18f,
     val visualEffect: EditorEffect? = null,
     val effectIntensity: Float = 0.55f,
+    val effectScale: Float = 0.5f,
+    val effectSpeed: Float = 1.0f,
+    val effectColorHex: Long = 0xFF8B5CF6L,
     val sizeEnvelopeStart: Float = 1.0f,
     val sizeEnvelopeMid: Float = 1.0f,
     val sizeEnvelopeEnd: Float = 1.0f,

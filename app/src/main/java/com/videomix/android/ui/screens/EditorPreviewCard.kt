@@ -40,6 +40,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -74,9 +76,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import com.videomix.android.data.OpenSourceMotionLibrary
+import com.videomix.android.data.OpenSourceStickerLibrary
 import com.videomix.android.data.OverlayRenderer
+import com.videomix.android.data.VideoFrameSampler
 import com.videomix.android.domain.BlurMode
 import com.videomix.android.domain.CanvasRatio
+import com.videomix.android.domain.ClipGraphicPreset
+import com.videomix.android.domain.ColorFilterCatalog
 import com.videomix.android.domain.EditorClip
 import com.videomix.android.domain.EditorDraft
 import com.videomix.android.domain.EditorEffect
@@ -153,7 +160,7 @@ fun EditorPreviewCard(
     val vmColors = VideoMixTheme.colors
     val selectedClip = draft.selectedClip
     val canvasBg = remember(draft.backgroundColorHex) { Color(draft.backgroundColorHex) }
-    val canvasAspect = remember(draft.canvasRatio, selectedClip?.width, selectedClip?.height) {
+    val canvasAspect = remember(draft.canvasRatio, selectedClip?.width, selectedClip?.height, selectedClip?.safeRotation) {
         exactCanvasAspect(draft, selectedClip)
     }
 
@@ -345,55 +352,81 @@ fun EditorPreviewCard(
                         )
                         .then(pinchModifier)
                 ) {
+                // Transparent background checkerboard when enabled
+                if (!enginePreviewActive && draft.backgroundTransparent) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val cell = 18.dp.toPx().coerceAtLeast(10f)
+                        val cols = (size.width / cell).toInt() + 1
+                        val rows = (size.height / cell).toInt() + 1
+                        for (r in 0 until rows) {
+                            for (c in 0 until cols) {
+                                drawRect(
+                                    color = if ((r + c) % 2 == 0) Color(0xFFCCCCCC) else Color(0xFF888888),
+                                    topLeft = Offset(c * cell, r * cell),
+                                    size = androidx.compose.ui.geometry.Size(cell, cell)
+                                )
+                            }
+                        }
+                    }
+                }
                 val transformModifier = if (!enginePreviewActive) {
                     val clipDur = (selectedClip?.selectedDurationMs ?: 1L).coerceAtLeast(1L).toFloat()
                     val mProg = (kfOffsetMs.toFloat() / clipDur).coerceIn(0f, 1f)
                     val motion = selectedClip?.motionPreset ?: MotionPreset.NONE
-                    var mScale = 1f
-                    var mTx = 0f
-                    var mTy = 0f
-                    var mRot = 0f
-                    when (motion) {
-                        MotionPreset.NONE -> Unit
-                        MotionPreset.KEN_BURNS_IN -> {
-                            mScale = 1.0f + 0.20f * mProg
-                            mTx = 0.03f * mProg
-                            mTy = 0.02f * mProg
-                        }
-                        MotionPreset.KEN_BURNS_OUT -> {
-                            mScale = 1.22f - 0.22f * mProg
-                            mTx = -0.02f * (1f - mProg)
-                        }
-                        MotionPreset.PAN_LEFT -> {
-                            mScale = 1.20f
-                            mTx = 0.14f - 0.28f * mProg
-                        }
-                        MotionPreset.PAN_RIGHT -> {
-                            mScale = 1.20f
-                            mTx = -0.14f + 0.28f * mProg
-                        }
-                        MotionPreset.BOUNCE_POP -> {
-                            val t = (kfOffsetMs / 650f).coerceIn(0f, 1f)
-                            mScale = if (t < 1f) 0.84f + 0.24f * sin(t * Math.PI.toFloat() * 0.82f) else 1f
-                        }
-                        MotionPreset.CAMERA_SHAKE -> {
-                            mScale = 1.07f
-                            val sec = kfOffsetMs / 1000f
-                            mTx = 0.018f * sin(sec * 17f)
-                            mTy = 0.015f * sin(sec * 23f + 1.2f)
-                        }
-                        MotionPreset.SLOW_SPIN -> {
-                            mScale = 1.14f
-                            mRot = sin(mProg * Math.PI.toFloat() * 2f) * 5.5f
-                        }
+                    val motionSample = OpenSourceMotionLibrary.evaluate(motion, mProg, kfOffsetMs)
+                    var mScaleX = motionSample.scaleX
+                    var mScaleY = motionSample.scaleY
+                    var mTx = motionSample.tx
+                    var mTy = motionSample.ty
+                    var mRot = motionSample.rotationZ
+                    var mRotY = motionSample.rotationY
+                    // Active motion visual effects preview
+                    val fxInt = draft.effectIntensity.toFloat().coerceIn(0f, 1f)
+                    val secFx = currentTimelineMs / 1000f
+                    if (draft.effects.contains(EditorEffect.ZOOM) || draft.effects.contains(EditorEffect.MAGNIFIER)) {
+                        val z = 1.06f + fxInt * 0.22f
+                        mScaleX *= z
+                        mScaleY *= z
                     }
-                    val combinedZoom = (clipZoom * kfSample.scale * mScale).coerceIn(0.4f, 3.5f)
+                    if (draft.effects.contains(EditorEffect.SHAKE)) {
+                        val z = 1.04f + fxInt * 0.06f
+                        mScaleX *= z; mScaleY *= z
+                        mTx += 0.014f * fxInt * sin(secFx * 19f)
+                        mTy += 0.012f * fxInt * sin(secFx * 25f + 0.9f)
+                    }
+                    if (draft.effects.contains(EditorEffect.HORROR_SHAKE)) {
+                        val z = 1.07f + fxInt * 0.08f
+                        mScaleX *= z; mScaleY *= z
+                        mTx += 0.024f * fxInt * sin(secFx * 33f)
+                        mTy += 0.020f * fxInt * sin(secFx * 41f + 1.5f)
+                        mRot += 2.2f * fxInt * sin(secFx * 29f)
+                    }
+                    if (draft.effects.contains(EditorEffect.SWING)) {
+                        mScaleX *= 1.05f; mScaleY *= 1.05f
+                        mRot += 4.5f * fxInt * sin(secFx * 3.1f)
+                    }
+                    if (draft.effects.contains(EditorEffect.POP_OUT)) {
+                        val z = 1.0f + 0.08f * fxInt * (0.5f + 0.5f * sin(secFx * 5.2f))
+                        mScaleX *= z; mScaleY *= z
+                    }
+                    if (draft.effects.contains(EditorEffect.OVERALL_ANIMATION) || draft.effects.contains(EditorEffect.MOVING_LAYOUT)) {
+                        mScaleX *= 1.06f; mScaleY *= 1.06f
+                        mTx += 0.022f * fxInt * sin(secFx * 2.1f)
+                        mTy += 0.014f * fxInt * kotlin.math.cos(secFx * 1.7f)
+                    }
+                    if (draft.effects.contains(EditorEffect.CUBE_3D)) {
+                        mRotY += 14f * fxInt * sin(secFx * 2.0f)
+                    }
+                    val combinedZoomX = (clipZoom * kfSample.scale * mScaleX).coerceIn(0.4f, 3.5f)
+                    val combinedZoomY = (clipZoom * kfSample.scale * mScaleY).coerceIn(0.4f, 3.5f)
                     Modifier
                         .fillMaxSize()
                         .graphicsLayer {
                             rotationZ = clipRot + kfSample.rotation + mRot
-                            scaleX = (if (clipFlipH) -combinedZoom else combinedZoom)
-                            scaleY = (if (clipFlipV) -combinedZoom else combinedZoom)
+                            rotationY = mRotY
+                            cameraDistance = 12f * density.density
+                            scaleX = (if (clipFlipH) -combinedZoomX else combinedZoomX)
+                            scaleY = (if (clipFlipV) -combinedZoomY else combinedZoomY)
                             translationX = (clipPanX + kfSample.offsetX + mTx) * containerW
                             translationY = (clipPanY + kfSample.offsetY + mTy) * containerH
                             alpha = kfSample.opacity.coerceIn(0f, 1f)
@@ -411,6 +444,54 @@ fun EditorPreviewCard(
                     AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                 } else {
                     AspectRatioFrameLayout.RESIZE_MODE_FIT
+                }
+
+                val showBlurredSameVideoBg = !enginePreviewActive &&
+                    draft.blurMode == BlurMode.BLURRED_CANVAS &&
+                    draft.imageDisplayMode != ImageDisplayMode.FILL &&
+                    selectedClip != null
+
+                // Lightweight frame-synced video frame sampler solely for live blurred same-video background
+                var bgVideoFrame by remember(selectedClip?.uriString, showBlurredSameVideoBg) { mutableStateOf<Bitmap?>(null) }
+                if (showBlurredSameVideoBg && selectedClip?.isStillImage == false) {
+                    val bgSampler = remember(selectedClip.uriString) {
+                        VideoFrameSampler(context.applicationContext, selectedClip.uriString, maxDimension = 220, cacheCapacity = 4)
+                    }
+                    DisposableEffect(bgSampler) {
+                        onDispose { bgSampler.release() }
+                    }
+                    val frameBucketMs = (positionMs / 120L) * 120L
+                    LaunchedEffect(bgSampler, frameBucketMs) {
+                        val sampled = withContext(Dispatchers.IO) {
+                            bgSampler.frameAt(frameBucketMs, loop = false, exactScrub = false)
+                        }
+                        if (sampled != null) bgVideoFrame = sampled
+                    }
+                }
+
+                if (showBlurredSameVideoBg) {
+                    val bgBmp = if (selectedClip?.isStillImage == true) stillBitmap else bgVideoFrame
+                    val bgBlurDp = (draft.blurStrength.toFloat().coerceIn(1f, 30f) * 0.85f).dp
+                    if (bgBmp != null && !bgBmp.isRecycled) {
+                        Image(
+                            bitmap = bgBmp.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    rotationZ = clipRot
+                                    scaleX = if (clipFlipH) -1.08f else 1.08f
+                                    scaleY = if (clipFlipV) -1.08f else 1.08f
+                                }
+                                .blur(bgBlurDp)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.14f))
+                        )
+                    }
                 }
 
                 Box(
@@ -449,9 +530,15 @@ fun EditorPreviewCard(
 
                 // Live visual approximations when engine preview isn't active
                 if (!enginePreviewActive) {
-                    val color = draft.color
-                    val combinedLight = color.brightness + color.exposure * 0.45
-                    val brightnessAlpha = (abs(combinedLight) * 0.35).toFloat().coerceIn(0f, 0.50f)
+                    val color = remember(draft.color, draft.filterPresetId, draft.filterIntensity) {
+                        ColorFilterCatalog.combineWithAdjustments(
+                            base = draft.color,
+                            filterId = draft.filterPresetId,
+                            intensity = draft.filterIntensity
+                        )
+                    }
+                    val combinedLight = color.brightness + color.exposure * 0.45 + (color.gain + color.lift) * 0.25 + (color.gamma * 0.2)
+                    val brightnessAlpha = (abs(combinedLight) * 0.35).toFloat().coerceIn(0f, 0.55f)
                     if (brightnessAlpha > 0.01f) {
                         Box(
                             modifier = Modifier
@@ -462,21 +549,60 @@ fun EditorPreviewCard(
                                 )
                         )
                     }
+                    if (abs(color.contrast - 1.0) > 0.05) {
+                        val cAlpha = ((abs(color.contrast - 1.0) * 0.14).toFloat()).coerceIn(0f, 0.22f)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(if (color.contrast > 1.0) Color.Black.copy(alpha = cAlpha) else Color.Gray.copy(alpha = cAlpha))
+                        )
+                    }
+                    if (color.saturation <= 0.05) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(0xFF808080).copy(alpha = 0.42f))
+                        )
+                    } else if (color.vibrance > 0.1 || color.saturation > 1.25) {
+                        val vAlpha = (((color.vibrance.coerceAtLeast(0.0) + (color.saturation - 1.0).coerceAtLeast(0.0)) * 0.08).toFloat()).coerceIn(0f, 0.22f)
+                        Box(modifier = Modifier.fillMaxSize().background(Color(0xFFFF6E40).copy(alpha = vAlpha)))
+                    }
                     if (abs(color.temperature) > 0.05) {
                         val tintColor = if (color.temperature > 0) Color(0xFFFFA726) else Color(0xFF42A5F5)
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(tintColor.copy(alpha = (abs(color.temperature) * 0.14).toFloat()))
+                                .background(tintColor.copy(alpha = (abs(color.temperature) * 0.16).toFloat()))
                         )
                     }
-                    if (draft.effects.contains(EditorEffect.VIGNETTE)) {
+                    if (abs(color.tint) > 0.05) {
+                        val tintCol = if (color.tint > 0) Color(0xFFE040FB) else Color(0xFF69F0AE)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(tintCol.copy(alpha = (abs(color.tint) * 0.14).toFloat()))
+                        )
+                    }
+                    if (abs(color.hue) > 0.05) {
+                        val hueCol = if (color.hue > 0) Color(0xFF26C6DA) else Color(0xFFFFB74D)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(hueCol.copy(alpha = (abs(color.hue) * 0.16).toFloat()))
+                        )
+                    }
+                    val activeVignette = if (draft.vignetteEnabled) {
+                        draft.vignetteIntensity.coerceIn(0f, 1f)
+                    } else if (draft.effects.contains(EditorEffect.VIGNETTE)) {
+                        draft.effectIntensity.toFloat().coerceIn(0f, 1f)
+                    } else 0f
+                    if (activeVignette > 0.01f) {
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             drawRect(
                                 brush = Brush.radialGradient(
                                     colors = listOf(
                                         Color.Transparent,
-                                        Color.Black.copy(alpha = (draft.effectIntensity * 0.58).toFloat())
+                                        Color.Black.copy(alpha = (activeVignette * 0.68f).coerceIn(0f, 0.85f))
                                     ),
                                     radius = size.maxDimension * 0.7f
                                 )
@@ -490,12 +616,290 @@ fun EditorPreviewCard(
                                 .background(Color.White.copy(alpha = (draft.effectIntensity * 0.18).toFloat()))
                         )
                     }
-                    if (draft.blurMode == BlurMode.FULL_FRAME) {
+                    val fxBlockScale = draft.effectBlockSize.coerceIn(0.25f, 2.5f)
+                    val fxSpeedScale = draft.effectSpeed.coerceIn(0.25f, 3.0f)
+                    val fxAccent = Color(draft.effectAccentColorHex)
+                    if (draft.blurMode == BlurMode.FULL_FRAME || draft.effects.contains(EditorEffect.BLUR)) {
+                        val bAlpha = if (draft.blurMode == BlurMode.FULL_FRAME) {
+                            (draft.blurStrength / 30.0 * 0.28).toFloat()
+                        } else {
+                            (draft.effectIntensity * 0.26 * (0.65f + 0.35f * fxBlockScale)).toFloat()
+                        }
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color(0xFFE8ECF8).copy(alpha = (draft.blurStrength / 30.0 * 0.25).toFloat()))
+                                .background(fxAccent.copy(alpha = bAlpha.coerceIn(0.05f, 0.42f)))
                         )
+                    }
+                    val fxAlpha = draft.effectIntensity.toFloat().coerceIn(0f, 1f)
+                    val secFx = (currentTimelineMs / 1000f) * fxSpeedScale
+                    if (draft.effects.contains(EditorEffect.PIXELATE)) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val cell = ((10f + fxAlpha * 18f) * fxBlockScale).coerceIn(8f, 64f)
+                            val cols = (size.width / cell).toInt().coerceAtLeast(1)
+                            val rows = (size.height / cell).toInt().coerceAtLeast(1)
+                            val cw = size.width / cols
+                            val ch = size.height / rows
+                            for (r in 0 until rows step 2) {
+                                for (c in 0 until cols step 2) {
+                                    drawRect(
+                                        color = fxAccent.copy(alpha = 0.08f * fxAlpha),
+                                        topLeft = Offset(c * cw, r * ch),
+                                        size = androidx.compose.ui.geometry.Size(cw, ch)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (draft.effects.contains(EditorEffect.GLOW)) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val glowCol = if (draft.effectAccentColorHex != 0xFFFFFFFFL) fxAccent else Color(0xFFFFF59D)
+                            drawRect(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(glowCol.copy(alpha = 0.28f * fxAlpha), Color.Transparent),
+                                    radius = size.maxDimension * (0.60f * fxBlockScale).coerceIn(0.3f, 1.2f)
+                                )
+                            )
+                        }
+                    }
+                    if (draft.effects.contains(EditorEffect.LIGHT_FLASH)) {
+                        val pulse = (0.5f + 0.5f * sin(secFx * 12f)) * fxAlpha * 0.32f
+                        Box(modifier = Modifier.fillMaxSize().background(fxAccent.copy(alpha = pulse)))
+                    }
+                    if (draft.effects.contains(EditorEffect.COLOR_INVERT)) {
+                        Box(modifier = Modifier.fillMaxSize().background(Color(0xFF9C27B0).copy(alpha = 0.22f * fxAlpha)))
+                    }
+                    if (draft.effects.contains(EditorEffect.COLOR_ISOLATION)) {
+                        Box(modifier = Modifier.fillMaxSize().background(Color(0xFF607D8B).copy(alpha = 0.22f * fxAlpha)))
+                    }
+                    if (draft.effects.contains(EditorEffect.AUTO_HDR)) {
+                        Box(modifier = Modifier.fillMaxSize().background(Color(0xFFE8F5E9).copy(alpha = 0.12f * fxAlpha)))
+                    }
+                    if (draft.effects.contains(EditorEffect.GOOD_VIBES)) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            drawRect(
+                                brush = Brush.linearGradient(
+                                    listOf(
+                                        Color(0xFF00E5FF).copy(alpha = 0.16f * fxAlpha),
+                                        Color(0xFFFF4081).copy(alpha = 0.14f * fxAlpha)
+                                    )
+                                )
+                            )
+                        }
+                    }
+                    if (draft.effects.contains(EditorEffect.SHAPE_MASK)) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            drawRect(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(Color.Transparent, Color.Transparent, Color.Black.copy(alpha = 0.85f * fxAlpha)),
+                                    radius = size.minDimension * (0.54f * fxBlockScale).coerceIn(0.25f, 0.9f)
+                                )
+                            )
+                        }
+                    }
+                    if (draft.effects.contains(EditorEffect.LINEAR_MASK)) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.Black.copy(alpha = 0.72f * fxAlpha),
+                                        Color.Transparent,
+                                        Color.Transparent,
+                                        Color.Black.copy(alpha = 0.72f * fxAlpha)
+                                    )
+                                )
+                            )
+                        }
+                    }
+                    if (draft.effects.contains(EditorEffect.VHS) || draft.effects.contains(EditorEffect.SLICE)) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            var y = 0f
+                            val step = ((if (draft.effects.contains(EditorEffect.SLICE)) 18f else 7f) * fxBlockScale).coerceIn(4f, 40f)
+                            while (y < size.height) {
+                                drawLine(
+                                    color = Color.Black.copy(alpha = 0.14f + fxAlpha * 0.18f),
+                                    start = Offset(0f, y),
+                                    end = Offset(size.width, y),
+                                    strokeWidth = if (draft.effects.contains(EditorEffect.SLICE)) 3f else 1.5f
+                                )
+                                y += step
+                            }
+                        }
+                    }
+                    if (draft.effects.contains(EditorEffect.RGB_SPLIT) || draft.effects.contains(EditorEffect.GLITCH)) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val barH = 10f * fxBlockScale
+                            val yOff = ((secFx * 120f) % size.height.coerceAtLeast(1f))
+                            drawRect(
+                                color = Color(0xFFFF1744).copy(alpha = 0.14f * fxAlpha),
+                                topLeft = Offset(0f, yOff),
+                                size = androidx.compose.ui.geometry.Size(size.width, barH)
+                            )
+                            drawRect(
+                                color = Color(0xFF00E5FF).copy(alpha = 0.12f * fxAlpha),
+                                topLeft = Offset(0f, (yOff + 14f) % size.height.coerceAtLeast(1f)),
+                                size = androidx.compose.ui.geometry.Size(size.width, barH * 0.7f)
+                            )
+                        }
+                    }
+                    if (draft.effects.contains(EditorEffect.RIPPLE) || draft.effects.contains(EditorEffect.WAVE_WARP)) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val baseR = size.minDimension * ((0.18f + (secFx * 0.35f) % 0.45f)) * fxBlockScale.coerceIn(0.6f, 1.5f)
+                            drawCircle(
+                                color = fxAccent.copy(alpha = 0.18f * fxAlpha),
+                                radius = baseR,
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f)
+                            )
+                        }
+                    }
+                    if (draft.effects.contains(EditorEffect.OUTLINE)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .border((2.dp + (fxAlpha * 4 * fxBlockScale).dp), fxAccent.copy(alpha = 0.85f))
+                        )
+                    }
+                    if (draft.effects.contains(EditorEffect.MAGNIFIER)) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val r = (size.minDimension * 0.24f * fxBlockScale).coerceIn(size.minDimension * 0.1f, size.minDimension * 0.46f)
+                            drawCircle(
+                                color = fxAccent.copy(alpha = 0.72f * fxAlpha),
+                                radius = r,
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 4f)
+                            )
+                        }
+                    }
+                    if (draft.effects.contains(EditorEffect.FILM_GRAIN)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.White.copy(alpha = 0.05f * fxAlpha))
+                        )
+                    }
+                    if (draft.effects.contains(EditorEffect.SEPIA)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(0xFF8D6E48).copy(alpha = 0.28f * fxAlpha))
+                        )
+                    }
+                    if (draft.effects.contains(EditorEffect.HALFTONE)) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val step = (14f * fxBlockScale).coerceIn(8f, 28f)
+                            val dotR = step * 0.22f * (0.4f + fxAlpha * 0.6f)
+                            var y = step / 2f
+                            while (y < size.height) {
+                                var x = step / 2f
+                                while (x < size.width) {
+                                    drawCircle(
+                                        color = fxAccent.copy(alpha = 0.14f * fxAlpha),
+                                        radius = dotR,
+                                        center = Offset(x, y)
+                                    )
+                                    x += step
+                                }
+                                y += step
+                            }
+                        }
+                    }
+                    if (draft.effects.contains(EditorEffect.CROSSHATCH)) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val step = (16f * fxBlockScale).coerceIn(8f, 34f)
+                            var d = -size.height
+                            while (d < size.width + size.height) {
+                                drawLine(
+                                    color = Color.Black.copy(alpha = 0.16f * fxAlpha),
+                                    start = Offset(d, 0f),
+                                    end = Offset(d + size.height, size.height),
+                                    strokeWidth = 1.2f
+                                )
+                                drawLine(
+                                    color = Color.Black.copy(alpha = 0.12f * fxAlpha),
+                                    start = Offset(d, size.height),
+                                    end = Offset(d + size.height, 0f),
+                                    strokeWidth = 1.0f
+                                )
+                                d += step
+                            }
+                        }
+                    }
+                    if (draft.effects.contains(EditorEffect.SWIRL)) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val maxR = size.minDimension * 0.45f * fxBlockScale.coerceIn(0.6f, 1.4f)
+                            for (i in 1..4) {
+                                drawCircle(
+                                    color = Color.White.copy(alpha = 0.14f * fxAlpha),
+                                    radius = maxR * (i / 4f),
+                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.5f)
+                                )
+                            }
+                        }
+                    }
+                    if (draft.effects.contains(EditorEffect.KALEIDOSCOPE)) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val c = Offset(size.width / 2f, size.height / 2f)
+                            val rad = size.maxDimension * 0.6f
+                            for (i in 0 until 6) {
+                                val a = (i * 60.0 + secFx * 18.0) * Math.PI / 180.0
+                                drawLine(
+                                    color = Color.White.copy(alpha = 0.2f * fxAlpha),
+                                    start = c,
+                                    end = Offset(c.x + (kotlin.math.cos(a) * rad).toFloat(), c.y + (sin(a) * rad).toFloat()),
+                                    strokeWidth = 1.8f
+                                )
+                            }
+                        }
+                    }
+                    if (draft.effects.contains(EditorEffect.EMBOSS)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(0xFF94A3B8).copy(alpha = 0.20f * fxAlpha))
+                        )
+                    }
+                    if (draft.effects.contains(EditorEffect.SKETCH)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(0xFFF1F5F9).copy(alpha = 0.24f * fxAlpha))
+                        )
+                    }
+                    if (draft.effects.contains(EditorEffect.POSTERIZE)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(
+                                            Color(0xFF3B82F6).copy(alpha = 0.12f * fxAlpha),
+                                            Color(0xFFF59E0B).copy(alpha = 0.12f * fxAlpha)
+                                        )
+                                    )
+                                )
+                        )
+                    }
+                    if (draft.effects.contains(EditorEffect.SOLARIZE)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(0xFFE879F9).copy(alpha = 0.18f * fxAlpha))
+                        )
+                    }
+                    if (draft.effects.contains(EditorEffect.ZOOM_BLUR)) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            drawRect(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.22f * fxAlpha)),
+                                    radius = size.maxDimension * (0.58f * fxBlockScale).coerceIn(0.35f, 1.1f)
+                                )
+                            )
+                        }
+                    }
+                    // Live Clip Graphics overlay matching OverlayRenderer.createClipGraphicBitmap
+                    val activeGraphic = selectedClip?.clipGraphic ?: ClipGraphicPreset.NONE
+                    if (activeGraphic != ClipGraphicPreset.NONE) {
+                        val gLabel = selectedClip?.clipGraphicText?.ifBlank { activeGraphic.labelAr } ?: activeGraphic.labelAr
+                        ClipGraphicLiveOverlay(preset = activeGraphic, label = gLabel)
                     }
                 }
 
@@ -529,6 +933,13 @@ fun EditorPreviewCard(
                     val rh = containerH * draft.regionHeight.toFloat()
                     val rl = containerW * draft.regionLeft.toFloat()
                     val rt = containerH * draft.regionTop.toFloat()
+                    val latestRegionLeft by rememberUpdatedState(draft.regionLeft)
+                    val latestRegionTop by rememberUpdatedState(draft.regionTop)
+                    val latestRegionW by rememberUpdatedState(draft.regionWidth)
+                    val latestRegionH by rememberUpdatedState(draft.regionHeight)
+                    val latestContW by rememberUpdatedState(containerW)
+                    val latestContH by rememberUpdatedState(containerH)
+                    val latestOnRegionMoved by rememberUpdatedState(onRegionMoved)
                     Box(
                         modifier = Modifier
                             .offset { IntOffset(rl.roundToInt(), rt.roundToInt()) }
@@ -539,16 +950,21 @@ fun EditorPreviewCard(
                             .clip(RoundedCornerShape(VmRadius.sm))
                             .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f))
                             .border(2.dp, Color.White, RoundedCornerShape(VmRadius.sm))
-                            .pointerInput(draft.regionWidth, draft.regionHeight, containerW, containerH) {
-                                detectDragGestures { change, dragAmount ->
+                            .pointerInput(Unit) {
+                                var dragL = 0.0
+                                var dragT = 0.0
+                                detectDragGestures(
+                                    onDragStart = {
+                                        dragL = latestRegionLeft
+                                        dragT = latestRegionTop
+                                    }
+                                ) { change, dragAmount ->
                                     change.consume()
-                                    val nextL = ((rl + dragAmount.x) / containerW)
-                                        .toDouble()
-                                        .coerceIn(0.0, 1.0 - draft.regionWidth)
-                                    val nextT = ((rt + dragAmount.y) / containerH)
-                                        .toDouble()
-                                        .coerceIn(0.0, 1.0 - draft.regionHeight)
-                                    onRegionMoved(nextL, nextT)
+                                    val w = latestContW.coerceAtLeast(1f)
+                                    val h = latestContH.coerceAtLeast(1f)
+                                    dragL = (dragL + dragAmount.x / w).coerceIn(0.0, (1.0 - latestRegionW).coerceAtLeast(0.0))
+                                    dragT = (dragT + dragAmount.y / h).coerceIn(0.0, (1.0 - latestRegionH).coerceAtLeast(0.0))
+                                    latestOnRegionMoved(dragL, dragT)
                                 }
                             },
                         contentAlignment = Alignment.Center
@@ -575,19 +991,51 @@ fun EditorPreviewCard(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         if (draft.stickerKey.isNotBlank()) {
-                            val tint = when (draft.stickerKey) {
-                                "star" -> vmColors.stickerStar
-                                "heart" -> vmColors.stickerHeart
-                                "sparkle" -> vmColors.stickerSparkle
-                                "bolt" -> vmColors.stickerBolt
-                                else -> Color.White
+                            val emojiGlyph = OpenSourceStickerLibrary.parseEmojiKey(draft.stickerKey)
+                            val badgePair = OpenSourceStickerLibrary.parseBadgeKey(draft.stickerKey)
+                            when {
+                                emojiGlyph != null -> {
+                                    Text(
+                                        text = emojiGlyph,
+                                        fontSize = (28 * draft.overlayScale).sp,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                                badgePair != null -> {
+                                    val (badgeText, badgeBg) = badgePair
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(VmRadius.pill))
+                                            .background(Color(badgeBg))
+                                            .border(1.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(VmRadius.pill))
+                                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = badgeText,
+                                            color = Color.White,
+                                            fontSize = (13 * draft.overlayScale).sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                                else -> {
+                                    val tint = when (draft.stickerKey) {
+                                        "star" -> vmColors.stickerStar
+                                        "heart" -> vmColors.stickerHeart
+                                        "sparkle" -> vmColors.stickerSparkle
+                                        "bolt" -> vmColors.stickerBolt
+                                        else -> Color.White
+                                    }
+                                    Icon(
+                                        imageVector = VmIcons.forSticker(draft.stickerKey),
+                                        contentDescription = null,
+                                        tint = tint,
+                                        modifier = Modifier.size((30 * draft.overlayScale).dp)
+                                    )
+                                }
                             }
-                            Icon(
-                                imageVector = VmIcons.forSticker(draft.stickerKey),
-                                contentDescription = null,
-                                tint = tint,
-                                modifier = Modifier.size((30 * draft.overlayScale).dp)
-                            )
                             if (draft.overlayText.isNotBlank()) Spacer(modifier = Modifier.height(VmSpacing.xxs))
                         }
                         if (draft.overlayText.isNotBlank()) {
@@ -854,9 +1302,10 @@ private fun exactCanvasAspect(draft: EditorDraft, clip: EditorClip?): Float = wh
     CanvasRatio.CINEMA -> 21f / 9f
     CanvasRatio.CINEMA_WIDE -> 2.25f
     CanvasRatio.ORIGINAL -> {
-        val w = clip?.width ?: 16
-        val h = clip?.height ?: 9
-        if (w > 0 && h > 0) (w.toFloat() / h.toFloat()).coerceIn(0.4f, 2.5f) else 16f / 9f
+        val swap = ((clip?.safeRotation ?: 0) % 360 + 360) % 360 in listOf(90, 270)
+        val rawW = if (swap) clip?.height ?: 9 else clip?.width ?: 16
+        val rawH = if (swap) clip?.width ?: 16 else clip?.height ?: 9
+        if (rawW > 0 && rawH > 0) (rawW.toFloat() / rawH.toFloat()).coerceIn(0.4f, 2.5f) else 16f / 9f
     }
 }
 
@@ -1000,3 +1449,416 @@ private fun StyledTextPreview(
         }
     }
 }
+
+@Composable
+private fun ClipGraphicLiveOverlay(
+    preset: ClipGraphicPreset,
+    label: String
+) {
+    val labelShadow = Shadow(color = Color.Black.copy(alpha = 0.72f), offset = Offset(0f, 2f), blurRadius = 6f)
+    Box(modifier = Modifier.fillMaxSize()) {
+        when (preset) {
+            ClipGraphicPreset.NONE -> Unit
+            ClipGraphicPreset.TITLE_CINEMA -> {
+                Box(modifier = Modifier.fillMaxWidth().height(26.dp).align(Alignment.TopCenter).background(Color.Black.copy(alpha = 0.85f)))
+                Box(
+                    modifier = Modifier.fillMaxWidth().height(34.dp).align(Alignment.BottomCenter).background(Color.Black.copy(alpha = 0.85f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            ClipGraphicPreset.TITLE_LOWER_THIRD -> {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 14.dp, bottom = 22.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xFFE11D48))
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                ) {
+                    Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            ClipGraphicPreset.FILM_STYLE -> {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val side = size.width * 0.06f
+                    drawRect(Color.Black.copy(alpha = 0.85f), Offset.Zero, androidx.compose.ui.geometry.Size(side, size.height))
+                    drawRect(Color.Black.copy(alpha = 0.85f), Offset(size.width - side, 0f), androidx.compose.ui.geometry.Size(side, size.height))
+                    var y = size.height * 0.04f
+                    while (y < size.height * 0.95f) {
+                        val hHole = size.height * 0.05f
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = 0.78f),
+                            topLeft = Offset(side * 0.25f, y),
+                            size = androidx.compose.ui.geometry.Size(side * 0.5f, hHole),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(3f, 3f)
+                        )
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = 0.78f),
+                            topLeft = Offset(size.width - side * 0.75f, y),
+                            size = androidx.compose.ui.geometry.Size(side * 0.5f, hHole),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(3f, 3f)
+                        )
+                        y += size.height * 0.095f
+                    }
+                }
+            }
+            ClipGraphicPreset.POLAROID -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .border(width = 10.dp, color = Color.White)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(34.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(Color.White),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(label, color = Color(0xFF1E293B), fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            ClipGraphicPreset.OUTLINE_FRAME -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(10.dp)
+                        .border(3.dp, Color.White, RoundedCornerShape(2.dp))
+                )
+            }
+            ClipGraphicPreset.ORNATE_FRAME -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(9.dp)
+                        .border(2.5.dp, Color(0xFFFBBF24))
+                        .padding(5.dp)
+                        .border(1.dp, Color(0xFFFBBF24).copy(alpha = 0.85f))
+                )
+            }
+            ClipGraphicPreset.VLOG_STYLE -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(10.dp)
+                        .border(1.5.dp, Color.White.copy(alpha = 0.85f))
+                )
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 18.dp, top = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Color(0xFFEF4444)))
+                    Text(
+                        text = "REC  $label",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        style = androidx.compose.ui.text.TextStyle(shadow = labelShadow),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            ClipGraphicPreset.MODERN_GRID -> {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val col = Color.White.copy(alpha = 0.5f)
+                    drawLine(col, Offset(size.width / 3f, 0f), Offset(size.width / 3f, size.height), 1.5f)
+                    drawLine(col, Offset(size.width * 2f / 3f, 0f), Offset(size.width * 2f / 3f, size.height), 1.5f)
+                    drawLine(col, Offset(0f, size.height / 2f), Offset(size.width, size.height / 2f), 1.5f)
+                }
+            }
+            ClipGraphicPreset.TIMELINE_BAR -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = label,
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        style = androidx.compose.ui.text.TextStyle(shadow = labelShadow),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.White.copy(alpha = 0.42f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.55f)
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color(0xFFE11D48))
+                        )
+                    }
+                }
+            }
+            ClipGraphicPreset.HEART_TUNNEL, ClipGraphicPreset.LOVE_STORY -> {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            0.45f to Color.Transparent,
+                            1f to Color(0xFFDB2777).copy(alpha = 0.55f),
+                            radius = size.maxDimension * 0.65f
+                        )
+                    )
+                }
+                Text(
+                    text = label,
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    style = androidx.compose.ui.text.TextStyle(shadow = labelShadow),
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            ClipGraphicPreset.BREAKING_NEWS -> {
+                Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .padding(start = 10.dp)
+                            .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+                            .background(Color(0xFFDC2626))
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text("LIVE • عاجل", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xE60F172A))
+                            .border(width = 1.dp, color = Color(0xFFFACC15))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            ClipGraphicPreset.CYBERPUNK_HUD -> {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val m = 10.dp.toPx()
+                    val arm = 22.dp.toPx()
+                    val cyan = Color(0xFF00E5FF)
+                    val mag = Color(0xFFFF2A85)
+                    drawLine(cyan, Offset(m, m), Offset(m + arm, m), 3f); drawLine(cyan, Offset(m, m), Offset(m, m + arm), 3f)
+                    drawLine(cyan, Offset(size.width - m, m), Offset(size.width - m - arm, m), 3f); drawLine(cyan, Offset(size.width - m, m), Offset(size.width - m, m + arm), 3f)
+                    drawLine(mag, Offset(m, size.height - m), Offset(m + arm, size.height - m), 3f); drawLine(mag, Offset(m, size.height - m), Offset(m, size.height - m - arm), 3f)
+                    drawLine(mag, Offset(size.width - m, size.height - m), Offset(size.width - m - arm, size.height - m), 3f); drawLine(mag, Offset(size.width - m, size.height - m), Offset(size.width - m, size.height - m - arm), 3f)
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 14.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xAA050F23))
+                        .border(1.dp, Color(0xFF00E5FF), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                ) {
+                    Text(label, color = Color(0xFF00E5FF), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            ClipGraphicPreset.VHS_CAMCORDER -> {
+                Row(
+                    modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Color(0xFFEF4444)))
+                    Text("PLAY ► REC", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, style = androidx.compose.ui.text.TextStyle(shadow = labelShadow))
+                }
+                Text("SP 1998", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, style = androidx.compose.ui.text.TextStyle(shadow = labelShadow), modifier = Modifier.align(Alignment.TopEnd).padding(12.dp))
+                Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, style = androidx.compose.ui.text.TextStyle(shadow = labelShadow), modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            ClipGraphicPreset.PODCAST_WAVE -> {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth(0.86f)
+                        .padding(bottom = 12.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xD8111827))
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Canvas(modifier = Modifier.fillMaxWidth().height(16.dp)) {
+                        val bars = 16
+                        val step = size.width / bars
+                        val hs = floatArrayOf(0.3f, 0.7f, 0.45f, 0.9f, 0.6f, 0.35f, 0.8f, 1.0f, 0.55f, 0.75f, 0.4f, 0.85f, 0.5f, 0.65f, 0.9f, 0.45f)
+                        for (i in 0 until bars) {
+                            val bh = size.height * hs[i % hs.size]
+                            drawRoundRect(
+                                color = Color(0xFF22D3EE),
+                                topLeft = Offset(i * step + step * 0.2f, (size.height - bh) / 2f),
+                                size = androidx.compose.ui.geometry.Size(step * 0.55f, bh),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(4f, 4f)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(3.dp))
+                    Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            ClipGraphicPreset.MAGAZINE_COVER -> {
+                Box(modifier = Modifier.fillMaxSize().padding(8.dp).border(4.dp, Color.White))
+                Column(modifier = Modifier.align(Alignment.TopCenter).padding(top = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(label.uppercase(), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Black, style = androidx.compose.ui.text.TextStyle(shadow = labelShadow), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Box(modifier = Modifier.fillMaxWidth(0.7f).height(1.dp).background(Color.White))
+                }
+                Text("SPECIAL EDITION • 2026", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, style = androidx.compose.ui.text.TextStyle(shadow = labelShadow), modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp))
+            }
+            ClipGraphicPreset.SOCIAL_STORY -> {
+                Row(
+                    modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    repeat(4) { idx ->
+                        Box(
+                            modifier = Modifier.weight(1f).height(3.dp).clip(RoundedCornerShape(4.dp))
+                                .background(if (idx < 2) Color.White else Color.White.copy(alpha = 0.42f))
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 14.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color.White.copy(alpha = 0.92f))
+                        .padding(horizontal = 16.dp, vertical = 5.dp)
+                ) {
+                    Text(label, color = Color(0xFF0F172A), fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            ClipGraphicPreset.NEON_CORNERS -> {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val m = 8.dp.toPx()
+                    val arm = 26.dp.toPx()
+                    val brush = Brush.linearGradient(listOf(Color(0xFFFF0080), Color(0xFF7928CA), Color(0xFF00DFD8)))
+                    drawLine(brush, Offset(m, m), Offset(m + arm, m), 5f); drawLine(brush, Offset(m, m), Offset(m, m + arm), 5f)
+                    drawLine(brush, Offset(size.width - m, m), Offset(size.width - m - arm, m), 5f); drawLine(brush, Offset(size.width - m, m), Offset(size.width - m, m + arm), 5f)
+                    drawLine(brush, Offset(m, size.height - m), Offset(m + arm, size.height - m), 5f); drawLine(brush, Offset(m, size.height - m), Offset(m, size.height - m - arm), 5f)
+                    drawLine(brush, Offset(size.width - m, size.height - m), Offset(size.width - m - arm, size.height - m), 5f); drawLine(brush, Offset(size.width - m, size.height - m), Offset(size.width - m, size.height - m - arm), 5f)
+                }
+                Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, style = androidx.compose.ui.text.TextStyle(shadow = labelShadow), modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            ClipGraphicPreset.COMIC_POP -> {
+                Box(modifier = Modifier.fillMaxSize().padding(6.dp).border(3.5.dp, Color.Black))
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 14.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFFFACC15))
+                        .border(2.5.dp, Color.Black, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 16.dp, vertical = 5.dp)
+                ) {
+                    Text(label, color = Color.Black, fontSize = 13.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            ClipGraphicPreset.GOLD_WEDDING -> {
+                Box(modifier = Modifier.fillMaxSize().padding(10.dp).border(2.dp, Color(0xFFEAB308)).padding(4.dp).border(1.dp, Color(0xFFEAB308).copy(alpha = 0.8f)))
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 16.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0x99140E06))
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                ) {
+                    Text(label, color = Color(0xFFFDE68A), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            ClipGraphicPreset.TRAVEL_STAMP -> {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp)
+                        .graphicsLayer { rotationZ = -12f }
+                        .size(46.dp)
+                        .border(2.dp, Color(0xFFF43F5E), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("TRIP", color = Color(0xFFF43F5E), fontSize = 9.sp, fontWeight = FontWeight.Black)
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 12.dp, bottom = 14.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xB80C4A6E))
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                ) {
+                    Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            ClipGraphicPreset.QUOTE_CARD -> {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth(0.86f)
+                        .padding(bottom = 14.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xCC0F172A))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(modifier = Modifier.width(3.dp).height(22.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF8B5CF6)))
+                    Text("“ $label ”", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            ClipGraphicPreset.SPORTS_SCORE -> {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xEB0F172A)),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(modifier = Modifier.size(width = 8.dp, height = 22.dp).background(Color(0xFF2563EB)))
+                    Text(" 2 - 1 • $label ", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 6.dp))
+                    Box(modifier = Modifier.size(width = 8.dp, height = 22.dp).background(Color(0xFFDC2626)))
+                }
+            }
+            else -> {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 24.dp, vertical = 18.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF0F172A).copy(alpha = 0.72f))
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = label,
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+

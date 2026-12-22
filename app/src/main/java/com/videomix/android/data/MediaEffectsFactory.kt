@@ -57,7 +57,7 @@ object MediaEffectsFactory {
     ): List<Effect> {
         val effects = mutableListOf<Effect>()
         val targetDraft = if (forceHeight != null) draft.copy(outputHeight = forceHeight) else draft
-        val (targetW, targetH) = targetDraft.targetCanvasSize(sourceWidth, sourceHeight)
+        val (targetW, targetH) = targetDraft.targetCanvasSize(sourceWidth, sourceHeight, clip?.safeRotation ?: 0)
 
         // Frame rate normalization using Media3 FrameDropEffect
         if (targetDraft.fps in listOf(24, 30, 60)) {
@@ -71,15 +71,21 @@ object MediaEffectsFactory {
         val clipZoom = clip?.safeCropZoom ?: 1.0f
 
         val mirror = targetDraft.effects.contains(EditorEffect.MIRROR)
-        val zoom = targetDraft.effects.contains(EditorEffect.ZOOM)
+        val zoom = targetDraft.effects.contains(EditorEffect.ZOOM) || targetDraft.effects.contains(EditorEffect.MAGNIFIER)
         val shake = targetDraft.effects.contains(EditorEffect.SHAKE)
+        val horrorShake = targetDraft.effects.contains(EditorEffect.HORROR_SHAKE)
+        val swing = targetDraft.effects.contains(EditorEffect.SWING)
+        val popOut = targetDraft.effects.contains(EditorEffect.POP_OUT)
+        val overallAnim = targetDraft.effects.contains(EditorEffect.OVERALL_ANIMATION) || targetDraft.effects.contains(EditorEffect.MOVING_LAYOUT)
         val intensity = targetDraft.effectIntensity.toFloat().coerceIn(0f, 1f)
         val effectZoom = when {
-            zoom -> 1.05f + intensity * 0.22f
-            shake -> 1.04f + intensity * 0.08f
+            zoom -> 1.06f + intensity * 0.22f
+            horrorShake -> 1.07f + intensity * 0.08f
+            shake || swing -> 1.04f + intensity * 0.07f
             else -> 1f
         }
-        val totalZoom = (clipZoom * effectZoom).coerceIn(1f, 3.5f)
+        val baseZoomForStatic = if (clip != null && !clip.panZoomLinked) 1f else clipZoom
+        val totalZoom = (baseZoomForStatic * effectZoom).coerceIn(1f, 3.5f)
         val finalFlipH = clipFlipH xor mirror
         val scaleX = if (finalFlipH) -totalZoom else totalZoom
         val scaleY = if (clipFlipV) -totalZoom else totalZoom
@@ -93,63 +99,62 @@ object MediaEffectsFactory {
             )
         }
 
-        // GPU-accelerated keyframe + MotionPreset (Ken Burns / Pan / Bounce / Shake / Spin) + Frame Padding
-        val padScale = (1f - targetDraft.imagePaddingFraction.coerceIn(0f, 0.2f) * 2f).coerceIn(0.6f, 1f)
+        // GPU-accelerated keyframe + MotionPreset + Pan & Zoom Start->End interpolation + Effect motion + Frame Padding
+        val useBlurredCanvasBg = targetDraft.blurMode == BlurMode.BLURRED_CANVAS && targetDraft.imageDisplayMode != ImageDisplayMode.FILL
+        val padScale = if (useBlurredCanvasBg) 1f else (1f - targetDraft.imagePaddingFraction.coerceIn(0f, 0.2f) * 2f).coerceIn(0.6f, 1f)
         val hasPan = clip != null && (abs(clip.panX) > 0.002f || abs(clip.panY) > 0.002f)
-        if (clip != null && (clip.keyframes.isNotEmpty() || clip.motionPreset != MotionPreset.NONE || padScale < 0.995f || hasPan)) {
+        val hasAnimatedPanZoom = clip != null && !clip.panZoomLinked
+        val hasAnimatedEffect = shake || horrorShake || swing || popOut || overallAnim
+        if (clip != null && (clip.keyframes.isNotEmpty() || clip.motionPreset != MotionPreset.NONE || padScale < 0.995f || hasPan || hasAnimatedPanZoom || hasAnimatedEffect)) {
             val kfs = clip.keyframes
             val motion = clip.motionPreset
-            val basePanX = clip.panX.coerceIn(-0.8f, 0.8f)
-            val basePanY = clip.panY.coerceIn(-0.8f, 0.8f)
+            val startZ = clip.safeCropZoom
+            val endZ = clip.safeEndCropZoom
+            val startPx = clip.panX.coerceIn(-0.8f, 0.8f)
+            val endPx = clip.endPanX.coerceIn(-0.8f, 0.8f)
+            val startPy = clip.panY.coerceIn(-0.8f, 0.8f)
+            val endPy = clip.endPanY.coerceIn(-0.8f, 0.8f)
             val clipDurMs = clip.outputDurationMs.coerceAtLeast(1L)
             effects.add(
                 MatrixTransformation { presentationTimeUs ->
                     val timeMs = (presentationTimeUs / 1000L).coerceAtLeast(0L)
                     val progress = (timeMs.toFloat() / clipDurMs.toFloat()).coerceIn(0f, 1f)
                     val sample = sampleKeyframes(kfs, timeMs)
-                    var mScale = 1f
-                    var mTx = 0f
-                    var mTy = 0f
-                    var mRot = 0f
-                    when (motion) {
-                        MotionPreset.NONE -> Unit
-                        MotionPreset.KEN_BURNS_IN -> {
-                            mScale = 1.0f + 0.20f * progress
-                            mTx = 0.03f * progress
-                            mTy = 0.02f * progress
-                        }
-                        MotionPreset.KEN_BURNS_OUT -> {
-                            mScale = 1.22f - 0.22f * progress
-                            mTx = -0.02f * (1f - progress)
-                        }
-                        MotionPreset.PAN_LEFT -> {
-                            mScale = 1.20f
-                            mTx = 0.14f - 0.28f * progress
-                        }
-                        MotionPreset.PAN_RIGHT -> {
-                            mScale = 1.20f
-                            mTx = -0.14f + 0.28f * progress
-                        }
-                        MotionPreset.BOUNCE_POP -> {
-                            val t = (timeMs / 650f).coerceIn(0f, 1f)
-                            mScale = if (t < 1f) {
-                                0.84f + 0.24f * sin(t * Math.PI.toFloat() * 0.82f)
-                            } else 1.0f
-                        }
-                        MotionPreset.CAMERA_SHAKE -> {
-                            mScale = 1.07f
-                            val sec = timeMs / 1000f
-                            mTx = 0.018f * sin(sec * 17f)
-                            mTy = 0.015f * sin(sec * 23f + 1.2f)
-                        }
-                        MotionPreset.SLOW_SPIN -> {
-                            mScale = 1.14f
-                            mRot = sin(progress * Math.PI.toFloat() * 2f) * 5.5f
-                        }
+                    val sec = timeMs / 1000f
+                    val pzScale = if (hasAnimatedPanZoom) startZ + (endZ - startZ) * progress else 1f
+                    val basePanX = if (hasAnimatedPanZoom) startPx + (endPx - startPx) * progress else startPx
+                    val basePanY = if (hasAnimatedPanZoom) startPy + (endPy - startPy) * progress else startPy
+                    val ms = OpenSourceMotionLibrary.evaluate(motion, progress, timeMs)
+                    var mScaleX = ms.scaleX
+                    var mScaleY = ms.scaleY
+                    var mTx = ms.tx
+                    var mTy = ms.ty
+                    var mRot = ms.rotationZ
+                    if (shake) {
+                        mTx += 0.014f * intensity * sin(sec * 19f)
+                        mTy += 0.012f * intensity * sin(sec * 25f + 0.9f)
                     }
-                    val finalScale = (sample.scale * mScale * padScale).coerceIn(0.35f, 3.5f)
+                    if (horrorShake) {
+                        mTx += 0.024f * intensity * sin(sec * 33f)
+                        mTy += 0.020f * intensity * sin(sec * 41f + 1.5f)
+                        mRot += 2.2f * intensity * sin(sec * 29f)
+                    }
+                    if (swing) {
+                        mRot += 4.5f * intensity * sin(sec * 3.1f)
+                    }
+                    if (popOut) {
+                        val pMul = 1.0f + 0.08f * intensity * (0.5f + 0.5f * sin(sec * 5.2f))
+                        mScaleX *= pMul
+                        mScaleY *= pMul
+                    }
+                    if (overallAnim) {
+                        mTx += 0.022f * intensity * sin(sec * 2.1f)
+                        mTy += 0.014f * intensity * kotlin.math.cos(sec * 1.7f)
+                    }
+                    val finalScaleX = (pzScale * sample.scale * mScaleX * padScale).coerceIn(0.35f, 3.5f)
+                    val finalScaleY = (pzScale * sample.scale * mScaleY * padScale).coerceIn(0.35f, 3.5f)
                     AndroidMatrix().apply {
-                        postScale(finalScale, finalScale)
+                        postScale(finalScaleX, finalScaleY)
                         postRotate(sample.rotation + mRot)
                         postTranslate((basePanX + sample.offsetX + mTx) * 2f, -(basePanY + sample.offsetY + mTy) * 2f)
                     }
@@ -157,36 +162,67 @@ object MediaEffectsFactory {
             )
         }
 
-        // Canvas aspect ratio framing honoring BlurMode and ImageDisplayMode (AUTO fit vs FILL crop)
-        val layoutMode = if (
-            targetDraft.blurMode == BlurMode.BLURRED_CANVAS ||
-            targetDraft.imageDisplayMode != ImageDisplayMode.FILL
-        ) {
-            Presentation.LAYOUT_SCALE_TO_FIT
-        } else {
-            Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
-        }
-        effects.add(
-            Presentation.createForWidthAndHeight(
-                targetW,
-                targetH,
-                layoutMode
+        // Canvas aspect ratio framing: Fit over frame-synced blurred same-video background OR Crop to Fill OR Fit
+        if (targetDraft.blurMode == BlurMode.BLURRED_CANVAS && targetDraft.imageDisplayMode != ImageDisplayMode.FILL) {
+            effects.add(
+                BlurredCanvasBackgroundEffect(
+                    targetWidth = targetW,
+                    targetHeight = targetH,
+                    blurStrength = targetDraft.blurStrength.toFloat(),
+                    paddingFraction = targetDraft.imagePaddingFraction
+                )
             )
-        )
+        } else {
+            val layoutMode = if (targetDraft.imageDisplayMode == ImageDisplayMode.FILL) {
+                Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
+            } else {
+                Presentation.LAYOUT_SCALE_TO_FIT
+            }
+            effects.add(
+                Presentation.createForWidthAndHeight(
+                    targetW,
+                    targetH,
+                    layoutMode
+                )
+            )
+        }
 
-        // Color matrix combining brightness, contrast, saturation, temperature, tint, highlights, shadows
-        val hasColor = hasColorAdjustment(targetDraft.color)
+        // Combine manual Adjust sliders with selected ColorFilterCatalog preset * intensity
+        val effectiveColor = com.videomix.android.domain.ColorFilterCatalog.combineWithAdjustments(
+            base = targetDraft.color,
+            filterId = targetDraft.filterPresetId,
+            intensity = targetDraft.filterIntensity
+        )
+        val hasColor = hasColorAdjustment(effectiveColor)
         val hasMatrixEffect = targetDraft.effects.any {
-            it == EditorEffect.VHS || it == EditorEffect.RGB_SPLIT || it == EditorEffect.GLITCH
+            it == EditorEffect.COLOR_INVERT || it == EditorEffect.AUTO_HDR ||
+                it == EditorEffect.COLOR_ISOLATION || it == EditorEffect.GOOD_VIBES
         }
         if (hasColor || hasMatrixEffect) {
             effects.add(
                 createColorRgbMatrix(
-                    color = targetDraft.color,
+                    color = effectiveColor,
                     activeEffects = targetDraft.effects,
                     intensity = intensity
                 )
             )
+        }
+
+        // REAL OpenGL ES 2.0 visual effects shader (Blur, Pixelate, RGB Split, Glitch, VHS, Wave/Ripple, Fisheye,
+        // Mirror Warp, Slice, Magnifier, Sobel Outline, 5-tap Sharpen, Film Grain, Glow, Vignette, Masks, Flash)
+        val fullFrameBlur = if (targetDraft.blurMode == BlurMode.FULL_FRAME) targetDraft.blurStrength.toFloat() else 0f
+        val gpuFx = VisualEffectsGlEffect(
+            activeEffects = targetDraft.effects,
+            intensity = intensity,
+            blockScale = targetDraft.effectBlockSize,
+            speed = targetDraft.effectSpeed,
+            accentColorHex = targetDraft.effectAccentColorHex,
+            fullFrameBlurStrength = fullFrameBlur,
+            vignetteEnabled = targetDraft.vignetteEnabled,
+            vignetteIntensity = targetDraft.vignetteIntensity
+        )
+        if (!gpuFx.isNoOp(targetW, targetH)) {
+            effects.add(gpuFx)
         }
 
         // GPU Chroma Key (green/blue screen) + Opacity keyframe animation + Main Clip Blend Mode shader
@@ -222,6 +258,18 @@ object MediaEffectsFactory {
         )
         if (overlayBitmap != null) {
             overlays.add(BitmapOverlay.createStaticBitmapOverlay(overlayBitmap))
+        }
+
+        // Clip Graphics frame/title overlay (19 presets)
+        if (clip != null && clip.clipGraphic != com.videomix.android.domain.ClipGraphicPreset.NONE) {
+            val gfxBmp = OverlayRenderer.createClipGraphicBitmap(
+                context = context,
+                preset = clip.clipGraphic,
+                text = clip.clipGraphicText,
+                width = targetW,
+                height = targetH
+            )
+            overlays.add(BitmapOverlay.createStaticBitmapOverlay(gfxBmp))
         }
 
         // Animated title entrance overlay rendered frame-by-frame
@@ -352,7 +400,10 @@ object MediaEffectsFactory {
         duckWindowsMs: List<Pair<Long, Long>> = emptyList(),
         leadingOffsetMs: Long = 0L,
         pitchSemitones: Float = 0f,
-        reverbPreset: com.videomix.android.domain.ReverbPreset = com.videomix.android.domain.ReverbPreset.NORMAL
+        reverbPreset: com.videomix.android.domain.ReverbPreset = com.videomix.android.domain.ReverbPreset.NORMAL,
+        volumeEnvelope: List<com.videomix.android.domain.VolumeEnvelopePoint> = emptyList(),
+        leftVolume: Float = 1.0f,
+        rightVolume: Float = 1.0f
     ): List<AudioProcessor> {
         val processors = mutableListOf<AudioProcessor>()
         // 1) Speed & Pitch (Sonic)
@@ -400,6 +451,16 @@ object MediaEffectsFactory {
             )
         }
 
+        // 6b) Keyframed Volume Envelope (0%..200%)
+        if (volumeEnvelope.isNotEmpty() && totalDurationMs > 0L) {
+            processors.add(
+                VolumeEnvelopeAudioProcessor(
+                    points = volumeEnvelope,
+                    clipDurationMs = totalDurationMs
+                )
+            )
+        }
+
         // 7) Insert real leading silence BEFORE ducking so duck windows match global timeline timestamps
         if (leadingOffsetMs > 0L) {
             processors.add(LeadingSilenceAudioProcessor(offsetMs = leadingOffsetMs))
@@ -409,15 +470,20 @@ object MediaEffectsFactory {
             processors.add(AudioDuckingProcessor(duckWindowsMs = duckWindowsMs))
         }
 
-        // 8) Final Gain / Volume
+        // 8) Final Gain / Volume + Stereo L/R Balance
         val safeVolume = volume.toFloat().coerceIn(0f, 2.0f)
-        if (abs(safeVolume - 1.0f) > 0.01f) {
+        val safeL = leftVolume.coerceIn(0f, 1.0f)
+        val safeR = rightVolume.coerceIn(0f, 1.0f)
+        if (abs(safeVolume - 1.0f) > 0.01f || abs(safeL - 1.0f) > 0.01f || abs(safeR - 1.0f) > 0.01f) {
+            val leftGain = (safeVolume * safeL).coerceIn(0f, 2.0f)
+            val rightGain = (safeVolume * safeR).coerceIn(0f, 2.0f)
+            val monoGain = ((leftGain + rightGain) * 0.5f).coerceIn(0f, 2.0f)
             val mixer = ChannelMixingAudioProcessor()
             mixer.putChannelMixingMatrix(
-                ChannelMixingMatrix.create(1, 1).scaleBy(safeVolume)
+                ChannelMixingMatrix.create(1, 1).scaleBy(monoGain)
             )
             mixer.putChannelMixingMatrix(
-                ChannelMixingMatrix.create(2, 2).scaleBy(safeVolume)
+                ChannelMixingMatrix(2, 2, floatArrayOf(leftGain, 0f, 0f, rightGain))
             )
             processors.add(mixer)
         }
@@ -433,51 +499,95 @@ object MediaEffectsFactory {
             color.tint != 0.0 ||
             color.highlights != 0.0 ||
             color.shadows != 0.0 ||
-            color.sharpness > 0.01
+            color.sharpness > 0.01 ||
+            abs(color.vibrance) > 0.005 ||
+            abs(color.gain) > 0.005 ||
+            abs(color.gamma) > 0.005 ||
+            abs(color.lift) > 0.005 ||
+            abs(color.hue) > 0.5
 
     private fun createColorRgbMatrix(
         color: ColorAdjustments,
         activeEffects: Set<EditorEffect>,
         intensity: Float
     ): RgbMatrix {
-        val sat = color.saturation.toFloat().coerceIn(0f, 3f) *
-            if (activeEffects.contains(EditorEffect.VHS)) (0.85f - intensity * 0.2f).coerceAtLeast(0.3f) else 1f
+        val satBoost = when {
+            activeEffects.contains(EditorEffect.COLOR_ISOLATION) -> (1f - intensity * 0.85f).coerceAtLeast(0.08f)
+            activeEffects.contains(EditorEffect.AUTO_HDR) -> 1f + intensity * 0.28f
+            activeEffects.contains(EditorEffect.GOOD_VIBES) -> 1f + intensity * 0.22f
+            else -> 1f
+        }
+        val vibranceBoost = (1f + color.vibrance.toFloat().coerceIn(-1f, 1f) * 0.55f).coerceIn(0.2f, 2f)
+        val sat = (color.saturation.toFloat().coerceIn(0f, 3f) * vibranceBoost * satBoost).coerceIn(0f, 3.5f)
         val exposureGain = 2.0.pow(color.exposure.coerceIn(-1.5, 1.5)).toFloat()
+        val gainMult = (1f + color.gain.toFloat().coerceIn(-1f, 1f) * 0.45f).coerceIn(0.3f, 2f)
         val clarityBoost = 1f + color.sharpness.toFloat().coerceIn(0f, 1f) * 0.22f
-        val con = color.contrast.toFloat().coerceIn(0f, 2f) * clarityBoost * exposureGain *
-            if (activeEffects.contains(EditorEffect.GLITCH)) (1f + intensity * 0.14f) else 1f
+        val con = color.contrast.toFloat().coerceIn(0f, 2.5f) * clarityBoost * exposureGain * gainMult *
+            if (activeEffects.contains(EditorEffect.AUTO_HDR)) (1f + intensity * 0.18f) else 1f
         val bright = color.brightness.toFloat().coerceIn(-1f, 1f) +
-            color.highlights.toFloat() * 0.12f +
-            color.shadows.toFloat() * 0.08f
-        val temp = color.temperature.toFloat().coerceIn(-1f, 1f)
-        val tint = color.tint.toFloat().coerceIn(-1f, 1f)
-        val rgbBoost = if (activeEffects.contains(EditorEffect.RGB_SPLIT)) intensity * 0.12f else 0f
+            color.highlights.toFloat() * 0.14f +
+            color.shadows.toFloat() * 0.10f +
+            color.gamma.toFloat() * 0.16f
+        val liftOff = color.lift.toFloat().coerceIn(-1f, 1f) * 0.18f
+        val temp = color.temperature.toFloat().coerceIn(-1f, 1f) +
+            if (activeEffects.contains(EditorEffect.GOOD_VIBES)) -0.18f * intensity else 0f
+        val tint = color.tint.toFloat().coerceIn(-1f, 1f) +
+            if (activeEffects.contains(EditorEffect.GOOD_VIBES)) 0.14f * intensity else 0f
 
         val rLum = 0.213f * (1f - sat)
         val gLum = 0.715f * (1f - sat)
         val bLum = 0.072f * (1f - sat)
 
-        val m = FloatArray(16)
-        Matrix.setIdentityM(m, 0)
+        val base = FloatArray(16)
+        Matrix.setIdentityM(base, 0)
+        val invertSign = if (activeEffects.contains(EditorEffect.COLOR_INVERT)) (1f - 2f * intensity) else 1f
+        val invertOffset = if (activeEffects.contains(EditorEffect.COLOR_INVERT)) intensity else 0f
 
-        m[0] = (rLum + sat) * con * (1f + temp * 0.14f + rgbBoost)
-        m[4] = gLum * con
-        m[8] = bLum * con
+        base[0] = (rLum + sat) * con * (1f + temp * 0.14f) * invertSign
+        base[4] = gLum * con * invertSign
+        base[8] = bLum * con * invertSign
 
-        m[1] = rLum * con
-        m[5] = (gLum + sat) * con * (1f + tint * 0.10f)
-        m[9] = bLum * con
+        base[1] = rLum * con * invertSign
+        base[5] = (gLum + sat) * con * (1f + tint * 0.10f) * invertSign
+        base[9] = bLum * con * invertSign
 
-        m[2] = rLum * con
-        m[6] = gLum * con
-        m[10] = (bLum + sat) * con * (1f - temp * 0.14f - rgbBoost * 0.5f)
+        base[2] = rLum * con * invertSign
+        base[6] = gLum * con * invertSign
+        base[10] = (bLum + sat) * con * (1f - temp * 0.14f) * invertSign
 
-        val offset = bright * 0.5f + 0.5f * (1f - con)
-        m[12] = (offset + temp * 0.05f).coerceIn(-1f, 1f)
-        m[13] = (offset + tint * 0.04f).coerceIn(-1f, 1f)
-        m[14] = (offset - temp * 0.05f).coerceIn(-1f, 1f)
+        val offset = bright * 0.5f + liftOff + 0.5f * (1f - con) + invertOffset
+        base[12] = (offset + temp * 0.05f).coerceIn(-1f, 1f)
+        base[13] = (offset + tint * 0.04f).coerceIn(-1f, 1f)
+        base[14] = (offset - temp * 0.05f).coerceIn(-1f, 1f)
 
-        return RgbMatrix { _, _ -> m }
+        // Optional RGB hue rotation around neutral (1,1,1) diagonal
+        val hueDeg = color.hue.toFloat().coerceIn(-180f, 180f)
+        val out = if (abs(hueDeg) > 0.5f) {
+            val hueMat = FloatArray(16)
+            val rad = Math.toRadians(hueDeg.toDouble())
+            val cosA = kotlin.math.cos(rad).toFloat()
+            val sinA = sin(rad).toFloat()
+            Matrix.setIdentityM(hueMat, 0)
+            val lR = 0.213f
+            val lG = 0.715f
+            val lB = 0.072f
+            hueMat[0] = lR + cosA * (1 - lR) + sinA * (-lR)
+            hueMat[4] = lG + cosA * (-lG) + sinA * (-lG)
+            hueMat[8] = lB + cosA * (-lB) + sinA * (1 - lB)
+            hueMat[1] = lR + cosA * (-lR) + sinA * 0.143f
+            hueMat[5] = lG + cosA * (1 - lG) + sinA * 0.140f
+            hueMat[9] = lB + cosA * (-lB) + sinA * (-0.283f)
+            hueMat[2] = lR + cosA * (-lR) + sinA * (-(1 - lR))
+            hueMat[6] = lG + cosA * (-lG) + sinA * lG
+            hueMat[10] = lB + cosA * (1 - lB) + sinA * lB
+            val mult = FloatArray(16)
+            Matrix.multiplyMM(mult, 0, hueMat, 0, base, 0)
+            mult
+        } else {
+            base
+        }
+
+        return RgbMatrix { _, _ -> out }
     }
 
     private class TimedCaptionOverlay(

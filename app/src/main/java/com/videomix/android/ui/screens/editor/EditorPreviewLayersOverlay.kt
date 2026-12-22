@@ -54,6 +54,7 @@ import com.videomix.android.data.AnimatedStickerStore
 import com.videomix.android.data.ChromaKeyProcessor
 import com.videomix.android.data.FontManager
 import com.videomix.android.data.ImportedFontRecord
+import com.videomix.android.data.OpenSourceStickerLibrary
 import com.videomix.android.data.OverlayRenderer
 import com.videomix.android.data.VideoFrameSampler
 import com.videomix.android.domain.AnimatedStickerType
@@ -154,15 +155,30 @@ fun EditorPreviewLayersOverlay(
             val totalScale = (layer.scale * sample.scale).coerceIn(0.08f, 4.0f)
             val totalRot = layer.rotation + sample.rotation
 
+            val latestLayerX by rememberUpdatedState(layer.x)
+            val latestLayerY by rememberUpdatedState(layer.y)
+            val latestContainerW by rememberUpdatedState(containerW)
+            val latestContainerH by rememberUpdatedState(containerH)
+            val latestOnSelectLayer by rememberUpdatedState(onSelectLayer)
+            val latestOnMoveLayer by rememberUpdatedState(onMoveLayer)
+
             val dragModifier = if (!layer.locked && !drawingModeActive) {
-                Modifier.pointerInput(layer.id, layer.x, layer.y, containerW, containerH) {
+                Modifier.pointerInput(layer.id, layer.locked, drawingModeActive) {
+                    var dragX = 0f
+                    var dragY = 0f
                     detectDragGestures(
-                        onDragStart = { onSelectLayer(layer.id) }
+                        onDragStart = {
+                            dragX = latestLayerX
+                            dragY = latestLayerY
+                            latestOnSelectLayer(layer.id)
+                        }
                     ) { change, drag ->
                         change.consume()
-                        val nx = (layer.x + drag.x / containerW).coerceIn(0.05f, 0.95f)
-                        val ny = (layer.y + drag.y / containerH).coerceIn(0.05f, 0.95f)
-                        onMoveLayer(layer.id, nx, ny)
+                        val w = latestContainerW.coerceAtLeast(1f)
+                        val h = latestContainerH.coerceAtLeast(1f)
+                        dragX = (dragX + drag.x / w).coerceIn(0.05f, 0.95f)
+                        dragY = (dragY + drag.y / h).coerceIn(0.05f, 0.95f)
+                        latestOnMoveLayer(layer.id, dragX, dragY)
                     }
                 }
             } else Modifier
@@ -388,23 +404,56 @@ fun EditorPreviewLayersOverlay(
                                 )
                             }
                         } else {
-                            val tint = when (layer.stickerKey) {
-                                "star" -> Color(0xFFFFD166)
-                                "heart" -> Color(0xFFFF5C8A)
-                                "sparkle" -> Color(0xFF67E8F9)
-                                "bolt" -> Color(0xFFFDE047)
-                                "crown" -> Color(0xFFFBBF24)
-                                "flame" -> Color(0xFFFB923C)
-                                "arrow" -> Color(0xFF38BDF8)
-                                "badge" -> Color(0xFF34D399)
-                                else -> Color.White
+                            val emojiGlyph = OpenSourceStickerLibrary.parseEmojiKey(layer.stickerKey)
+                            val badgePair = OpenSourceStickerLibrary.parseBadgeKey(layer.stickerKey)
+                            when {
+                                emojiGlyph != null -> {
+                                    Text(
+                                        text = emojiGlyph,
+                                        fontSize = 40.sp,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                                badgePair != null -> {
+                                    val (badgeText, badgeBg) = badgePair
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(VmRadius.pill))
+                                            .background(Color(badgeBg))
+                                            .border(1.5.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(VmRadius.pill))
+                                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = badgeText,
+                                            color = Color.White,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                                else -> {
+                                    val tint = when (layer.stickerKey) {
+                                        "star" -> Color(0xFFFFD166)
+                                        "heart" -> Color(0xFFFF5C8A)
+                                        "sparkle" -> Color(0xFF67E8F9)
+                                        "bolt" -> Color(0xFFFDE047)
+                                        "crown" -> Color(0xFFFBBF24)
+                                        "flame" -> Color(0xFFFB923C)
+                                        "arrow" -> Color(0xFF38BDF8)
+                                        "badge" -> Color(0xFF34D399)
+                                        else -> Color.White
+                                    }
+                                    Icon(
+                                        imageVector = VmIcons.forSticker(layer.stickerKey),
+                                        contentDescription = layer.name,
+                                        tint = tint,
+                                        modifier = Modifier.size(44.dp)
+                                    )
+                                }
                             }
-                            Icon(
-                                imageVector = VmIcons.forSticker(layer.stickerKey),
-                                contentDescription = layer.name,
-                                tint = tint,
-                                modifier = Modifier.size(44.dp)
-                            )
                         }
                     }
 
@@ -451,6 +500,10 @@ fun EditorPreviewLayersOverlay(
                 val latestScaleCorner by rememberUpdatedState(scaleCorner)
                 val handleTouchPx = with(density) { 48.dp.toPx() }
 
+                val latestCenterX by rememberUpdatedState(centerX)
+                val latestCenterY by rememberUpdatedState(centerY)
+                val latestOnTransformLayer by rememberUpdatedState(onTransformLayer)
+
                 // Top-End: Single-finger Rotate handle
                 Box(
                     modifier = Modifier
@@ -462,24 +515,38 @@ fun EditorPreviewLayersOverlay(
                             )
                         }
                         .size(48.dp)
-                        .pointerInput(layer.id, centerX, centerY) {
-                            detectDragGestures { change, drag ->
+                        .pointerInput(layer.id) {
+                            var ptrX = 0f
+                            var ptrY = 0f
+                            var curRot = 0f
+                            var curScale = 1f
+                            detectDragGestures(
+                                onDragStart = {
+                                    ptrX = latestRotCorner.x
+                                    ptrY = latestRotCorner.y
+                                    curRot = latestRot
+                                    curScale = latestScale
+                                }
+                            ) { change, drag ->
                                 change.consume()
-                                val prevX = latestRotCorner.x
-                                val prevY = latestRotCorner.y
+                                val nextX = ptrX + drag.x
+                                val nextY = ptrY + drag.y
                                 val nextDelta = computeSingleFingerHandleTransform(
-                                    centerX = centerX,
-                                    centerY = centerY,
-                                    prevPointerX = prevX,
-                                    prevPointerY = prevY,
-                                    nextPointerX = prevX + drag.x,
-                                    nextPointerY = prevY + drag.y,
-                                    currentScale = latestScale,
-                                    currentRotationDeg = latestRot,
+                                    centerX = latestCenterX,
+                                    centerY = latestCenterY,
+                                    prevPointerX = ptrX,
+                                    prevPointerY = ptrY,
+                                    nextPointerX = nextX,
+                                    nextPointerY = nextY,
+                                    currentScale = curScale,
+                                    currentRotationDeg = curRot,
                                     updateScale = false,
                                     updateRotation = true
                                 )
-                                onTransformLayer(layer.id, nextDelta.scale, nextDelta.rotationDeg)
+                                ptrX = nextX
+                                ptrY = nextY
+                                curRot = nextDelta.rotationDeg
+                                latestOnTransformLayer(layer.id, curScale, curRot)
                             }
                         },
                     contentAlignment = Alignment.Center
@@ -512,24 +579,38 @@ fun EditorPreviewLayersOverlay(
                             )
                         }
                         .size(48.dp)
-                        .pointerInput(layer.id, centerX, centerY) {
-                            detectDragGestures { change, drag ->
+                        .pointerInput(layer.id) {
+                            var ptrX = 0f
+                            var ptrY = 0f
+                            var curRot = 0f
+                            var curScale = 1f
+                            detectDragGestures(
+                                onDragStart = {
+                                    ptrX = latestScaleCorner.x
+                                    ptrY = latestScaleCorner.y
+                                    curRot = latestRot
+                                    curScale = latestScale
+                                }
+                            ) { change, drag ->
                                 change.consume()
-                                val prevX = latestScaleCorner.x
-                                val prevY = latestScaleCorner.y
+                                val nextX = ptrX + drag.x
+                                val nextY = ptrY + drag.y
                                 val nextDelta = computeSingleFingerHandleTransform(
-                                    centerX = centerX,
-                                    centerY = centerY,
-                                    prevPointerX = prevX,
-                                    prevPointerY = prevY,
-                                    nextPointerX = prevX + drag.x,
-                                    nextPointerY = prevY + drag.y,
-                                    currentScale = latestScale,
-                                    currentRotationDeg = latestRot,
+                                    centerX = latestCenterX,
+                                    centerY = latestCenterY,
+                                    prevPointerX = ptrX,
+                                    prevPointerY = ptrY,
+                                    nextPointerX = nextX,
+                                    nextPointerY = nextY,
+                                    currentScale = curScale,
+                                    currentRotationDeg = curRot,
                                     updateScale = true,
                                     updateRotation = false
                                 )
-                                onTransformLayer(layer.id, nextDelta.scale, nextDelta.rotationDeg)
+                                ptrX = nextX
+                                ptrY = nextY
+                                curScale = nextDelta.scale
+                                latestOnTransformLayer(layer.id, curScale, curRot)
                             }
                         },
                     contentAlignment = Alignment.Center
@@ -658,21 +739,24 @@ fun EditorPreviewLayersOverlay(
 private fun EffectLayerPreview(layer: EditorLayer, alphaFactor: Float) {
     val fx = layer.style.visualEffect ?: return
     val intensity = (layer.style.effectIntensity * alphaFactor).coerceIn(0f, 1f)
+    val scaleFactor = layer.style.effectScale.coerceIn(0.25f, 2.5f)
+    val accentColor = Color(layer.style.effectColorHex)
     val blendMod = Modifier.fillMaxSize().applyComposeBlendMode(layer.blendMode)
     when (fx) {
         EditorEffect.VIGNETTE -> Canvas(modifier = blendMod) {
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(Color.Transparent, Color.Black.copy(alpha = intensity * 0.68f)),
-                    radius = size.maxDimension * 0.7f
+                    radius = size.maxDimension * (0.78f / scaleFactor.coerceAtLeast(0.6f))
                 )
             )
         }
         EditorEffect.GLOW -> Canvas(modifier = blendMod) {
+            val glowCol = if (layer.style.effectColorHex != 0xFFFFFFFFL) accentColor else Color(layer.style.glowColorHex)
             drawRect(
                 brush = Brush.radialGradient(
-                    colors = listOf(Color(layer.style.glowColorHex).copy(alpha = intensity * 0.35f), Color.Transparent),
-                    radius = size.maxDimension * 0.65f
+                    colors = listOf(glowCol.copy(alpha = intensity * 0.35f), Color.Transparent),
+                    radius = size.maxDimension * (0.55f * scaleFactor)
                 )
             )
         }
@@ -682,15 +766,144 @@ private fun EffectLayerPreview(layer: EditorLayer, alphaFactor: Float) {
         )
         EditorEffect.VHS -> Canvas(modifier = blendMod) {
             var y = 0f
+            val step = (6f * scaleFactor).coerceIn(3f, 16f)
             while (y < size.height) {
                 drawLine(Color.Black.copy(alpha = 0.14f + intensity * 0.16f), Offset(0f, y), Offset(size.width, y), 1.5f)
-                y += 6f
+                y += step
             }
+        }
+        EditorEffect.BLUR -> Box(
+            modifier = blendMod
+                .background(accentColor.copy(alpha = (intensity * 0.32f).coerceIn(0.06f, 0.42f)))
+        )
+        EditorEffect.PIXELATE -> Canvas(modifier = blendMod) {
+            val cell = ((12f + intensity * 22f) * scaleFactor).coerceIn(8f, 64f)
+            val cols = (size.width / cell).toInt().coerceAtLeast(1)
+            val rows = (size.height / cell).toInt().coerceAtLeast(1)
+            val cw = size.width / cols
+            val ch = size.height / rows
+            for (r in 0 until rows) {
+                for (c in 0 until cols) {
+                    val shade = if ((r + c) % 2 == 0) accentColor else Color.Black
+                    drawRect(
+                        color = shade.copy(alpha = intensity * 0.14f),
+                        topLeft = Offset(c * cw, r * ch),
+                        size = androidx.compose.ui.geometry.Size(cw, ch)
+                    )
+                }
+            }
+        }
+        EditorEffect.SHAPE_MASK -> Canvas(modifier = blendMod) {
+            drawRect(
+                brush = Brush.radialGradient(
+                    0f to Color.Transparent,
+                    0.55f to Color.Transparent,
+                    1f to Color.Black.copy(alpha = intensity * 0.86f),
+                    radius = size.minDimension * (0.50f * scaleFactor).coerceIn(0.2f, 0.9f)
+                )
+            )
+        }
+        EditorEffect.LINEAR_MASK -> Canvas(modifier = blendMod) {
+            drawRect(
+                brush = Brush.verticalGradient(
+                    0f to Color.Black.copy(alpha = intensity * 0.78f),
+                    0.28f to Color.Transparent,
+                    0.72f to Color.Transparent,
+                    1f to Color.Black.copy(alpha = intensity * 0.78f)
+                )
+            )
+        }
+        EditorEffect.LIGHT_FLASH -> Box(
+            modifier = blendMod
+                .background(accentColor.copy(alpha = intensity * 0.32f))
+        )
+        EditorEffect.OUTLINE -> Canvas(modifier = blendMod) {
+            drawRect(
+                color = accentColor.copy(alpha = intensity * 0.78f),
+                style = Stroke(width = (3f + intensity * 6f) * scaleFactor)
+            )
+        }
+        EditorEffect.MAGNIFIER -> Canvas(modifier = blendMod) {
+            val r = (size.minDimension * 0.24f * scaleFactor).coerceIn(size.minDimension * 0.1f, size.minDimension * 0.48f)
+            val center = Offset(size.width * 0.5f, size.height * 0.5f)
+            drawCircle(
+                color = accentColor.copy(alpha = 0.08f * intensity),
+                radius = r,
+                center = center
+            )
+            drawCircle(
+                color = accentColor.copy(alpha = 0.78f * intensity),
+                radius = r,
+                center = center,
+                style = Stroke(width = 4f)
+            )
         }
         EditorEffect.FILM_GRAIN -> Box(
             modifier = blendMod
                 .background(Color.White.copy(alpha = intensity * 0.06f))
         )
+        EditorEffect.SEPIA -> Box(
+            modifier = blendMod
+                .background(Color(0xFF8D6E48).copy(alpha = intensity * 0.30f))
+        )
+        EditorEffect.HALFTONE -> Canvas(modifier = blendMod) {
+            val step = (14f * scaleFactor).coerceIn(8f, 28f)
+            val r = step * 0.22f * (0.4f + intensity * 0.6f)
+            var y = step / 2f
+            while (y < size.height) {
+                var x = step / 2f
+                while (x < size.width) {
+                    drawCircle(accentColor.copy(alpha = 0.16f * intensity), r, Offset(x, y))
+                    x += step
+                }
+                y += step
+            }
+        }
+        EditorEffect.CROSSHATCH -> Canvas(modifier = blendMod) {
+            val step = (16f * scaleFactor).coerceIn(8f, 34f)
+            var d = -size.height
+            while (d < size.width + size.height) {
+                drawLine(Color.Black.copy(alpha = 0.18f * intensity), Offset(d, 0f), Offset(d + size.height, size.height), 1.2f)
+                drawLine(Color.Black.copy(alpha = 0.14f * intensity), Offset(d, size.height), Offset(d + size.height, 0f), 1.0f)
+                d += step
+            }
+        }
+        EditorEffect.SWIRL -> Canvas(modifier = blendMod) {
+            val maxR = size.minDimension * 0.45f * scaleFactor.coerceIn(0.6f, 1.4f)
+            for (i in 1..4) {
+                drawCircle(Color.White.copy(alpha = 0.16f * intensity), maxR * (i / 4f), style = Stroke(width = 2.5f))
+            }
+        }
+        EditorEffect.KALEIDOSCOPE -> Canvas(modifier = blendMod) {
+            val c = Offset(size.width / 2f, size.height / 2f)
+            val rad = size.maxDimension * 0.6f
+            for (i in 0 until 6) {
+                val a = (i * 60.0) * Math.PI / 180.0
+                drawLine(Color.White.copy(alpha = 0.22f * intensity), c, Offset(c.x + (kotlin.math.cos(a) * rad).toFloat(), c.y + (kotlin.math.sin(a) * rad).toFloat()), 1.8f)
+            }
+        }
+        EditorEffect.EMBOSS -> Box(
+            modifier = blendMod.background(Color(0xFF94A3B8).copy(alpha = intensity * 0.22f))
+        )
+        EditorEffect.SKETCH -> Box(
+            modifier = blendMod.background(Color(0xFFF1F5F9).copy(alpha = intensity * 0.24f))
+        )
+        EditorEffect.POSTERIZE -> Box(
+            modifier = blendMod.background(
+                Brush.linearGradient(listOf(Color(0xFF3B82F6).copy(alpha = 0.14f * intensity), Color(0xFFF59E0B).copy(alpha = 0.14f * intensity)))
+            )
+        )
+        EditorEffect.SOLARIZE -> Box(
+            modifier = blendMod.background(Color(0xFFE879F9).copy(alpha = intensity * 0.20f))
+        )
+        EditorEffect.ZOOM_BLUR -> Canvas(modifier = blendMod) {
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.24f * intensity)),
+                    radius = size.maxDimension * (0.58f * scaleFactor).coerceIn(0.35f, 1.1f)
+                )
+            )
+        }
         else -> Unit
     }
 }

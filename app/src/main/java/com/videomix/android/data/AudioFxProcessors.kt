@@ -752,9 +752,15 @@ class LiveClipAudioProcessor : BaseAudioProcessor() {
             // 4) Stereo Reverb
             reverbCore.processFrame(frameScratch, ch)
 
-            // 5) Fade In/Out + 6) Per-clip Volume & Mute (smoothed to prevent clicks)
+            // 5) Fade In/Out + Volume Envelope + 6) Per-clip Volume & Mute (smoothed to prevent clicks)
+            val envGain = if (fx.volumeEnvelope.isNotEmpty() && effClipDurMs > 0L) {
+                com.videomix.android.domain.sampleVolumeEnvelope(
+                    fx.volumeEnvelope,
+                    (posMs.toFloat() / effClipDurMs.toFloat()).coerceIn(0f, 1f)
+                )
+            } else 1f
             smoothVol += (targetVol - smoothVol) * 0.02f
-            val finalGain = smoothVol * fadeGain
+            val finalGain = smoothVol * fadeGain * envGain
 
             for (c in 0 until ch) {
                 val pcm = (frameScratch[c] * finalGain * 32768f).roundToInt()
@@ -766,3 +772,55 @@ class LiveClipAudioProcessor : BaseAudioProcessor() {
         out.flip()
     }
 }
+
+/**
+ * Media3 Transformer AudioProcessor applying keyframed Volume Envelope points [0..200%]
+ * smoothly across a clip's exported duration.
+ */
+@UnstableApi
+class VolumeEnvelopeAudioProcessor(
+    private val points: List<com.videomix.android.domain.VolumeEnvelopePoint>,
+    private val clipDurationMs: Long
+) : BaseAudioProcessor() {
+
+    private var framesProcessed: Long = 0L
+
+    override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+        return if (inputAudioFormat.encoding == C.ENCODING_PCM_16BIT && points.isNotEmpty() && clipDurationMs > 0L) {
+            inputAudioFormat
+        } else {
+            AudioProcessor.AudioFormat.NOT_SET
+        }
+    }
+
+    override fun onFlush() {
+        framesProcessed = 0L
+    }
+
+    override fun queueInput(inputBuffer: ByteBuffer) {
+        val remaining = inputBuffer.remaining()
+        if (remaining == 0) return
+        val out = replaceOutputBuffer(remaining)
+        out.order(ByteOrder.LITTLE_ENDIAN)
+        val inLe = inputBuffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+        val ch = max(1, inputAudioFormat.channelCount)
+        val sr = max(8000, inputAudioFormat.sampleRate)
+        val frameCount = remaining / (ch * 2)
+        val safeDur = max(1L, clipDurationMs)
+
+        for (i in 0 until frameCount) {
+            val posMs = (framesProcessed * 1000L) / sr
+            val progress = (posMs.toFloat() / safeDur.toFloat()).coerceIn(0f, 1f)
+            val gain = com.videomix.android.domain.sampleVolumeEnvelope(points, progress)
+            for (c in 0 until ch) {
+                val pcm = (inLe.short * gain).roundToInt()
+                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                out.putShort(pcm.toShort())
+            }
+            framesProcessed++
+        }
+        inputBuffer.position(inputBuffer.limit())
+        out.flip()
+    }
+}
+
