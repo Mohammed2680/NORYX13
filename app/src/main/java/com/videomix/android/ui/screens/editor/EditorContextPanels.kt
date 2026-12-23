@@ -425,42 +425,12 @@ fun DrawingPanelContent(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TransitionsPanelContent(
     draft: EditorDraft,
     onDraftChange: (EditorDraft) -> Unit
 ) {
-    val isArabic = LocalIsArabic.current
-    Column(verticalArrangement = Arrangement.spacedBy(VmSpacing.sm)) {
-        Text(tr("مكتبة الانتقالات بين المقاطع", "Transitions Library"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
-            verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
-        ) {
-            EditorTransition.entries.forEach { t ->
-                VmChip(
-                    label = t.localizedLabel(isArabic),
-                    selected = draft.transition == t,
-                    onClick = { onDraftChange(draft.copy(transition = t)) }
-                )
-            }
-        }
-        VmValueSlider(
-            label = tr("مدة الانتقال الافتراضية", "Default Transition Duration"),
-            value = draft.transitionSeconds.toFloat(),
-            valueRange = 0.1f..2.0f,
-            valueText = String.format(Locale.US, "%.1fs", draft.transitionSeconds),
-            onValueChange = { onDraftChange(draft.copy(transitionSeconds = it.toDouble(), defaultTransitionDurationSec = it)) }
-        )
-        VmStatusBanner(
-            tone = VmStatusTone.Info,
-            text = tr(
-                "اضغط على زر الوصلة الدائري بين أي مقطعين في الخط الزمني لتخصيص انتقال منفصل.",
-                "Tap the transition connector circle between any two clips on the timeline to override per boundary."
-            )
-        )
-    }
+    OpenSourceTransitionsBrowser(draft = draft, onDraftChange = onDraftChange)
 }
 
 @OptIn(ExperimentalLayoutApi::class)

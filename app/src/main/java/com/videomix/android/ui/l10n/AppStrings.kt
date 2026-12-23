@@ -280,6 +280,17 @@ fun EditorTransition.localizedLabel(isArabic: Boolean): String = when (this) {
     EditorTransition.GLITCH_MEMORIES -> trSync(isArabic, "تشويش رقمي", "Glitch")
 }
 
+fun com.videomix.android.domain.LayerMaskShape.localizedLabel(isArabic: Boolean): String = when (this) {
+    com.videomix.android.domain.LayerMaskShape.RECTANGLE -> trSync(isArabic, "مستطيل", "Rectangle")
+    com.videomix.android.domain.LayerMaskShape.ROUNDED -> trSync(isArabic, "دائري الحواف", "Rounded")
+    com.videomix.android.domain.LayerMaskShape.CIRCLE -> trSync(isArabic, "دائرة", "Circle")
+    com.videomix.android.domain.LayerMaskShape.OVAL -> trSync(isArabic, "بيضاوي", "Oval")
+    com.videomix.android.domain.LayerMaskShape.HEART -> trSync(isArabic, "قلب", "Heart")
+    com.videomix.android.domain.LayerMaskShape.STAR -> trSync(isArabic, "نجمة", "Star")
+    com.videomix.android.domain.LayerMaskShape.DIAMOND -> trSync(isArabic, "معين", "Diamond")
+    com.videomix.android.domain.LayerMaskShape.TRIANGLE -> trSync(isArabic, "مثلث", "Triangle")
+}
+
 fun EditorEffect.localizedLabel(isArabic: Boolean): String = when (this) {
     EditorEffect.GLITCH -> trSync(isArabic, "تشويش", "Glitch")
     EditorEffect.VHS -> "VHS"

@@ -599,10 +599,10 @@ class CoreEngineLogicTest {
 
     @Test
     fun blendModes_glIdsExportSupportAndJsonBackwardCompatibility() {
-        val expectedIds = listOf(0, 1, 2, 3, 4, 5, 6)
+        val expectedIds = (0..12).toList()
         assertEquals(expectedIds, LayerBlendMode.entries.map { it.glModeId })
         assertTrue(LayerBlendMode.entries.all { it.isExportSupported })
-        assertEquals(7, LayerBlendMode.entries.size)
+        assertEquals(13, LayerBlendMode.entries.size)
 
         val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
         val clip = EditorClip(

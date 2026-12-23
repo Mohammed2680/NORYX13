@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -30,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -63,6 +65,7 @@ import com.videomix.android.domain.DrawingShape
 import com.videomix.android.domain.EditorEffect
 import com.videomix.android.domain.EditorLayer
 import com.videomix.android.domain.LayerBlendMode
+import com.videomix.android.domain.LayerCropSettings
 import com.videomix.android.domain.LayerDrawingStroke
 import com.videomix.android.domain.LayerStrokePoint
 import com.videomix.android.domain.LayerType
@@ -78,6 +81,25 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+private fun Modifier.applyLayerCrop(crop: LayerCropSettings): Modifier {
+    if (!crop.isActive) return this
+    val shape = GenericShape { size, _ ->
+        val b = crop.safeBounds()
+        val rect = Rect(
+            left = b[0] * size.width,
+            top = b[1] * size.height,
+            right = b[2] * size.width,
+            bottom = b[3] * size.height
+        )
+        if (crop.maskEnabled) {
+            addPath(buildComposeMaskPath(crop.maskShape, rect))
+        } else {
+            addRect(rect)
+        }
+    }
+    return this.clip(shape)
+}
 
 @Composable
 fun EditorPreviewLayersOverlay(
@@ -288,6 +310,7 @@ fun EditorPreviewLayersOverlay(
                                 contentDescription = layer.name,
                                 modifier = Modifier
                                     .size(with(density) { (min(containerW, containerH) * 0.36f).toDp() })
+                                    .applyLayerCrop(layer.crop)
                                     .then(
                                         if (layer.style.borderEnabled) {
                                             Modifier.border(
@@ -350,6 +373,7 @@ fun EditorPreviewLayersOverlay(
                                     contentDescription = layer.name,
                                     modifier = Modifier
                                         .size(with(density) { (min(containerW, containerH) * 0.42f).toDp() })
+                                        .applyLayerCrop(layer.crop)
                                         .then(
                                             if (layer.style.borderEnabled) {
                                                 Modifier.border(
@@ -400,7 +424,9 @@ fun EditorPreviewLayersOverlay(
                                 Image(
                                     bitmap = stickerBmp!!.asImageBitmap(),
                                     contentDescription = layer.name,
-                                    modifier = Modifier.size(with(density) { (min(containerW, containerH) * 0.30f).toDp() })
+                                    modifier = Modifier
+                                        .size(with(density) { (min(containerW, containerH) * 0.30f).toDp() })
+                                        .applyLayerCrop(layer.crop)
                                 )
                             }
                         } else {

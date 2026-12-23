@@ -63,7 +63,7 @@ import com.videomix.android.ui.l10n.localizedLabel
 import com.videomix.android.ui.l10n.tr
 import java.util.Locale
 
-private enum class LayerContextTab { PROPERTIES, TRANSFORM, KEYFRAMES, EFFECTS, ANIMATION, CHROMA }
+private enum class LayerContextTab { PROPERTIES, TRANSFORM, CROP, KEYFRAMES, EFFECTS, ANIMATION, CHROMA }
 
 private val ContextStickerKeys = listOf("star", "heart", "sparkle", "bolt", "crown", "flame", "arrow", "badge")
 
@@ -355,6 +355,17 @@ fun EditorLayerContextPanel(
                         onClick = { tab = LayerContextTab.TRANSFORM }
                     )
                 }
+                if (layer.type == LayerType.VIDEO || layer.type == LayerType.IMAGE || layer.type == LayerType.STICKER) {
+                    item {
+                        VmChip(
+                            label = tr("قص وقناع", "Crop & Mask"),
+                            selected = tab == LayerContextTab.CROP,
+                            icon = VmIcons.Crop,
+                            onClick = { tab = LayerContextTab.CROP },
+                            modifier = Modifier.testTag("layer_tab_crop")
+                        )
+                    }
+                }
                 item {
                     VmChip(
                         label = tr("الإطارات المفتاحية", "Keyframes"),
@@ -393,6 +404,11 @@ fun EditorLayerContextPanel(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
 
             when (tab) {
+                LayerContextTab.CROP -> LayerCropControls(
+                    layer = layer,
+                    onUpdateLayer = onUpdateLayer
+                )
+
                 LayerContextTab.EFFECTS -> LayerEffectsControls(
                     layer = layer,
                     onUpdate = onUpdateLayer

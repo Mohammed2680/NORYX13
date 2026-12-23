@@ -49,6 +49,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -63,12 +65,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.videomix.android.data.AudioWaveformExtractor
 import com.videomix.android.data.MediaEngine
 import com.videomix.android.data.OverlayRenderer
 import com.videomix.android.domain.AudioTrackItem
 import com.videomix.android.domain.EditorClip
 import com.videomix.android.domain.EditorDraft
+import com.videomix.android.domain.EditorLayer
 import com.videomix.android.domain.EditorSelectionMode
 import com.videomix.android.domain.LayerType
 import com.videomix.android.domain.SpeedRampPreset
@@ -89,6 +93,68 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
+
+internal fun snapMsToPlayhead(
+    candidateMs: Long,
+    playheadMs: Long,
+    thresholdMs: Long = 120L
+): Pair<Long, Boolean> {
+    return if (abs(candidateMs - playheadMs) <= thresholdMs) {
+        playheadMs to true
+    } else {
+        candidateMs to false
+    }
+}
+
+internal fun trimClipLeftOfPlayhead(
+    clip: EditorClip,
+    playheadMs: Long,
+    minDurationMs: Long = 350L
+): EditorClip? {
+    if (clip.isStillImage) return null
+    val start = clip.safeTrimStartMs
+    val end = clip.safeTrimEndMs
+    if (playheadMs <= start + 50L || playheadMs >= end - minDurationMs) return null
+    return clip.copy(trimStartMs = playheadMs)
+}
+
+internal fun trimClipRightOfPlayhead(
+    clip: EditorClip,
+    playheadMs: Long,
+    minDurationMs: Long = 350L
+): EditorClip? {
+    if (clip.isStillImage) return null
+    val start = clip.safeTrimStartMs
+    val end = clip.safeTrimEndMs
+    if (playheadMs >= end - 50L || playheadMs <= start + minDurationMs) return null
+    return clip.copy(trimEndMs = playheadMs)
+}
+
+internal fun trimLayerLeftOfPlayhead(
+    layer: EditorLayer,
+    playheadMs: Long,
+    totalDurationMs: Long,
+    minDurationMs: Long = 350L
+): EditorLayer? {
+    val safeTotal = totalDurationMs.coerceAtLeast(minDurationMs)
+    val start = layer.startMs.coerceIn(0L, safeTotal)
+    val end = layer.endMs.coerceIn(start + 1L, safeTotal)
+    if (playheadMs <= start + 40L || playheadMs >= end - minDurationMs) return null
+    return layer.copy(startMs = playheadMs)
+}
+
+internal fun trimLayerRightOfPlayhead(
+    layer: EditorLayer,
+    playheadMs: Long,
+    totalDurationMs: Long,
+    minDurationMs: Long = 350L
+): EditorLayer? {
+    val safeTotal = totalDurationMs.coerceAtLeast(minDurationMs)
+    val start = layer.startMs.coerceIn(0L, safeTotal)
+    val end = layer.endMs.coerceIn(start + 1L, safeTotal)
+    if (playheadMs >= end - 40L || playheadMs <= start + minDurationMs) return null
+    return layer.copy(endMs = playheadMs)
+}
 
 @Composable
 fun EditorTimeline(
@@ -176,6 +242,7 @@ fun EditorTimeline(
 
     val playheadAccent = Color(0xFFEF4444)
     val selectedClipYellow = Color(0xFFFACC15)
+    var snapGuideActive by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -432,8 +499,12 @@ fun EditorTimeline(
                                         selected = isMainClipSelected && index == draft.selectedClipIndex,
                                         kineMasterMode = kineMasterMode,
                                         selectedAccent = selectedClipYellow,
+                                        pixelsPerSecPx = pixelsPerSecPx,
+                                        playheadSourceMs = playheadMs,
                                         mediaEngine = mediaEngine,
-                                        onClick = { onSelectClip(index) }
+                                        onClick = { onSelectClip(index) },
+                                        onTrimChanged = onTrimChanged,
+                                        onSnapGuideChanged = { snapGuideActive = it }
                                     )
                                 if (index < draft.clips.lastIndex) {
                                     val boundarySettings = draft.transitionForBoundary(index)
@@ -576,10 +647,12 @@ fun EditorTimeline(
                                 LayerType.DRAWING -> VmIcons.Brush
                                 LayerType.EFFECT -> VmIcons.MagicFx
                             }
+                            val layerTrackHeight = if (isSelected) 36.dp else 30.dp
+                            val layerHandleWidth = 14.dp
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(28.dp)
+                                    .height(layerTrackHeight)
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(accent.copy(alpha = 0.08f))
                             ) {
@@ -587,49 +660,69 @@ fun EditorTimeline(
                                 val latestLayerEnd by rememberUpdatedState(lEnd)
                                 val latestTotalMs by rememberUpdatedState(totalMs)
                                 val latestPxPerSec by rememberUpdatedState(pixelsPerSecPx)
+                                val latestPlayheadMs by rememberUpdatedState(globalPlayheadMs)
                                 val latestOnSelectLayer by rememberUpdatedState(onSelectLayer)
                                 val latestOnMoveLayerWindow by rememberUpdatedState(onMoveLayerWindow)
-                                Row(
-                                    modifier = Modifier
-                                        .offset(x = startDp)
-                                        .width(wDp)
-                                        .fillMaxHeight()
-                                        .padding(vertical = 2.dp)
-                                        .clip(RoundedCornerShape(5.dp))
-                                        .background(accent.copy(alpha = if (layer.visible) (if (isSelected) 0.96f else 0.6f) else 0.22f))
-                                        .border(
-                                            width = if (isSelected) 2.dp else 0.dp,
-                                            color = if (isSelected) Color.White else Color.Transparent,
-                                            shape = RoundedCornerShape(5.dp)
-                                        )
-                                        .clickable {
-                                            onSelectLayer(layer.id)
-                                        }
-                                        .then(
-                                            if (!layer.locked) {
-                                                Modifier.pointerInput(layer.id) {
-                                                    var accumStartMs = 0f
-                                                    var durMs = 500L
-                                                    detectHorizontalDragGestures(
-                                                        onDragStart = {
-                                                            accumStartMs = latestLayerStart.toFloat()
-                                                            durMs = (latestLayerEnd - latestLayerStart).coerceAtLeast(350L)
-                                                            latestOnSelectLayer(layer.id)
-                                                        }
-                                                    ) { change, dragAmount ->
-                                                        change.consume()
-                                                        val pps = latestPxPerSec.coerceAtLeast(1f)
-                                                        val maxStart = (latestTotalMs - durMs).coerceAtLeast(0L).toFloat()
-                                                        accumStartMs = (accumStartMs + (dragAmount / pps) * 1000f)
-                                                            .coerceIn(0f, maxStart)
-                                                        val s = accumStartMs.roundToLong()
-                                                        latestOnMoveLayerWindow(layer.id, s, (s + durMs).coerceAtMost(latestTotalMs))
+                                val latestOnSnapChanged by rememberUpdatedState<(Boolean) -> Unit> { snapGuideActive = it }
+
+                                val frameColor = if (isSelected) selectedClipYellow else Color.Transparent
+                                val barModifier = Modifier
+                                    .offset(x = startDp)
+                                    .width(wDp)
+                                    .fillMaxHeight()
+                                    .padding(vertical = if (isSelected) 1.dp else 2.dp)
+                                    .clip(RoundedCornerShape(if (isSelected) 6.dp else 5.dp))
+                                    .background(accent.copy(alpha = if (layer.visible) (if (isSelected) 0.98f else 0.62f) else 0.22f))
+                                    .border(
+                                        width = if (isSelected) 2.5.dp else 0.dp,
+                                        color = frameColor,
+                                        shape = RoundedCornerShape(if (isSelected) 6.dp else 5.dp)
+                                    )
+                                    .clickable {
+                                        onSelectLayer(layer.id)
+                                    }
+                                    .then(
+                                        if (!layer.locked) {
+                                            Modifier.pointerInput(layer.id) {
+                                                var accumStartMs = 0f
+                                                var durMs = 500L
+                                                detectHorizontalDragGestures(
+                                                    onDragStart = {
+                                                        accumStartMs = latestLayerStart.toFloat()
+                                                        durMs = (latestLayerEnd - latestLayerStart).coerceAtLeast(350L)
+                                                        latestOnSelectLayer(layer.id)
+                                                        latestOnSnapChanged(false)
+                                                    },
+                                                    onDragEnd = { latestOnSnapChanged(false) },
+                                                    onDragCancel = { latestOnSnapChanged(false) }
+                                                ) { change, dragAmount ->
+                                                    change.consume()
+                                                    val pps = latestPxPerSec.coerceAtLeast(1f)
+                                                    val maxStart = (latestTotalMs - durMs).coerceAtLeast(0L).toFloat()
+                                                    accumStartMs = (accumStartMs + (dragAmount / pps) * 1000f)
+                                                        .coerceIn(0f, maxStart)
+                                                    val rawStart = accumStartMs.roundToLong()
+                                                    val (snapStart, startSnapped) = snapMsToPlayhead(rawStart, latestPlayheadMs)
+                                                    val (snapEnd, endSnapped) = snapMsToPlayhead(rawStart + durMs, latestPlayheadMs)
+                                                    val finalStart = when {
+                                                        startSnapped -> snapStart.coerceIn(0L, maxStart.roundToLong())
+                                                        endSnapped -> (snapEnd - durMs).coerceIn(0L, maxStart.roundToLong())
+                                                        else -> rawStart
                                                     }
+                                                    latestOnSnapChanged(startSnapped || endSnapped)
+                                                    latestOnMoveLayerWindow(layer.id, finalStart, (finalStart + durMs).coerceAtMost(latestTotalMs))
                                                 }
-                                            } else Modifier
-                                        )
-                                        .padding(horizontal = 6.dp)
-                                        .testTag("timeline_layer_${layer.id}"),
+                                            }
+                                        } else Modifier
+                                    )
+                                    .testTag("timeline_layer_${layer.id}")
+
+                                Row(
+                                    modifier = barModifier
+                                        .padding(
+                                            start = if (isSelected) layerHandleWidth + 10.dp else 6.dp,
+                                            end = if (isSelected) layerHandleWidth + 6.dp else 6.dp
+                                        ),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
@@ -674,6 +767,124 @@ fun EditorTimeline(
                                     }
                                     if (!layer.visible) {
                                         Icon(VmIcons.Hidden, contentDescription = null, tint = Color.White, modifier = Modifier.size(10.dp))
+                                    }
+                                }
+
+                                // Selected Layer: Yellow grip trim handles (left & right) + white start chevron
+                                if (isSelected) {
+                                    Row(
+                                        modifier = Modifier
+                                            .offset(x = startDp)
+                                            .fillMaxHeight()
+                                            .padding(vertical = 1.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(layerHandleWidth)
+                                                .fillMaxHeight()
+                                                .clip(RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp))
+                                                .background(selectedClipYellow),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(3.dp)
+                                                    .height(16.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFF26262A))
+                                            )
+                                        }
+                                        Canvas(modifier = Modifier.size(width = 8.dp, height = 14.dp).padding(start = 1.dp)) {
+                                            val p = Path().apply {
+                                                moveTo(0f, 0f)
+                                                lineTo(size.width, size.height / 2f)
+                                                lineTo(0f, size.height)
+                                                close()
+                                            }
+                                            drawPath(p, color = Color.White)
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .offset(x = startDp + wDp - layerHandleWidth)
+                                            .width(layerHandleWidth)
+                                            .fillMaxHeight()
+                                            .padding(vertical = 1.dp)
+                                            .clip(RoundedCornerShape(topEnd = 6.dp, bottomEnd = 6.dp))
+                                            .background(selectedClipYellow),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(3.dp)
+                                                .height(16.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF26262A))
+                                        )
+                                    }
+
+                                    if (!layer.locked) {
+                                        Box(
+                                            modifier = Modifier
+                                                .offset(x = startDp - 16.dp)
+                                                .width(40.dp)
+                                                .fillMaxHeight()
+                                                .zIndex(3f)
+                                                .pointerInput(layer.id, "left_trim") {
+                                                    var accumStartMs = 0f
+                                                    detectHorizontalDragGestures(
+                                                        onDragStart = {
+                                                            accumStartMs = latestLayerStart.toFloat()
+                                                            latestOnSelectLayer(layer.id)
+                                                            latestOnSnapChanged(false)
+                                                        },
+                                                        onDragEnd = { latestOnSnapChanged(false) },
+                                                        onDragCancel = { latestOnSnapChanged(false) }
+                                                    ) { change, dragAmount ->
+                                                        change.consume()
+                                                        val pps = latestPxPerSec.coerceAtLeast(1f)
+                                                        val maxStart = (latestLayerEnd - 350L).coerceAtLeast(0L).toFloat()
+                                                        accumStartMs = (accumStartMs + (dragAmount / pps) * 1000f)
+                                                            .coerceIn(0f, maxStart)
+                                                        val (snapped, didSnap) = snapMsToPlayhead(accumStartMs.roundToLong(), latestPlayheadMs)
+                                                        val finalStart = snapped.coerceIn(0L, maxStart.roundToLong())
+                                                        latestOnSnapChanged(didSnap)
+                                                        latestOnMoveLayerWindow(layer.id, finalStart, latestLayerEnd)
+                                                    }
+                                                }
+                                                .testTag("timeline_layer_trim_left_${layer.id}")
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .offset(x = startDp + wDp - 24.dp)
+                                                .width(40.dp)
+                                                .fillMaxHeight()
+                                                .zIndex(3f)
+                                                .pointerInput(layer.id, "right_trim") {
+                                                    var accumEndMs = 0f
+                                                    detectHorizontalDragGestures(
+                                                        onDragStart = {
+                                                            accumEndMs = latestLayerEnd.toFloat()
+                                                            latestOnSelectLayer(layer.id)
+                                                            latestOnSnapChanged(false)
+                                                        },
+                                                        onDragEnd = { latestOnSnapChanged(false) },
+                                                        onDragCancel = { latestOnSnapChanged(false) }
+                                                    ) { change, dragAmount ->
+                                                        change.consume()
+                                                        val pps = latestPxPerSec.coerceAtLeast(1f)
+                                                        val minEnd = (latestLayerStart + 350L).coerceAtMost(latestTotalMs).toFloat()
+                                                        accumEndMs = (accumEndMs + (dragAmount / pps) * 1000f)
+                                                            .coerceIn(minEnd, latestTotalMs.toFloat())
+                                                        val (snapped, didSnap) = snapMsToPlayhead(accumEndMs.roundToLong(), latestPlayheadMs)
+                                                        val finalEnd = snapped.coerceIn(minEnd.roundToLong(), latestTotalMs)
+                                                        latestOnSnapChanged(didSnap)
+                                                        latestOnMoveLayerWindow(layer.id, latestLayerStart, finalEnd)
+                                                    }
+                                                }
+                                                .testTag("timeline_layer_trim_right_${layer.id}")
+                                        )
                                     }
                                 }
                             }
@@ -721,23 +932,55 @@ fun EditorTimeline(
                             }
                             Box(
                                 modifier = Modifier
-                                    .width(2.dp)
-                                    .weight(1f)
-                                    .background(playheadAccent)
-                            )
+                                    .width(if (snapGuideActive) 3.dp else 2.dp)
+                                    .weight(1f),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(2.dp)
+                                        .fillMaxHeight()
+                                        .background(playheadAccent)
+                                )
+                                if (snapGuideActive) {
+                                    Canvas(modifier = Modifier.fillMaxSize()) {
+                                        drawLine(
+                                            color = selectedClipYellow,
+                                            start = Offset(size.width / 2f, 0f),
+                                            end = Offset(size.width / 2f, size.height),
+                                            strokeWidth = 2.6.dp.toPx(),
+                                            cap = StrokeCap.Round,
+                                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
+                                        )
+                                    }
+                                }
+                            }
                         } else {
                             Box(
                                 modifier = Modifier
                                     .size(width = 10.dp, height = 6.dp)
                                     .clip(RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp))
-                                    .background(MaterialTheme.colorScheme.primary)
+                                    .background(if (snapGuideActive) selectedClipYellow else MaterialTheme.colorScheme.primary)
                             )
                             Box(
                                 modifier = Modifier
                                     .width(2.5.dp)
                                     .weight(1f)
                                     .background(Color.White)
-                            )
+                            ) {
+                                if (snapGuideActive) {
+                                    Canvas(modifier = Modifier.fillMaxSize()) {
+                                        drawLine(
+                                            color = selectedClipYellow,
+                                            start = Offset(size.width / 2f, 0f),
+                                            end = Offset(size.width / 2f, size.height),
+                                            strokeWidth = 2.6.dp.toPx(),
+                                            cap = StrokeCap.Round,
+                                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1039,8 +1282,12 @@ private fun TimelineClipTile(
     selected: Boolean,
     kineMasterMode: Boolean = false,
     selectedAccent: Color = Color(0xFFFACC15),
+    pixelsPerSecPx: Float = 52f,
+    playheadSourceMs: Long = 0L,
     mediaEngine: MediaEngine,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onTrimChanged: (startMs: Long, endMs: Long) -> Unit = { _, _ -> },
+    onSnapGuideChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val frameCount = if (kineMasterMode) (width.value / 56f).toInt().coerceIn(1, 6) else 1
@@ -1133,22 +1380,132 @@ private fun TimelineClipTile(
             }
         }
 
-        // Yellow trim handle ticks on selected clip edges in KineMaster mode
+        // Yellow grip trim handles + white start chevron + real drag-to-trim on selected clip edges
         if (kineMasterMode && selected) {
-            Box(
+            val latestClipTrim by rememberUpdatedState(clip)
+            val latestPxPerSecClip by rememberUpdatedState(pixelsPerSecPx)
+            val latestPlayheadClip by rememberUpdatedState(playheadSourceMs)
+            val latestOnTrimClip by rememberUpdatedState(onTrimChanged)
+            val latestOnSnapClip by rememberUpdatedState(onSnapGuideChanged)
+            val clipHandleW = 14.dp
+            val minGapMs = if (clip.safeDurationMs <= 500L) clip.safeDurationMs / 2L else 350L
+
+            Row(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
-                    .width(4.dp)
-                    .fillMaxHeight()
-                    .background(selectedAccent)
-            )
+                    .fillMaxHeight(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(clipHandleW)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp))
+                        .background(selectedAccent),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(22.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF26262A))
+                    )
+                }
+                Canvas(modifier = Modifier.size(width = 8.dp, height = 14.dp).padding(start = 1.dp)) {
+                    val p = Path().apply {
+                        moveTo(0f, 0f)
+                        lineTo(size.width, size.height / 2f)
+                        lineTo(0f, size.height)
+                        close()
+                    }
+                    drawPath(p, color = Color.White)
+                }
+            }
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .width(4.dp)
+                    .width(clipHandleW)
                     .fillMaxHeight()
-                    .background(selectedAccent)
-            )
+                    .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp))
+                    .background(selectedAccent),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(22.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF26262A))
+                )
+            }
+
+            if (!clip.isStillImage) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .width(28.dp)
+                        .fillMaxHeight()
+                        .zIndex(3f)
+                        .pointerInput(clip.id, "clip_left_trim") {
+                            var accumStartMs = 0f
+                            detectHorizontalDragGestures(
+                                onDragStart = {
+                                    accumStartMs = latestClipTrim.safeTrimStartMs.toFloat()
+                                    latestOnSnapClip(false)
+                                },
+                                onDragEnd = { latestOnSnapClip(false) },
+                                onDragCancel = { latestOnSnapClip(false) }
+                            ) { change, dragAmount ->
+                                change.consume()
+                                val pps = latestPxPerSecClip.coerceAtLeast(1f)
+                                val speed = latestClipTrim.safeSpeed.toFloat().coerceAtLeast(0.1f)
+                                val maxStart = (latestClipTrim.safeTrimEndMs - minGapMs).coerceAtLeast(0L).toFloat()
+                                accumStartMs = (accumStartMs + (dragAmount / pps) * 1000f * speed)
+                                    .coerceIn(0f, maxStart)
+                                val (snapped, didSnap) = snapMsToPlayhead(accumStartMs.roundToLong(), latestPlayheadClip)
+                                latestOnSnapClip(didSnap)
+                                latestOnTrimClip(
+                                    snapped.coerceIn(0L, maxStart.roundToLong()),
+                                    latestClipTrim.safeTrimEndMs
+                                )
+                            }
+                        }
+                        .testTag("timeline_clip_trim_left_$index")
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .width(28.dp)
+                        .fillMaxHeight()
+                        .zIndex(3f)
+                        .pointerInput(clip.id, "clip_right_trim") {
+                            var accumEndMs = 0f
+                            detectHorizontalDragGestures(
+                                onDragStart = {
+                                    accumEndMs = latestClipTrim.safeTrimEndMs.toFloat()
+                                    latestOnSnapClip(false)
+                                },
+                                onDragEnd = { latestOnSnapClip(false) },
+                                onDragCancel = { latestOnSnapClip(false) }
+                            ) { change, dragAmount ->
+                                change.consume()
+                                val pps = latestPxPerSecClip.coerceAtLeast(1f)
+                                val speed = latestClipTrim.safeSpeed.toFloat().coerceAtLeast(0.1f)
+                                val minEnd = (latestClipTrim.safeTrimStartMs + minGapMs).coerceAtMost(latestClipTrim.safeDurationMs).toFloat()
+                                accumEndMs = (accumEndMs + (dragAmount / pps) * 1000f * speed)
+                                    .coerceIn(minEnd, latestClipTrim.safeDurationMs.toFloat())
+                                val (snapped, didSnap) = snapMsToPlayhead(accumEndMs.roundToLong(), latestPlayheadClip)
+                                latestOnSnapClip(didSnap)
+                                latestOnTrimClip(
+                                    latestClipTrim.safeTrimStartMs,
+                                    snapped.coerceIn(minEnd.roundToLong(), latestClipTrim.safeDurationMs)
+                                )
+                            }
+                        }
+                        .testTag("timeline_clip_trim_right_$index")
+                )
+            }
         }
 
         if (kineMasterMode) {

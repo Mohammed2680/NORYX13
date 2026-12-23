@@ -1057,6 +1057,19 @@ fun EditorPreviewCard(
                     }
                 }
 
+                // Live transition playback & scrub overlay across clip boundaries
+                if (!enginePreviewActive) {
+                    val activeTransition = remember(draft.clips, draft.transition, draft.transitionSeconds, draft.defaultTransitionDurationSec, draft.transitionOverrides, currentTimelineMs) {
+                        com.videomix.android.ui.screens.editor.resolveActiveTransition(draft, currentTimelineMs)
+                    }
+                    if (activeTransition != null) {
+                        com.videomix.android.ui.screens.editor.TimelineTransitionOverlay(
+                            sample = activeTransition,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+
                 // Live timed caption preview
                 if (!enginePreviewActive && activeCaption != null) {
                     Box(

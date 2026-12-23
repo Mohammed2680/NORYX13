@@ -1,29 +1,18 @@
 package com.videomix.android.ui.screens
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,47 +27,26 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
-import com.videomix.android.domain.EditorTransition
+import androidx.compose.ui.unit.sp
+import com.videomix.android.data.OpenSourceTransitionsLibrary
+import com.videomix.android.data.TransitionLibraryCategory
 import com.videomix.android.domain.EditorTransitionSettings
 import com.videomix.android.ui.designsystem.VmBottomSheet
 import com.videomix.android.ui.designsystem.VmButton
 import com.videomix.android.ui.designsystem.VmButtonVariant
 import com.videomix.android.ui.designsystem.VmChip
 import com.videomix.android.ui.designsystem.VmIcons
-import com.videomix.android.ui.designsystem.VmRadius
-import com.videomix.android.ui.designsystem.VmSizes
 import com.videomix.android.ui.designsystem.VmSpacing
 import com.videomix.android.ui.designsystem.VmValueSlider
 import com.videomix.android.ui.l10n.LocalIsArabic
 import com.videomix.android.ui.l10n.localizedLabel
 import com.videomix.android.ui.l10n.tr
-import com.videomix.android.ui.theme.VideoMixTheme
+import com.videomix.android.ui.screens.editor.TransitionPreviewCard
 import java.util.Locale
 import kotlin.math.abs
 
 enum class TransitionApplyScope { THIS_BOUNDARY, ALL_BOUNDARIES }
-
-private enum class TransitionCategory(val ar: String, val en: String) {
-    FADE("تلاشي", "Fade"),
-    MOVEMENT("حركة", "Movement"),
-    GEOMETRIC("هندسي", "Geometric"),
-    SPECIAL("خاص", "Special"),
-    CREATIVE("إبداعي", "Creative")
-}
-
-private fun categoryOf(t: EditorTransition?): TransitionCategory = when (t) {
-    EditorTransition.FADE, EditorTransition.DISSOLVE, null -> TransitionCategory.FADE
-    EditorTransition.SLIDE, EditorTransition.PUSH -> TransitionCategory.MOVEMENT
-    EditorTransition.WIPE -> TransitionCategory.GEOMETRIC
-    EditorTransition.BLUR, EditorTransition.FLASH -> TransitionCategory.SPECIAL
-    EditorTransition.ZOOM, EditorTransition.SPIN -> TransitionCategory.CREATIVE
-}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -93,21 +61,25 @@ fun TransitionPickerSheet(
     var selected by remember {
         mutableStateOf(if (initialSettings.isEnabled) initialSettings.transition else null)
     }
-    var category by remember { mutableStateOf(categoryOf(selected)) }
+    var category by remember {
+        mutableStateOf(TransitionLibraryCategory.ALL)
+    }
     var duration by remember {
         mutableDoubleStateOf(
-            if (initialSettings.isEnabled) initialSettings.durationSeconds.coerceIn(0.1, 2.0) else 0.6
+            if (initialSettings.isEnabled) initialSettings.durationSeconds.coerceIn(0.1, 2.0) else 0.7
         )
     }
     var scope by remember { mutableStateOf(TransitionApplyScope.THIS_BOUNDARY) }
 
     val categoryItems = remember(category) {
-        EditorTransition.entries.filter { categoryOf(it) == category }
+        OpenSourceTransitionsLibrary.filter(category)
     }
 
     VmBottomSheet(onDismiss = onDismiss) {
         Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 560.dp),
             verticalArrangement = Arrangement.spacedBy(VmSpacing.sm)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -129,37 +101,71 @@ fun TransitionPickerSheet(
             )
 
             LazyRow(horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)) {
-                items(TransitionCategory.entries) { cat ->
+                items(TransitionLibraryCategory.entries, key = { it.name }) { cat ->
                     VmChip(
-                        label = if (isArabic) cat.ar else cat.en,
+                        label = if (isArabic) cat.titleAr else cat.titleEn,
                         selected = cat == category,
                         onClick = { category = cat }
                     )
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(VmSpacing.sm)
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
             ) {
-                categoryItems.forEach { t ->
-                    TransitionPreviewTile(
-                        transition = t,
-                        label = t.localizedLabel(isArabic),
-                        selected = t == selected,
-                        onClick = { selected = t },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                if (categoryItems.size == 1) {
-                    Spacer(modifier = Modifier.weight(1f))
+                categoryItems.chunked(2).forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                    ) {
+                        rowItems.forEach { spec ->
+                            TransitionPreviewCard(
+                                transition = spec.transition,
+                                label = if (isArabic) spec.titleAr else spec.titleEn,
+                                subtitle = spec.glslName,
+                                selected = spec.transition == selected,
+                                onClick = {
+                                    selected = spec.transition
+                                    duration = spec.defaultDurationSec.toDouble()
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (rowItems.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
                 }
             }
 
-            Text(tr("تطبيق على", "Apply to"), style = MaterialTheme.typography.titleSmall)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
                 verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+            ) {
+                OpenSourceTransitionsLibrary.durationPresets.forEach { presetSec ->
+                    VmChip(
+                        label = String.format(Locale.US, "%.1fs", presetSec),
+                        selected = abs(duration - presetSec) < 0.08,
+                        onClick = { duration = presetSec.toDouble() }
+                    )
+                }
+            }
+
+            VmValueSlider(
+                label = tr("مدة الانتقال", "Transition duration"),
+                value = duration.toFloat(),
+                valueRange = 0.1f..2.0f,
+                valueText = String.format(Locale.US, "%.1fs", duration),
+                enabled = selected != null,
+                onValueChange = { duration = it.toDouble() }
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
             ) {
                 VmChip(
                     label = tr("هذه الوصلة", "This boundary"),
@@ -173,13 +179,11 @@ fun TransitionPickerSheet(
                 )
             }
 
-            VmValueSlider(
-                label = tr("مدة الانتقال", "Transition duration"),
-                value = duration.toFloat(),
-                valueRange = 0.1f..2.0f,
-                valueText = String.format(Locale.US, "%.1fs", duration),
-                enabled = selected != null,
-                onValueChange = { duration = it.toDouble() }
+            Text(
+                text = OpenSourceTransitionsLibrary.SOURCE_ATTRIBUTION,
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 9.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -210,112 +214,6 @@ fun TransitionPickerSheet(
                             scope
                         )
                     }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TransitionPreviewTile(
-    transition: EditorTransition,
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val vmColors = VideoMixTheme.colors
-    val infinite = rememberInfiniteTransition(label = "tx")
-    val progress by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1200),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "tx_p"
-    )
-
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(VmRadius.sm))
-            .background(vmColors.surfaceSunken)
-            .border(
-                width = if (selected) 2.dp else 1.dp,
-                color = if (selected) MaterialTheme.colorScheme.primary else vmColors.cardBorderSubtle,
-                shape = RoundedCornerShape(VmRadius.sm)
-            )
-            .clickable(onClick = onClick)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(84.dp)
-                .clip(RoundedCornerShape(topStart = VmRadius.sm, topEnd = VmRadius.sm))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Brush.linearGradient(listOf(vmColors.heroStart, vmColors.heroAccentGlow)))
-                    .graphicsLayer {
-                        if (transition == EditorTransition.PUSH) translationX = -progress * size.width
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(VmIcons.Sun, contentDescription = null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(30.dp))
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Brush.linearGradient(listOf(vmColors.accentTeal, Color(0xFF28B5A5))))
-                    .graphicsLayer {
-                        when (transition) {
-                            EditorTransition.FADE, EditorTransition.DISSOLVE, EditorTransition.BLUR -> alpha = progress
-                            EditorTransition.SLIDE, EditorTransition.PUSH -> translationX = (1f - progress) * size.width
-                            EditorTransition.WIPE -> scaleX = progress.coerceAtLeast(0.01f)
-                            EditorTransition.ZOOM -> {
-                                alpha = progress
-                                val s = 1.25f - 0.25f * progress
-                                scaleX = s
-                                scaleY = s
-                            }
-                            EditorTransition.SPIN -> {
-                                alpha = progress
-                                rotationZ = (1f - progress) * 70f
-                            }
-                            EditorTransition.FLASH -> alpha = progress
-                        }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(VmIcons.Landscape, contentDescription = null, tint = Color.White.copy(alpha = 0.88f), modifier = Modifier.size(30.dp))
-            }
-            if (transition == EditorTransition.FLASH) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .alpha((1f - abs(progress - 0.5f) * 2f).coerceIn(0f, 0.6f))
-                        .background(Color.White)
-                )
-            }
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = VmSpacing.xs, vertical = VmSpacing.xs),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier.weight(1f)
-            )
-            if (selected) {
-                Icon(
-                    imageVector = VmIcons.Success,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(VmSizes.iconXs)
                 )
             }
         }

@@ -133,6 +133,57 @@ data class LayerEffectStyle(
 )
 
 @Serializable
+enum class LayerMaskShape {
+    RECTANGLE,
+    ROUNDED,
+    CIRCLE,
+    OVAL,
+    HEART,
+    STAR,
+    DIAMOND,
+    TRIANGLE
+}
+
+@Serializable
+data class LayerCropSettings(
+    val enabled: Boolean = false,
+    val left: Float = 0f,
+    val top: Float = 0f,
+    val right: Float = 0f,
+    val bottom: Float = 0f,
+    val maskEnabled: Boolean = false,
+    val maskShape: LayerMaskShape = LayerMaskShape.ROUNDED,
+    val feather: Float = 0f
+) {
+    /**
+     * Normalized (l, t, r, b) bounds in 0..1 guaranteeing at least 10% remaining width and height.
+     */
+    fun safeBounds(): FloatArray {
+        var l = left.coerceIn(0f, 0.45f)
+        var r = right.coerceIn(0f, 0.45f)
+        if (l + r > 0.90f) {
+            val scale = 0.90f / (l + r)
+            l *= scale
+            r *= scale
+        }
+        var t = top.coerceIn(0f, 0.45f)
+        var b = bottom.coerceIn(0f, 0.45f)
+        if (t + b > 0.90f) {
+            val scale = 0.90f / (t + b)
+            t *= scale
+            b *= scale
+        }
+        return floatArrayOf(l, t, 1f - r, 1f - b)
+    }
+
+    val hasActiveBounds: Boolean
+        get() = left > 0.005f || top > 0.005f || right > 0.005f || bottom > 0.005f
+
+    val isActive: Boolean
+        get() = enabled && (hasActiveBounds || maskEnabled)
+}
+
+@Serializable
 data class EditorLayer(
     val id: String = "lyr-${UUID.randomUUID().toString().take(8)}",
     val name: String,
@@ -189,7 +240,9 @@ data class EditorLayer(
     val strokes: List<LayerDrawingStroke> = emptyList(),
     // Blend Mode & Layer Keyframes (Update 2)
     val blendMode: LayerBlendMode = LayerBlendMode.NORMAL,
-    val keyframes: List<Keyframe> = emptyList()
+    val keyframes: List<Keyframe> = emptyList(),
+    // Independent per-layer Crop & Shape Mask
+    val crop: LayerCropSettings = LayerCropSettings()
 ) {
     /**
      * Maps global timeline timestamp into the video layer's source media timestamp,

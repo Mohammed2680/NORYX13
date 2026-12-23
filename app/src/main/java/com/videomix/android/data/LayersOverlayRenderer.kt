@@ -24,6 +24,8 @@ import com.videomix.android.domain.AnimatedStickerType
 import com.videomix.android.domain.BrushStyle
 import com.videomix.android.domain.EditorEffect
 import com.videomix.android.domain.EditorLayer
+import com.videomix.android.domain.LayerCropSettings
+import com.videomix.android.domain.LayerMaskShape
 import com.videomix.android.domain.LayerType
 import com.videomix.android.domain.TextAlignMode
 import com.videomix.android.domain.sampleLayerAnimation
@@ -415,7 +417,7 @@ object LayersOverlayRenderer {
                 )
             }
         }
-        canvas.drawBitmap(bmp, null, rect, imgPaint)
+        drawBitmapWithCropAndMask(canvas, bmp, rect, imgPaint, layer.crop)
 
         if (layer.style.borderEnabled) {
             val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -502,7 +504,7 @@ object LayersOverlayRenderer {
                 )
             }
         }
-        canvas.drawBitmap(bmp, null, rect, imgPaint)
+        drawBitmapWithCropAndMask(canvas, bmp, rect, imgPaint, layer.crop)
 
         if (layer.style.borderEnabled) {
             val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -594,7 +596,7 @@ object LayersOverlayRenderer {
                         )
                     }
                 }
-                canvas.drawBitmap(frameBmp, null, rect, paint)
+                drawBitmapWithCropAndMask(canvas, frameBmp, rect, paint, layer.crop)
                 if (layer.style.borderEnabled) {
                     val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         style = Paint.Style.STROKE
@@ -879,5 +881,111 @@ object LayersOverlayRenderer {
     private fun applyAlpha(color: Int, factor: Float): Int {
         val a = (Color.alpha(color) * factor.coerceIn(0f, 1f)).roundToInt().coerceIn(0, 255)
         return Color.argb(a, Color.red(color), Color.green(color), Color.blue(color))
+    }
+
+    private fun drawBitmapWithCropAndMask(
+        canvas: Canvas,
+        bmp: Bitmap,
+        rect: RectF,
+        imgPaint: Paint,
+        crop: LayerCropSettings
+    ) {
+        if (!crop.isActive) {
+            canvas.drawBitmap(bmp, null, rect, imgPaint)
+            return
+        }
+        val b = crop.safeBounds()
+        val cropRect = RectF(
+            rect.left + b[0] * rect.width(),
+            rect.top + b[1] * rect.height(),
+            rect.left + b[2] * rect.width(),
+            rect.top + b[3] * rect.height()
+        )
+        val maskPath = if (crop.maskEnabled) {
+            buildAndroidMaskPath(crop.maskShape, cropRect)
+        } else {
+            Path().apply { addRect(cropRect, Path.Direction.CW) }
+        }
+
+        val featherPx = if (crop.maskEnabled && crop.feather > 0.01f) {
+            (min(cropRect.width(), cropRect.height()) * 0.22f * crop.feather.coerceIn(0f, 1f)).coerceAtLeast(1f)
+        } else 0f
+
+        if (featherPx > 0.5f) {
+            val saved = canvas.saveLayer(rect, null)
+            canvas.drawBitmap(bmp, null, rect, imgPaint)
+            val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+                maskFilter = BlurMaskFilter(featherPx, BlurMaskFilter.Blur.NORMAL)
+            }
+            canvas.drawPath(maskPath, maskPaint)
+            canvas.restoreToCount(saved)
+        } else {
+            canvas.save()
+            canvas.clipPath(maskPath)
+            canvas.drawBitmap(bmp, null, rect, imgPaint)
+            canvas.restore()
+        }
+    }
+
+    internal fun buildAndroidMaskPath(shape: LayerMaskShape, bounds: RectF): Path {
+        val path = Path()
+        val w = bounds.width().coerceAtLeast(1f)
+        val h = bounds.height().coerceAtLeast(1f)
+        val cx = bounds.left + w / 2f
+        val cy = bounds.top + h / 2f
+        when (shape) {
+            LayerMaskShape.RECTANGLE -> path.addRect(bounds, Path.Direction.CW)
+            LayerMaskShape.ROUNDED -> {
+                val r = min(w, h) * 0.2f
+                path.addRoundRect(bounds, r, r, Path.Direction.CW)
+            }
+            LayerMaskShape.CIRCLE -> {
+                val radius = min(w, h) / 2f
+                path.addOval(RectF(cx - radius, cy - radius, cx + radius, cy + radius), Path.Direction.CW)
+            }
+            LayerMaskShape.OVAL -> path.addOval(bounds, Path.Direction.CW)
+            LayerMaskShape.DIAMOND -> {
+                path.moveTo(cx, bounds.top)
+                path.lineTo(bounds.right, cy)
+                path.lineTo(cx, bounds.bottom)
+                path.lineTo(bounds.left, cy)
+                path.close()
+            }
+            LayerMaskShape.TRIANGLE -> {
+                path.moveTo(cx, bounds.top)
+                path.lineTo(bounds.right, bounds.bottom)
+                path.lineTo(bounds.left, bounds.bottom)
+                path.close()
+            }
+            LayerMaskShape.HEART -> {
+                path.moveTo(cx, bounds.bottom - h * 0.08f)
+                path.cubicTo(
+                    bounds.left - w * 0.04f, bounds.top + h * 0.56f,
+                    bounds.left + w * 0.06f, bounds.top + h * 0.02f,
+                    cx, bounds.top + h * 0.30f
+                )
+                path.cubicTo(
+                    bounds.right - w * 0.06f, bounds.top + h * 0.02f,
+                    bounds.right + w * 0.04f, bounds.top + h * 0.56f,
+                    cx, bounds.bottom - h * 0.08f
+                )
+                path.close()
+            }
+            LayerMaskShape.STAR -> {
+                val outer = min(w, h) / 2f
+                val inner = outer * 0.44f
+                for (i in 0 until 10) {
+                    val angle = Math.toRadians((-90.0 + i * 36.0))
+                    val r = if (i % 2 == 0) outer else inner
+                    val px = cx + (cos(angle) * r).toFloat()
+                    val py = cy + (sin(angle) * r).toFloat()
+                    if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                }
+                path.close()
+            }
+        }
+        return path
     }
 }
