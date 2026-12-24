@@ -68,7 +68,7 @@ fun AdjustPanelContent(
     onApplyToAll: () -> Unit = {}
 ) {
     val color = draft.color
-    val accentCoral = VideoMixTheme.colors.accentRose
+    val accentCoral = MaterialTheme.colorScheme.primary
 
     Column(
         modifier = Modifier

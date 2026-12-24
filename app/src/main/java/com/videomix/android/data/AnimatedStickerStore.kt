@@ -80,9 +80,17 @@ object AnimatedStickerStore {
         return runCatching {
             val resolver = context.contentResolver
             val bytes = resolver.openInputStream(uri)?.use { stream ->
-                val raw = stream.readBytes()
-                require(raw.size <= MAX_STICKER_BYTES) { "Sticker file exceeds 18 MB limit." }
-                raw
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = stream.read(buf)
+                    if (n <= 0) break
+                    total += n
+                    require(total <= MAX_STICKER_BYTES) { "Sticker file exceeds 18 MB limit." }
+                    out.write(buf, 0, n)
+                }
+                out.toByteArray()
             } ?: error("Unable to open sticker file.")
 
             val isGif = AnimatedGifDecoder.isGifHeader(bytes)

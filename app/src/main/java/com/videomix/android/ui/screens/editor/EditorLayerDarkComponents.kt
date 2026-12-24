@@ -65,19 +65,24 @@ import kotlin.math.abs
 import kotlin.math.roundToLong
 
 /**
- * Unified dark obsidian palette matching the reference black layer inspector UI.
- * All text/icon pairs maintain strong WCAG contrast on #131418.
+ * Unified VideoMix Studio palette matching the app's Design System (Midnight-Slate + Indigo + Teal).
+ * Destructive actions use Rose; all text/icon pairs maintain strong WCAG contrast on #161925.
  */
 object DarkInspectorPalette {
-    val Bg = Color(0xFF131418)
-    val Surface = Color(0xFF1C1E24)
-    val SurfaceRaised = Color(0xFF252831)
-    val Divider = Color.White.copy(alpha = 0.11f)
-    val DividerSubtle = Color.White.copy(alpha = 0.07f)
-    val TextPrimary = Color(0xFFF5F6FA)
-    val TextSecondary = Color(0xFFA2A7B3)
-    val Accent = Color(0xFFEF4444)
-    val AccentSoft = Color(0xFFEF4444).copy(alpha = 0.16f)
+    val Bg = Color(0xFF161925)
+    val Surface = Color(0xFF1C1F2E)
+    val SurfaceRaised = Color(0xFF25293C)
+    val Divider = Color.White.copy(alpha = 0.14f)
+    val DividerSubtle = Color.White.copy(alpha = 0.08f)
+    val TextPrimary = Color(0xFFECEEF6)
+    val TextSecondary = Color(0xFFAEB4C8)
+    val Accent = Color(0xFFAFA9FF)
+    val AccentSolid = Color(0xFF4F46E5)
+    val AccentSoft = Color(0xFF312A8E).copy(alpha = 0.55f)
+    val Teal = Color(0xFF5EEAD4)
+    val TealSoft = Color(0xFF0E473F).copy(alpha = 0.65f)
+    val Danger = Color(0xFFFB7185)
+    val DangerSoft = Color(0xFF5E1929).copy(alpha = 0.68f)
 }
 
 /**
@@ -195,10 +200,10 @@ fun DarkInspectorShell(
                                 modifier = Modifier
                                     .size(34.dp)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(DarkInspectorPalette.AccentSoft)
+                                    .background(DarkInspectorPalette.DangerSoft)
                                     .border(
                                         width = 1.dp,
-                                        color = DarkInspectorPalette.Accent.copy(alpha = 0.55f),
+                                        color = DarkInspectorPalette.Danger.copy(alpha = 0.6f),
                                         shape = RoundedCornerShape(10.dp)
                                     ),
                                 contentAlignment = Alignment.Center
@@ -206,7 +211,7 @@ fun DarkInspectorShell(
                                 Icon(
                                     imageVector = VmIcons.Delete,
                                     contentDescription = tr("حذف الطبقة", "Delete layer"),
-                                    tint = DarkInspectorPalette.Accent,
+                                    tint = DarkInspectorPalette.Danger,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -330,12 +335,12 @@ fun DarkInspectorRow(
 ) {
     val labelColor = when {
         !enabled -> DarkInspectorPalette.TextSecondary.copy(alpha = 0.42f)
-        danger -> DarkInspectorPalette.Accent
+        danger -> DarkInspectorPalette.Danger
         else -> DarkInspectorPalette.TextPrimary
     }
     val iconColor = when {
         !enabled -> DarkInspectorPalette.TextSecondary.copy(alpha = 0.36f)
-        danger -> DarkInspectorPalette.Accent
+        danger -> DarkInspectorPalette.Danger
         active -> DarkInspectorPalette.Accent
         else -> DarkInspectorPalette.TextSecondary
     }
@@ -388,7 +393,7 @@ fun DarkInspectorRow(
                 onCheckedChange = onCheckedChange,
                 enabled = enabled,
                 colors = SwitchDefaults.colors(
-                    checkedTrackColor = DarkInspectorPalette.Accent,
+                    checkedTrackColor = DarkInspectorPalette.AccentSolid,
                     checkedThumbColor = Color.White,
                     uncheckedTrackColor = DarkInspectorPalette.SurfaceRaised,
                     uncheckedThumbColor = DarkInspectorPalette.TextSecondary

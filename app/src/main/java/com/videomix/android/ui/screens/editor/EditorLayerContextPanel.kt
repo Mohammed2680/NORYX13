@@ -1,5 +1,10 @@
 package com.videomix.android.ui.screens.editor
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -7,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -15,36 +21,49 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.videomix.android.data.ImportedFontRecord
+import com.videomix.android.domain.AnimationEasing
 import com.videomix.android.domain.BrushStyle
 import com.videomix.android.domain.DrawingShape
 import com.videomix.android.domain.EditorDraft
 import com.videomix.android.domain.EditorEffect
 import com.videomix.android.domain.EditorLayer
+import com.videomix.android.domain.EqPreset
+import com.videomix.android.domain.ExportCodec
 import com.videomix.android.domain.LayerBlendMode
 import com.videomix.android.domain.LayerInAnimation
 import com.videomix.android.domain.LayerOutAnimation
 import com.videomix.android.domain.LayerOverallAnimation
 import com.videomix.android.domain.LayerType
 import com.videomix.android.domain.NoiseReductionMode
+import com.videomix.android.domain.AudioEqSettings
+import com.videomix.android.domain.ClipAudioSettings
 import com.videomix.android.domain.formatDuration
+import com.videomix.android.ui.designsystem.VmButton
+import com.videomix.android.ui.designsystem.VmButtonVariant
 import com.videomix.android.ui.designsystem.VmIcons
+import com.videomix.android.ui.designsystem.VmSpacing
 import com.videomix.android.ui.l10n.LocalIsArabic
 import com.videomix.android.ui.l10n.localizedLabel
 import com.videomix.android.ui.l10n.tr
 import com.videomix.android.ui.screens.trimLayerLeftOfPlayhead
 import com.videomix.android.ui.screens.trimLayerRightOfPlayhead
+import com.videomix.android.ui.theme.VideoMixTheme
 import java.util.Locale
+import kotlin.math.abs
 
 private enum class LayerPanelPage {
-    MAIN,
+    TABS,
     PROPERTIES,
     TRIM_SPLIT,
     SLIP,
     IN_ANIM,
     EXPRESSION,
     OUT_ANIM,
+    CURVE,
+    CORNER_PIN,
     MIXER,
     SPEED,
     SPLIT_SCREEN,
@@ -52,6 +71,7 @@ private enum class LayerPanelPage {
     TRACKING,
     TRANSFORM,
     FILTER_STYLE,
+    ADJUST,
     ALPHA,
     BLEND,
     EFFECTS,
@@ -60,14 +80,20 @@ private enum class LayerPanelPage {
     EQ,
     REVERB,
     DENOISE,
+    VOICE_AI,
     VOICE_CHANGER,
+    AUDIO_SEPARATOR,
+    CODEC,
     INFO
 }
 
 /**
- * Unified dark obsidian scrollable inspector for LAYER(layerId) mode matching the reference black UI.
- * Routes LayerType.EFFECT directly to the harmonized dark EditorEffectLayerPanel.
- * Zero favorite stars, zero cluttered chip tabs, independent vertical scrolling.
+ * 100% original VideoMix 4-Tab Layer Inspector matching the unified app Design System.
+ * Replaces the legacy flat vertical list with:
+ * - Fixed Quick Action Bar (Done, Replace, Trim/Split, Slip, Delete)
+ * - Fixed Layer State Strip (Mute, Lock, Hide/Show, Up, Down)
+ * - 4 Segmented Tabs (Transform & Motion, Color & FX, Audio & AI, Manage & File)
+ * Routes LayerType.EFFECT directly to the harmonized 4-Tab EditorEffectLayerPanel.
  */
 @Composable
 fun EditorLayerContextPanel(
@@ -111,11 +137,14 @@ fun EditorLayerContextPanel(
     onRefreshPreview: () -> Unit,
     onSeekTimeline: (Long) -> Unit = {},
     onExtractAudioFromLayer: ((EditorLayer) -> Unit)? = null,
+    onSaveLayerFrame: (() -> Unit)? = null,
+    onOpenCaptions: (() -> Unit)? = null,
     activeDrawingShape: DrawingShape = DrawingShape.FREEHAND,
     onChangeDrawingShape: (DrawingShape) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isArabic = LocalIsArabic.current
+    val vmColors = VideoMixTheme.colors
 
     if (layer.type == LayerType.EFFECT) {
         EditorEffectLayerPanel(
@@ -123,18 +152,22 @@ fun EditorLayerContextPanel(
             layer = layer,
             currentTimelineMs = currentTimelineMs,
             onDone = onDone,
+            onDraftChange = onDraftChange,
             onUpdateLayer = onUpdateLayer,
             onSplitLayer = onSplitLayer,
             onSlipWindow = onSlipWindow,
             onDuplicateLayer = onDuplicateLayer,
             onDeleteLayer = onDeleteLayer,
+            onMoveLayerZOrder = onMoveLayerZOrder,
             onSeekTimeline = onSeekTimeline,
+            onSaveLayerFrame = onSaveLayerFrame,
             modifier = modifier
         )
         return
     }
 
-    var page by remember(layer.id) { mutableStateOf(LayerPanelPage.MAIN) }
+    var page by remember(layer.id) { mutableStateOf(LayerPanelPage.TABS) }
+    var activeTab by remember(layer.id) { mutableStateOf(EditorInspectorTab.TRANSFORM_MOTION) }
     val totalDurMs = draft.outputDurationMs.coerceAtLeast(1000L)
     val canSplit = currentTimelineMs > layer.startMs + 200L && currentTimelineMs < layer.endMs - 200L
     val canReplace = layer.type == LayerType.VIDEO || layer.type == LayerType.IMAGE || layer.type == LayerType.STICKER
@@ -142,627 +175,908 @@ fun EditorLayerContextPanel(
     val isVideo = layer.type == LayerType.VIDEO
 
     val headerTitle = when (page) {
-        LayerPanelPage.MAIN -> layer.name.ifBlank { layer.type.localizedLabel(isArabic) }
+        LayerPanelPage.TABS -> layer.name.ifBlank { layer.type.localizedLabel(isArabic) }
         LayerPanelPage.PROPERTIES -> tr("الخصائص والتوقيت", "Properties & Timing")
         LayerPanelPage.TRIM_SPLIT -> tr("قص / تقسيم", "Trim / Split")
         LayerPanelPage.SLIP -> tr("انزلاق", "Slip")
         LayerPanelPage.IN_ANIM -> tr("رسوم متحركة داخلية", "In Animation")
         LayerPanelPage.EXPRESSION -> tr("التعبير", "Expression")
         LayerPanelPage.OUT_ANIM -> tr("رسوم متحركة خارجية", "Out Animation")
-        LayerPanelPage.MIXER -> tr("المازج والحجم", "Mixer & Volume")
+        LayerPanelPage.CURVE -> tr("المنحنى والتنعيم", "Curve & Easing")
+        LayerPanelPage.CORNER_PIN -> tr("دبوس الزاوية", "Corner Pin")
+        LayerPanelPage.MIXER -> tr("الحجم والمازج", "Volume & Mixer")
         LayerPanelPage.SPEED -> tr("السرعة", "Speed")
         LayerPanelPage.SPLIT_SCREEN -> tr("تقسيم الشاشة", "Split Screen")
         LayerPanelPage.CROP_MASK -> tr("اقتصاص وقناع", "Crop & Mask")
         LayerPanelPage.TRACKING -> tr("التتبع والإطارات", "Tracking & Keyframes")
         LayerPanelPage.TRANSFORM -> tr("تحول", "Transform")
-        LayerPanelPage.FILTER_STYLE -> tr("النمط والفلاتر", "Styles & Filters")
+        LayerPanelPage.FILTER_STYLE -> tr("الفلتر والأنماط", "Filters & Styles")
+        LayerPanelPage.ADJUST -> tr("ضبط الألوان", "Color Adjust")
         LayerPanelPage.ALPHA -> tr("ألفا (تعتيم)", "Alpha (Opacity)")
-        LayerPanelPage.BLEND -> tr("دمج", "Blend Mode")
-        LayerPanelPage.EFFECTS -> tr("تأثير", "Effects")
+        LayerPanelPage.BLEND -> tr("دمج / مازج", "Blend Mode")
+        LayerPanelPage.EFFECTS -> tr("تأثيرات FX", "FX Effects")
         LayerPanelPage.CHROMA -> tr("مفتاح الصفاء", "Chroma Key")
-        LayerPanelPage.OUTLINE_SHADOW_GLOW -> tr("الحدود والظل والتوهج", "Outline, Shadow & Glow")
+        LayerPanelPage.OUTLINE_SHADOW_GLOW -> tr("الخط والظل والتوهج", "Outline, Shadow & Glow")
         LayerPanelPage.EQ -> "EQ"
         LayerPanelPage.REVERB -> tr("تردد (Reverb)", "Reverb")
         LayerPanelPage.DENOISE -> tr("مزيل الضوضاء", "Noise Reducer")
+        LayerPanelPage.VOICE_AI -> tr("صوت AI (تحسين ذكي)", "Voice AI Enhance")
         LayerPanelPage.VOICE_CHANGER -> tr("مغير الصوت", "Voice Changer")
+        LayerPanelPage.AUDIO_SEPARATOR -> tr("فاصل الصوت والقنوات", "Audio Separator")
+        LayerPanelPage.CODEC -> tr("تبديل الترميز", "Export Codec")
         LayerPanelPage.INFO -> tr("معلومات الطبقة", "Layer Info")
     }
 
     DarkInspectorShell(
         title = headerTitle,
-        onBack = { if (page == LayerPanelPage.MAIN) onDone() else page = LayerPanelPage.MAIN },
-        onDelete = if (page == LayerPanelPage.MAIN) ({ onDeleteLayer(layer.id) }) else null,
+        onBack = { if (page == LayerPanelPage.TABS) onDone() else page = LayerPanelPage.TABS },
+        onDelete = if (page == LayerPanelPage.TABS) ({ onDeleteLayer(layer.id) }) else null,
         backTag = "layer_context_done_button",
         deleteTag = "layer_action_delete",
         modifier = modifier.testTag("layer_context_panel")
     ) {
-        when (page) {
-            LayerPanelPage.MAIN -> {
-                // Top 3-button quick bar matching reference screenshots: Replace / Trim-Split / Slip
-                DarkQuickTopBar(
-                    actions = listOf(
-                        DarkQuickActionSpec(
-                            id = "replace",
-                            label = tr("استبدال", "Replace"),
-                            icon = VmIcons.Swap,
-                            enabled = canReplace && !layer.locked,
-                            onClick = { onReplaceLayer(layer) }
-                        ),
-                        DarkQuickActionSpec(
-                            id = "trim_split",
-                            label = tr("قص / تقسيم", "Trim / Split"),
-                            icon = VmIcons.Cut,
-                            enabled = !layer.locked,
-                            badgeDot = canSplit,
-                            onClick = { page = LayerPanelPage.TRIM_SPLIT }
-                        ),
-                        DarkQuickActionSpec(
-                            id = "slip",
-                            label = tr("انزلاق", "Slip"),
-                            icon = VmIcons.Drag,
-                            enabled = !layer.locked,
-                            onClick = { page = LayerPanelPage.SLIP }
-                        )
-                    )
-                )
+        // Fixed Quick Action Bar + State Strip at top of inspector
+        VmInspectorFixedQuickBar(
+            onDone = onDone,
+            onReplace = if (canReplace && !layer.locked) ({ onReplaceLayer(layer) }) else null,
+            onTrimSplit = if (!layer.locked) ({ page = LayerPanelPage.TRIM_SPLIT }) else null,
+            onSlip = if (!layer.locked) ({ page = LayerPanelPage.SLIP }) else null,
+            onDelete = { onDeleteLayer(layer.id) },
+            isMuted = layer.muteVideoAudio,
+            onToggleMute = if (isVideo) ({ onUpdateLayer(layer.copy(muteVideoAudio = !layer.muteVideoAudio)) }) else null,
+            isLocked = layer.locked,
+            onToggleLock = { onUpdateLayer(layer.copy(locked = !layer.locked)) },
+            isVisible = layer.visible,
+            onToggleVisible = { onUpdateLayer(layer.copy(visible = !layer.visible)) },
+            onMoveUp = { onMoveLayerZOrder(layer.id, +1) },
+            onMoveDown = { onMoveLayerZOrder(layer.id, -1) },
+            trimSplitBadge = canSplit
+        )
 
-                // Independently scrollable vertical action list
+        if (page == LayerPanelPage.TABS) {
+            VmInspectorTabBar(
+                selectedTab = activeTab,
+                onSelectTab = { activeTab = it }
+            )
+
+            AnimatedContent(
+                targetState = activeTab,
+                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                label = "layer_inspector_tab_content"
+            ) { tab ->
                 Column(
                     modifier = Modifier
-                        .weight(1f)
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
+                        .padding(vertical = VmSpacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
                 ) {
-                    // --- Section 1: Properties & Quick Layer State ---
-                    DarkSectionHeader(tr("التحكم والخصائص", "Controls & Properties"))
-                    DarkInspectorRow(
-                        label = tr("الخصائص والتوقيت", "Properties & Timing"),
-                        icon = VmIcons.Customize,
-                        trailingText = formatDuration((layer.endMs - layer.startMs).coerceAtLeast(0L)),
-                        tag = "layer_row_properties",
-                        onClick = { page = LayerPanelPage.PROPERTIES }
-                    )
-                    DarkInspectorRow(
-                        label = tr("تكرار الطبقة", "Duplicate"),
-                        icon = VmIcons.Copy,
-                        tag = "layer_action_duplicate",
-                        onClick = { onDuplicateLayer(layer) }
-                    )
-                    DarkInspectorRow(
-                        label = tr("إخفاء / إظهار", "Show / Hide"),
-                        icon = if (layer.visible) VmIcons.Visible else VmIcons.Hidden,
-                        checked = layer.visible,
-                        onCheckedChange = { onUpdateLayer(layer.copy(visible = it)) },
-                        tag = "layer_action_visibility",
-                        onClick = { onUpdateLayer(layer.copy(visible = !layer.visible)) }
-                    )
-                    DarkInspectorRow(
-                        label = tr("قفل", "Lock"),
-                        icon = if (layer.locked) VmIcons.Lock else VmIcons.Unlock,
-                        checked = layer.locked,
-                        onCheckedChange = { onUpdateLayer(layer.copy(locked = it)) },
-                        tag = "layer_action_lock",
-                        onClick = { onUpdateLayer(layer.copy(locked = !layer.locked)) }
-                    )
-                    DarkInspectorRow(
-                        label = tr("نقل للأمام", "Bring Forward"),
-                        icon = VmIcons.MoveUp,
-                        onClick = { onMoveLayerZOrder(layer.id, +1) }
-                    )
-                    DarkInspectorRow(
-                        label = tr("إرسال للخلف", "Send Backward"),
-                        icon = VmIcons.MoveDown,
-                        onClick = { onMoveLayerZOrder(layer.id, -1) }
-                    )
-
-                    // --- Section 2: Animation, Transform & Crop ---
-                    DarkSectionHeader(tr("الحركة والتحويل والاقتصاص", "Animation, Transform & Crop"))
-                    DarkInspectorRow(
-                        label = tr("رسوم متحركة داخلية", "In Animation"),
-                        icon = VmIcons.ZoomIn,
-                        active = layer.inAnimation != LayerInAnimation.NONE,
-                        trailingText = if (layer.inAnimation != LayerInAnimation.NONE) layer.inAnimation.localizedLabel(isArabic) else null,
-                        tag = "layer_row_in_anim",
-                        onClick = { page = LayerPanelPage.IN_ANIM }
-                    )
-                    DarkInspectorRow(
-                        label = tr("التعبير", "Expression"),
-                        icon = VmIcons.Sparkle,
-                        active = layer.overallAnimation != LayerOverallAnimation.NONE,
-                        trailingText = if (layer.overallAnimation != LayerOverallAnimation.NONE) layer.overallAnimation.localizedLabel(isArabic) else null,
-                        tag = "layer_row_expression",
-                        onClick = { page = LayerPanelPage.EXPRESSION }
-                    )
-                    DarkInspectorRow(
-                        label = tr("رسوم متحركة خارجية", "Out Animation"),
-                        icon = VmIcons.Speed,
-                        active = layer.outAnimation != LayerOutAnimation.NONE,
-                        trailingText = if (layer.outAnimation != LayerOutAnimation.NONE) layer.outAnimation.localizedLabel(isArabic) else null,
-                        tag = "layer_row_out_anim",
-                        onClick = { page = LayerPanelPage.OUT_ANIM }
-                    )
-                    if (isVideo) {
-                        DarkInspectorRow(
-                            label = tr("سرعة", "Speed"),
-                            icon = VmIcons.Speed,
-                            trailingText = String.format(Locale.US, "%.2f×", layer.clipSpeed),
-                            tag = "layer_row_speed",
-                            onClick = { page = LayerPanelPage.SPEED }
-                        )
-                    }
-                    DarkInspectorRow(
-                        label = tr("عكس (قلب أفقي)", "Flip Horizontal"),
-                        icon = VmIcons.Flip,
-                        checked = layer.flipHorizontal,
-                        onCheckedChange = { onUpdateLayer(layer.copy(flipHorizontal = it)) },
-                        tag = "layer_action_flip_h",
-                        onClick = { onUpdateLayer(layer.copy(flipHorizontal = !layer.flipHorizontal)) }
-                    )
-                    DarkInspectorRow(
-                        label = tr("تقسيم الشاشة", "Split Screen"),
-                        icon = VmIcons.AspectRatio,
-                        tag = "layer_row_split_screen",
-                        onClick = { page = LayerPanelPage.SPLIT_SCREEN }
-                    )
-                    if (hasCrop) {
-                        DarkInspectorRow(
-                            label = tr("اقتصاص وقناع", "Crop & Mask"),
-                            icon = VmIcons.Crop,
-                            active = layer.crop.isActive,
-                            tag = "layer_tab_crop",
-                            onClick = { page = LayerPanelPage.CROP_MASK }
-                        )
-                    }
-                    DarkInspectorRow(
-                        label = tr("التتبع والإطارات", "Tracking & Keyframes"),
-                        icon = VmIcons.FitScreen,
-                        active = layer.keyframes.isNotEmpty(),
-                        trailingText = if (layer.keyframes.isNotEmpty()) "${layer.keyframes.size}" else null,
-                        tag = "layer_tab_keyframes",
-                        onClick = { page = LayerPanelPage.TRACKING }
-                    )
-                    DarkInspectorRow(
-                        label = tr("تحول", "Transform"),
-                        icon = VmIcons.Drag,
-                        tag = "layer_row_transform",
-                        onClick = { page = LayerPanelPage.TRANSFORM }
-                    )
-
-                    // --- Section 3: Color, Effects & Styles ---
-                    DarkSectionHeader(tr("اللون والتأثيرات والمظهر", "Color, Effects & Style"))
-                    DarkInspectorRow(
-                        label = tr("ألفا (تعتيم)", "Alpha (Opacity)"),
-                        icon = VmIcons.Blur,
-                        trailingText = "${(layer.opacity * 100).toInt()}%",
-                        tag = "layer_row_alpha",
-                        onClick = { page = LayerPanelPage.ALPHA }
-                    )
-                    DarkInspectorRow(
-                        label = tr("دمج", "Blend Mode"),
-                        icon = VmIcons.Layers,
-                        active = layer.blendMode != LayerBlendMode.NORMAL,
-                        trailingText = if (layer.blendMode != LayerBlendMode.NORMAL) layer.blendMode.localizedLabel(isArabic) else null,
-                        tag = "layer_row_blend",
-                        onClick = { page = LayerPanelPage.BLEND }
-                    )
-                    DarkInspectorRow(
-                        label = tr("تأثير", "Effect"),
-                        icon = VmIcons.MagicFx,
-                        active = layer.style.visualEffect != null,
-                        trailingText = layer.style.visualEffect?.localizedLabel(isArabic),
-                        tag = "layer_row_effects",
-                        onClick = { page = LayerPanelPage.EFFECTS }
-                    )
-                    DarkInspectorRow(
-                        label = tr("أنماط فنية (محلي)", "Art Styles (Local)"),
-                        icon = VmIcons.Palette,
-                        tag = "layer_row_ai_style",
-                        onClick = { page = LayerPanelPage.FILTER_STYLE }
-                    )
-                    if (isVideo) {
-                        DarkInspectorRow(
-                            label = tr("مفتاح الصفاء", "Chroma Key"),
-                            icon = VmIcons.Eyedropper,
-                            active = layer.chromaKey.enabled,
-                            tag = "layer_row_chroma",
-                            onClick = { page = LayerPanelPage.CHROMA }
-                        )
-                        DarkInspectorRow(
-                            label = tr("المزيل السحري (كروما ذكية)", "Magic Remover (Chroma)"),
-                            icon = VmIcons.Sparkle,
-                            checked = layer.chromaKey.enabled,
-                            onCheckedChange = { enabled ->
-                                onUpdateLayer(layer.copy(chromaKey = layer.chromaKey.copy(enabled = enabled)))
-                            },
-                            tag = "layer_switch_magic_remover",
-                            onClick = {
-                                onUpdateLayer(layer.copy(chromaKey = layer.chromaKey.copy(enabled = !layer.chromaKey.enabled)))
+                    when (tab) {
+                        EditorInspectorTab.TRANSFORM_MOTION -> {
+                            VmInspectorGridRow {
+                                VmInspectorToolCard(
+                                    label = tr("تحول", "Transform"),
+                                    subtitle = "${(layer.scale * 100).toInt()}% • ${layer.rotation.toInt()}°",
+                                    icon = VmIcons.Drag,
+                                    tag = "layer_row_transform",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { page = LayerPanelPage.TRANSFORM }
+                                )
+                                VmInspectorToolCard(
+                                    label = tr("الخصائص", "Properties"),
+                                    subtitle = formatDuration((layer.endMs - layer.startMs).coerceAtLeast(0L)),
+                                    icon = VmIcons.Customize,
+                                    tag = "layer_row_properties",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { page = LayerPanelPage.PROPERTIES }
+                                )
                             }
-                        )
-                    }
-                    DarkInspectorRow(
-                        label = tr("الحدود والظل والتوهج", "Outline, Shadow & Glow"),
-                        icon = VmIcons.Sun,
-                        active = layer.style.borderEnabled || layer.style.shadowEnabled || layer.style.glowEnabled,
-                        tag = "layer_row_outline_shadow_glow",
-                        onClick = { page = LayerPanelPage.OUTLINE_SHADOW_GLOW }
-                    )
-                    DarkInspectorRow(
-                        label = tr("وضوح معزز (حدود حادة)", "Crisp Outline Boost"),
-                        icon = VmIcons.Sparkle,
-                        checked = layer.style.visualEffect == EditorEffect.OUTLINE,
-                        onCheckedChange = { on ->
-                            onUpdateLayer(
-                                layer.copy(
-                                    style = layer.style.copy(
-                                        visualEffect = if (on) EditorEffect.OUTLINE else null,
-                                        effectIntensity = if (on) 0.55f else layer.style.effectIntensity
-                                    )
+                            VmInspectorGridRow {
+                                VmInspectorToolCard(
+                                    label = tr("اقتصاص", "Crop"),
+                                    icon = VmIcons.Crop,
+                                    active = layer.crop.isActive,
+                                    enabled = hasCrop,
+                                    tag = "layer_tab_crop",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { page = LayerPanelPage.CROP_MASK }
                                 )
-                            )
-                        },
-                        onClick = {
-                            val next = layer.style.visualEffect != EditorEffect.OUTLINE
-                            onUpdateLayer(
-                                layer.copy(
-                                    style = layer.style.copy(
-                                        visualEffect = if (next) EditorEffect.OUTLINE else null,
-                                        effectIntensity = if (next) 0.55f else layer.style.effectIntensity
-                                    )
+                                VmInspectorToolCard(
+                                    label = tr("تقسيم الشاشة", "Split Screen"),
+                                    icon = VmIcons.AspectRatio,
+                                    tag = "layer_row_split_screen",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { page = LayerPanelPage.SPLIT_SCREEN }
                                 )
-                            )
+                            }
+                            VmInspectorGridRow {
+                                VmInspectorToolCard(
+                                    label = tr("دبوس الزاوية", "Corner Pin"),
+                                    icon = VmIcons.FitScreen,
+                                    tag = "layer_row_corner_pin",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { page = LayerPanelPage.CORNER_PIN }
+                                )
+                                VmInspectorToolCard(
+                                    label = tr("تتبع", "Tracking"),
+                                    subtitle = if (layer.keyframes.isNotEmpty()) "${layer.keyframes.size}" else null,
+                                    icon = VmIcons.Link,
+                                    active = layer.keyframes.isNotEmpty(),
+                                    tag = "layer_tab_keyframes",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { page = LayerPanelPage.TRACKING }
+                                )
+                            }
+                            VmInspectorGridRow {
+                                VmInspectorToolCard(
+                                    label = tr("عكس (قلب)", "Flip / Mirror"),
+                                    icon = VmIcons.Flip,
+                                    active = layer.flipHorizontal,
+                                    tag = "layer_action_flip_h",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { onUpdateLayer(layer.copy(flipHorizontal = !layer.flipHorizontal)) }
+                                )
+                                VmInspectorToolCard(
+                                    label = tr("سرعة", "Speed"),
+                                    subtitle = String.format(Locale.US, "%.2f×", layer.clipSpeed),
+                                    icon = VmIcons.Speed,
+                                    enabled = isVideo,
+                                    tag = "layer_row_speed",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { page = LayerPanelPage.SPEED }
+                                )
+                            }
+                            VmInspectorGridRow {
+                                VmInspectorToolCard(
+                                    label = tr("منحنى", "Curve"),
+                                    subtitle = layer.easing.name.replace('_', ' '),
+                                    icon = VmIcons.Curve,
+                                    active = layer.easing != AnimationEasing.LINEAR,
+                                    tag = "layer_row_curve",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { page = LayerPanelPage.CURVE }
+                                )
+                                VmInspectorToolCard(
+                                    label = tr("حركة داخلية", "In Anim"),
+                                    subtitle = if (layer.inAnimation != LayerInAnimation.NONE) layer.inAnimation.localizedLabel(isArabic) else null,
+                                    icon = VmIcons.ZoomIn,
+                                    active = layer.inAnimation != LayerInAnimation.NONE,
+                                    tag = "layer_row_in_anim",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { page = LayerPanelPage.IN_ANIM }
+                                )
+                            }
+                            VmInspectorGridRow {
+                                VmInspectorToolCard(
+                                    label = tr("حركة خارجية", "Out Anim"),
+                                    subtitle = if (layer.outAnimation != LayerOutAnimation.NONE) layer.outAnimation.localizedLabel(isArabic) else null,
+                                    icon = VmIcons.ZoomOut,
+                                    active = layer.outAnimation != LayerOutAnimation.NONE,
+                                    tag = "layer_row_out_anim",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { page = LayerPanelPage.OUT_ANIM }
+                                )
+                                VmInspectorToolCard(
+                                    label = tr("تعبير", "Expression"),
+                                    subtitle = if (layer.overallAnimation != LayerOverallAnimation.NONE) layer.overallAnimation.localizedLabel(isArabic) else null,
+                                    icon = VmIcons.Sparkle,
+                                    active = layer.overallAnimation != LayerOverallAnimation.NONE,
+                                    tag = "layer_row_expression",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { page = LayerPanelPage.EXPRESSION }
+                                )
+                            }
                         }
-                    )
 
-                    // --- Section 4: Audio Controls ---
-                    if (isVideo || draft.selectedClip != null) {
-                        DarkSectionHeader(tr("الصوت", "Audio"))
-                        if (isVideo) {
-                            DarkInspectorRow(
-                                label = tr("كتم صوت الطبقة", "Mute Layer Audio"),
-                                icon = if (layer.muteVideoAudio) VmIcons.VolumeOff else VmIcons.VolumeOn,
-                                checked = layer.muteVideoAudio,
-                                onCheckedChange = { onUpdateLayer(layer.copy(muteVideoAudio = it)) },
-                                onClick = { onUpdateLayer(layer.copy(muteVideoAudio = !layer.muteVideoAudio)) }
-                            )
-                            if (onExtractAudioFromLayer != null) {
-                                DarkInspectorRow(
-                                    label = tr("استخراج الصوت كطبقة", "Extract Audio as Layer"),
+                        EditorInspectorTab.COLOR_FX -> {
+                            VmInspectorGridRow {
+                                VmInspectorToolCard(
+                                    label = tr("تأثير (FX)", "FX Effect"),
+                                    subtitle = layer.style.visualEffect?.localizedLabel(isArabic),
+                                    icon = VmIcons.MagicFx,
+                                    active = layer.style.visualEffect != null,
+                                    tag = "layer_row_effects",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { page = LayerPanelPage.EFFECTS }
+                                )
+                                VmInspectorToolCard(
+                                    label = tr("فلتر", "Filter"),
+                                    icon = VmIcons.Palette,
+                                    tag = "layer_row_ai_style",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { page = LayerPanelPage.FILTER_STYLE }
+                                )
+                            }
+                            VmInspectorGridRow {
+                                VmInspectorToolCard(
+                                    label = tr("ضبط", "Adjust"),
+                                    icon = VmIcons.Sun,
+                                    tag = "layer_row_adjust",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { page = LayerPanelPage.ADJUST }
+                                )
+                                VmInspectorToolCard(
+                                    label = tr("ألفا (تعتيم)", "Alpha"),
+                                    subtitle = "${(layer.opacity * 100).toInt()}%",
+                                    icon = VmIcons.Blur,
+                                    tag = "layer_row_alpha",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { page = LayerPanelPage.ALPHA }
+                                )
+                            }
+                            VmInspectorGridRow {
+                                VmInspectorToolCard(
+                                    label = tr("دمج / مازج", "Blend Mode"),
+                                    subtitle = if (layer.blendMode != LayerBlendMode.NORMAL) layer.blendMode.localizedLabel(isArabic) else null,
+                                    icon = VmIcons.Layers,
+                                    active = layer.blendMode != LayerBlendMode.NORMAL,
+                                    tag = "layer_row_blend",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { page = LayerPanelPage.BLEND }
+                                )
+                                VmInspectorToolCard(
+                                    label = tr("خط عريض", "Outline"),
+                                    icon = VmIcons.Line,
+                                    active = layer.style.borderEnabled,
+                                    tag = "layer_row_outline",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { page = LayerPanelPage.OUTLINE_SHADOW_GLOW }
+                                )
+                            }
+                            VmInspectorGridRow {
+                                VmInspectorToolCard(
+                                    label = tr("ظل", "Shadow"),
+                                    icon = VmIcons.ThemeDark,
+                                    active = layer.style.shadowEnabled,
+                                    tag = "layer_row_shadow",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { page = LayerPanelPage.OUTLINE_SHADOW_GLOW }
+                                )
+                                VmInspectorToolCard(
+                                    label = tr("توهج", "Glow"),
+                                    icon = VmIcons.Sparkle,
+                                    active = layer.style.glowEnabled,
+                                    accent = vmColors.accentTeal,
+                                    tag = "layer_row_glow",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { page = LayerPanelPage.OUTLINE_SHADOW_GLOW }
+                                )
+                            }
+                            DarkSectionHeader(tr("أدوات التحسين والصفاء", "Smart Visual Tools"))
+                            VmInspectorGridRow {
+                                VmInspectorToolCard(
+                                    label = tr("نمط AI", "AI Style"),
+                                    icon = VmIcons.MagicFx,
+                                    accent = vmColors.accentTeal,
+                                    tag = "layer_card_ai_style",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { page = LayerPanelPage.FILTER_STYLE }
+                                )
+                                VmInspectorToolCard(
+                                    label = tr("مفتاح الصفاء", "Chroma Key"),
+                                    icon = VmIcons.Eyedropper,
+                                    active = layer.chromaKey.enabled,
+                                    enabled = isVideo,
+                                    accent = vmColors.accentTeal,
+                                    tag = "layer_row_chroma",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { page = LayerPanelPage.CHROMA }
+                                )
+                            }
+                            VmInspectorGridRow {
+                                VmInspectorToolCard(
+                                    label = tr("المزيل السحري", "Magic Remover"),
+                                    icon = VmIcons.Sparkle,
+                                    active = layer.chromaKey.enabled,
+                                    enabled = isVideo,
+                                    accent = vmColors.accentTeal,
+                                    tag = "layer_switch_magic_remover",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        onUpdateLayer(layer.copy(chromaKey = layer.chromaKey.copy(enabled = !layer.chromaKey.enabled)))
+                                    }
+                                )
+                                VmInspectorToolCard(
+                                    label = tr("قرار سوبر", "Super Crisp"),
+                                    icon = VmIcons.Bolt,
+                                    active = layer.style.visualEffect == EditorEffect.OUTLINE,
+                                    accent = vmColors.accentAmber,
+                                    tag = "layer_card_super_crisp",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        val next = layer.style.visualEffect != EditorEffect.OUTLINE
+                                        onUpdateLayer(
+                                            layer.copy(
+                                                style = layer.style.copy(
+                                                    visualEffect = if (next) EditorEffect.OUTLINE else null,
+                                                    effectIntensity = if (next) 0.55f else layer.style.effectIntensity
+                                                )
+                                            )
+                                        )
+                                    }
+                                )
+                            }
+                        }
+
+                        EditorInspectorTab.AUDIO_AI -> {
+                            VmInspectorGridRow {
+                                VmInspectorToolCard(
+                                    label = tr("الحجم", "Volume"),
+                                    icon = VmIcons.VolumeOn,
+                                    tag = "layer_card_volume",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { page = LayerPanelPage.MIXER }
+                                )
+                                VmInspectorToolCard(
+                                    label = "EQ",
                                     icon = VmIcons.AudioWave,
-                                    tag = "layer_extract_audio",
-                                    onClick = { onExtractAudioFromLayer(layer) }
+                                    tag = "layer_card_eq",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { page = LayerPanelPage.EQ }
                                 )
                             }
+                            VmInspectorGridRow {
+                                VmInspectorToolCard(
+                                    label = tr("تردد", "Reverb"),
+                                    icon = VmIcons.Sparkle,
+                                    tag = "layer_card_reverb",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { page = LayerPanelPage.REVERB }
+                                )
+                                VmInspectorToolCard(
+                                    label = tr("مزيل الضوضاء", "Denoise"),
+                                    icon = VmIcons.VolumeOff,
+                                    active = draft.selectedClip?.audioSettings?.noiseReductionMode != NoiseReductionMode.OFF,
+                                    tag = "layer_card_denoise",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { page = LayerPanelPage.DENOISE }
+                                )
+                            }
+                            VmInspectorGridRow {
+                                VmInspectorToolCard(
+                                    label = tr("صوت AI", "Voice AI"),
+                                    icon = VmIcons.Mic,
+                                    accent = vmColors.accentTeal,
+                                    active = draft.selectedClip?.audioSettings?.autoVolume == true,
+                                    tag = "layer_card_voice_ai",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { page = LayerPanelPage.VOICE_AI }
+                                )
+                                VmInspectorToolCard(
+                                    label = tr("مغير الصوت", "Voice FX"),
+                                    icon = VmIcons.VoiceFx,
+                                    tag = "layer_card_voice_changer",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { page = LayerPanelPage.VOICE_CHANGER }
+                                )
+                            }
+                            VmInspectorGridRow {
+                                VmInspectorToolCard(
+                                    label = tr("التسميات (CC)", "Captions CC"),
+                                    icon = VmIcons.Subtitles,
+                                    enabled = onOpenCaptions != null,
+                                    accent = vmColors.accentAmber,
+                                    tag = "layer_card_cc",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { onOpenCaptions?.invoke() }
+                                )
+                                VmInspectorToolCard(
+                                    label = tr("فاصل الصوت", "Audio Split"),
+                                    icon = VmIcons.Split,
+                                    tag = "layer_card_audio_separator",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { page = LayerPanelPage.AUDIO_SEPARATOR }
+                                )
+                            }
+                            if (isVideo && onExtractAudioFromLayer != null) {
+                                VmInspectorGridRow {
+                                    VmInspectorToolCard(
+                                        label = tr("استخراج الصوت كطبقة", "Extract Audio Layer"),
+                                        icon = VmIcons.AudioFile,
+                                        accent = vmColors.accentTeal,
+                                        tag = "layer_extract_audio",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { onExtractAudioFromLayer(layer) }
+                                    )
+                                }
+                            }
                         }
-                        DarkInspectorRow(
-                            label = tr("المازج والحجم", "Mixer & Volume"),
-                            icon = VmIcons.VolumeOn,
-                            onClick = { page = LayerPanelPage.MIXER }
-                        )
-                        DarkInspectorRow(
-                            label = "EQ",
-                            icon = VmIcons.AudioWave,
-                            onClick = { page = LayerPanelPage.EQ }
-                        )
-                        DarkInspectorRow(
-                            label = tr("تردد (Reverb)", "Reverb"),
-                            icon = VmIcons.Sparkle,
-                            onClick = { page = LayerPanelPage.REVERB }
-                        )
-                        DarkInspectorRow(
-                            label = tr("مزيل الضوضاء", "Noise Reducer"),
-                            icon = VmIcons.VolumeOff,
-                            active = draft.selectedClip?.audioSettings?.noiseReductionMode != NoiseReductionMode.OFF,
-                            onClick = { page = LayerPanelPage.DENOISE }
-                        )
-                        DarkInspectorRow(
-                            label = tr("مغير الصوت", "Voice Changer"),
-                            icon = VmIcons.VoiceFx,
-                            onClick = { page = LayerPanelPage.VOICE_CHANGER }
-                        )
-                    }
 
-                    // --- Section 5: Footer Tools ---
-                    DarkSectionHeader(tr("أدوات إضافية", "More"))
-                    DarkInspectorRow(
-                        label = tr("تثبيت", "Pin"),
-                        icon = if (layer.isPinned) VmIcons.Lock else VmIcons.Unlock,
-                        checked = layer.isPinned,
-                        onCheckedChange = { onUpdateLayer(layer.copy(isPinned = it, locked = it)) },
-                        tag = "layer_pin_switch",
-                        onClick = {
-                            val next = !layer.isPinned
-                            onUpdateLayer(layer.copy(isPinned = next, locked = next))
+                        EditorInspectorTab.MANAGE_FILE -> {
+                            VmInspectorGridRow {
+                                VmInspectorToolCard(
+                                    label = tr("تبديل الترميز", "Switch Codec"),
+                                    subtitle = draft.exportCodec.name,
+                                    icon = VmIcons.Settings,
+                                    tag = "layer_card_codec",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { page = LayerPanelPage.CODEC }
+                                )
+                                VmInspectorToolCard(
+                                    label = tr("حفظ الطبقة", "Save Layer"),
+                                    icon = VmIcons.Save,
+                                    tag = "layer_card_save",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        if (onSaveLayerFrame != null) onSaveLayerFrame()
+                                        else onDuplicateLayer(layer)
+                                    }
+                                )
+                            }
+                            VmInspectorGridRow {
+                                VmInspectorToolCard(
+                                    label = if (layer.isPinned) tr("مثبّت ✓", "Pinned ✓") else tr("تثبيت (Pin)", "Pin"),
+                                    icon = if (layer.isPinned) VmIcons.Lock else VmIcons.Unlock,
+                                    active = layer.isPinned,
+                                    tag = "layer_pin_switch",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        val next = !layer.isPinned
+                                        onUpdateLayer(layer.copy(isPinned = next, locked = next))
+                                    }
+                                )
+                                VmInspectorToolCard(
+                                    label = tr("معلومات", "Info"),
+                                    icon = VmIcons.Info,
+                                    tag = "layer_row_info",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { page = LayerPanelPage.INFO }
+                                )
+                            }
+                            VmInspectorGridRow {
+                                VmInspectorToolCard(
+                                    label = tr("تكرار الطبقة", "Duplicate Layer"),
+                                    icon = VmIcons.Copy,
+                                    tag = "layer_action_duplicate",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { onDuplicateLayer(layer) }
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            DarkInspectorRow(
+                                label = tr("حذف الطبقة", "Delete Layer"),
+                                icon = VmIcons.Delete,
+                                danger = true,
+                                onClick = { onDeleteLayer(layer.id) }
+                            )
                         }
-                    )
-                    DarkInspectorRow(
-                        label = tr("معلومات", "Info"),
-                        icon = VmIcons.Info,
-                        tag = "layer_row_info",
-                        onClick = { page = LayerPanelPage.INFO }
-                    )
-                    DarkInspectorRow(
-                        label = tr("حذف الطبقة", "Delete Layer"),
-                        icon = VmIcons.Delete,
-                        danger = true,
-                        onClick = { onDeleteLayer(layer.id) }
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
                 }
             }
-
-            LayerPanelPage.TRIM_SPLIT -> {
-                val trimmedLeft = trimLayerLeftOfPlayhead(layer, currentTimelineMs, totalDurMs)
-                val trimmedRight = trimLayerRightOfPlayhead(layer, currentTimelineMs, totalDurMs)
-                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    DarkTrimSplitView(
-                        canTrimLeft = trimmedLeft != null && !layer.locked,
-                        canTrimRight = trimmedRight != null && !layer.locked,
-                        canSplit = canSplit && !layer.locked,
-                        startMs = layer.startMs,
-                        endMs = layer.endMs,
-                        onTrimLeft = { if (trimmedLeft != null) onUpdateLayer(trimmedLeft) },
-                        onTrimRight = { if (trimmedRight != null) onUpdateLayer(trimmedRight) },
-                        onSplit = { onSplitLayer(layer) },
-                        onDuplicate = { onDuplicateLayer(layer) }
-                    )
-                }
-            }
-
-            LayerPanelPage.SLIP -> {
-                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    DarkSlipPad(
-                        startMs = layer.startMs,
-                        endMs = layer.endMs,
-                        locked = layer.locked,
-                        showSourceToggle = isVideo,
-                        onSlipWindow = { delta -> onSlipWindow(layer, delta) },
-                        onSlipSource = { delta -> onSlipSource(layer, delta) }
-                    )
-                }
-            }
-
-            LayerPanelPage.IN_ANIM -> {
-                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    LayerInAnimation.entries.forEach { anim ->
-                        DarkRadioOptionRow(
-                            label = anim.localizedLabel(isArabic),
-                            selected = layer.inAnimation == anim,
-                            onClick = { onUpdateLayer(layer.copy(inAnimation = anim)) }
+        } else {
+            when (page) {
+                LayerPanelPage.TABS -> Unit
+                LayerPanelPage.TRIM_SPLIT -> {
+                    val trimmedLeft = trimLayerLeftOfPlayhead(layer, currentTimelineMs, totalDurMs)
+                    val trimmedRight = trimLayerRightOfPlayhead(layer, currentTimelineMs, totalDurMs)
+                    Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        DarkTrimSplitView(
+                            canTrimLeft = trimmedLeft != null && !layer.locked,
+                            canTrimRight = trimmedRight != null && !layer.locked,
+                            canSplit = canSplit && !layer.locked,
+                            startMs = layer.startMs,
+                            endMs = layer.endMs,
+                            onTrimLeft = { if (trimmedLeft != null) onUpdateLayer(trimmedLeft) },
+                            onTrimRight = { if (trimmedRight != null) onUpdateLayer(trimmedRight) },
+                            onSplit = { onSplitLayer(layer) },
+                            onDuplicate = { onDuplicateLayer(layer) }
                         )
                     }
                 }
-                if (layer.inAnimation != LayerInAnimation.NONE) {
-                    DarkDurationRuler(
-                        durationSec = layer.inDurationSec,
-                        onDurationChange = { onUpdateLayer(layer.copy(inDurationSec = it)) }
-                    )
-                }
-            }
-
-            LayerPanelPage.EXPRESSION -> {
-                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    LayerOverallAnimation.entries.forEach { anim ->
-                        DarkRadioOptionRow(
-                            label = anim.localizedLabel(isArabic),
-                            selected = layer.overallAnimation == anim,
-                            onClick = { onUpdateLayer(layer.copy(overallAnimation = anim)) }
+                LayerPanelPage.SLIP -> {
+                    Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        DarkSlipPad(
+                            startMs = layer.startMs,
+                            endMs = layer.endMs,
+                            locked = layer.locked,
+                            showSourceToggle = isVideo,
+                            onSlipWindow = { delta -> onSlipWindow(layer, delta) },
+                            onSlipSource = { delta -> onSlipSource(layer, delta) }
                         )
                     }
                 }
-                if (layer.overallAnimation != LayerOverallAnimation.NONE) {
-                    DarkSliderRow(
-                        label = tr("سرعة التعبير", "Expression Speed"),
-                        value = layer.overallSpeed,
-                        valueRange = 0.25f..3.0f,
-                        valueText = String.format(Locale.US, "%.1f×", layer.overallSpeed),
-                        onValueChange = { onUpdateLayer(layer.copy(overallSpeed = it)) }
-                    )
-                }
-            }
-
-            LayerPanelPage.OUT_ANIM -> {
-                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    LayerOutAnimation.entries.forEach { anim ->
-                        DarkRadioOptionRow(
-                            label = anim.localizedLabel(isArabic),
-                            selected = layer.outAnimation == anim,
-                            onClick = { onUpdateLayer(layer.copy(outAnimation = anim)) }
+                LayerPanelPage.IN_ANIM -> {
+                    Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        LayerInAnimation.entries.forEach { anim ->
+                            DarkRadioOptionRow(
+                                label = anim.localizedLabel(isArabic),
+                                selected = layer.inAnimation == anim,
+                                onClick = { onUpdateLayer(layer.copy(inAnimation = anim)) }
+                            )
+                        }
+                    }
+                    if (layer.inAnimation != LayerInAnimation.NONE) {
+                        DarkDurationRuler(
+                            durationSec = layer.inDurationSec,
+                            onDurationChange = { onUpdateLayer(layer.copy(inDurationSec = it)) }
                         )
                     }
                 }
-                if (layer.outAnimation != LayerOutAnimation.NONE) {
-                    DarkDurationRuler(
-                        durationSec = layer.outDurationSec,
-                        onDurationChange = { onUpdateLayer(layer.copy(outDurationSec = it)) }
-                    )
-                }
-            }
-
-            LayerPanelPage.PROPERTIES -> {
-                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    DarkLayerPropertiesSubView(
-                        draft = draft,
-                        layer = layer,
-                        importedFonts = importedFonts,
-                        drawingModeActive = drawingModeActive,
-                        activeBrushStyle = activeBrushStyle,
-                        activeBrushColorHex = activeBrushColorHex,
-                        activeBrushSize = activeBrushSize,
-                        activeBrushOpacity = activeBrushOpacity,
-                        activeEraser = activeEraser,
-                        canUndoStroke = canUndoStroke,
-                        canRedoStroke = canRedoStroke,
-                        activeDrawingShape = activeDrawingShape,
-                        onUpdateLayer = onUpdateLayer,
-                        onOpenFontLibraryForLayer = onOpenFontLibraryForLayer,
-                        onImportAnimatedSticker = onImportAnimatedSticker,
-                        onToggleDrawingMode = onToggleDrawingMode,
-                        onChangeBrushStyle = onChangeBrushStyle,
-                        onChangeBrushColor = onChangeBrushColor,
-                        onChangeBrushSize = onChangeBrushSize,
-                        onChangeBrushOpacity = onChangeBrushOpacity,
-                        onChangeEraser = onChangeEraser,
-                        onChangeDrawingShape = onChangeDrawingShape,
-                        onUndoStroke = onUndoStroke,
-                        onRedoStroke = onRedoStroke,
-                        onClearStrokes = onClearStrokes
-                    )
-                }
-            }
-
-            LayerPanelPage.SPEED -> {
-                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
-                    DarkSliderRow(
-                        label = tr("سرعة طبقة الفيديو", "Video Layer Speed"),
-                        value = layer.clipSpeed.coerceIn(0.25f, 4.0f),
-                        valueRange = 0.25f..4.0f,
-                        valueText = String.format(Locale.US, "%.2f×", layer.clipSpeed),
-                        onValueChange = { onUpdateLayer(layer.copy(clipSpeed = it)) }
-                    )
-                    listOf(0.5f, 1.0f, 1.5f, 2.0f).forEach { sp ->
-                        DarkRadioOptionRow(
-                            label = String.format(Locale.US, "%.1f×", sp),
-                            selected = kotlin.math.abs(layer.clipSpeed - sp) < 0.05f,
-                            onClick = { onUpdateLayer(layer.copy(clipSpeed = sp)) }
+                LayerPanelPage.EXPRESSION -> {
+                    Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        LayerOverallAnimation.entries.forEach { anim ->
+                            DarkRadioOptionRow(
+                                label = anim.localizedLabel(isArabic),
+                                selected = layer.overallAnimation == anim,
+                                onClick = { onUpdateLayer(layer.copy(overallAnimation = anim)) }
+                            )
+                        }
+                    }
+                    if (layer.overallAnimation != LayerOverallAnimation.NONE) {
+                        DarkSliderRow(
+                            label = tr("سرعة التعبير", "Expression Speed"),
+                            value = layer.overallSpeed,
+                            valueRange = 0.25f..3.0f,
+                            valueText = String.format(Locale.US, "%.1f×", layer.overallSpeed),
+                            onValueChange = { onUpdateLayer(layer.copy(overallSpeed = it)) }
                         )
                     }
                 }
-            }
-
-            LayerPanelPage.SPLIT_SCREEN -> {
-                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    DarkSplitScreenView(layer = layer, onUpdateLayer = onUpdateLayer)
-                }
-            }
-
-            LayerPanelPage.CROP_MASK -> {
-                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(10.dp)) {
-                    LayerCropControls(layer = layer, onUpdateLayer = onUpdateLayer)
-                }
-            }
-
-            LayerPanelPage.TRACKING -> {
-                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(10.dp)) {
-                    LayerKeyframesControls(
-                        layer = layer,
-                        currentTimelineMs = currentTimelineMs,
-                        onUpdateLayer = onUpdateLayer,
-                        onSeekToTimelineMs = onSeekTimeline
-                    )
-                }
-            }
-
-            LayerPanelPage.TRANSFORM -> {
-                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    DarkTransformSubView(layer = layer, onUpdateLayer = onUpdateLayer)
-                }
-            }
-
-            LayerPanelPage.FILTER_STYLE -> {
-                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    DarkAiStyleView(layer = layer, onUpdateLayer = onUpdateLayer)
-                }
-            }
-
-            LayerPanelPage.ALPHA -> {
-                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
-                    DarkSliderRow(
-                        label = tr("ألفا / الشفافية", "Alpha / Opacity"),
-                        value = layer.opacity.coerceIn(0.05f, 1f),
-                        valueRange = 0.05f..1f,
-                        valueText = "${(layer.opacity * 100).toInt()}%",
-                        onValueChange = { onUpdateLayer(layer.copy(opacity = it)) }
-                    )
-                    listOf(0.25f, 0.5f, 0.75f, 1f).forEach { p ->
-                        DarkRadioOptionRow(
-                            label = "${(p * 100).toInt()}%",
-                            selected = kotlin.math.abs(layer.opacity - p) < 0.04f,
-                            onClick = { onUpdateLayer(layer.copy(opacity = p)) }
+                LayerPanelPage.OUT_ANIM -> {
+                    Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        LayerOutAnimation.entries.forEach { anim ->
+                            DarkRadioOptionRow(
+                                label = anim.localizedLabel(isArabic),
+                                selected = layer.outAnimation == anim,
+                                onClick = { onUpdateLayer(layer.copy(outAnimation = anim)) }
+                            )
+                        }
+                    }
+                    if (layer.outAnimation != LayerOutAnimation.NONE) {
+                        DarkDurationRuler(
+                            durationSec = layer.outDurationSec,
+                            onDurationChange = { onUpdateLayer(layer.copy(outDurationSec = it)) }
                         )
                     }
                 }
-            }
-
-            LayerPanelPage.BLEND -> {
-                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    LayerBlendMode.entries.forEach { mode ->
-                        DarkRadioOptionRow(
-                            label = mode.localizedLabel(isArabic),
-                            selected = layer.blendMode == mode,
-                            tag = "blend_mode_${mode.name.lowercase(Locale.US)}",
-                            onClick = { onUpdateLayer(layer.copy(blendMode = mode)) }
-                        )
+                LayerPanelPage.CURVE -> {
+                    Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        DarkSectionHeader(tr("منحنى تسارع الحركة", "Animation Easing Curve"))
+                        AnimationEasing.entries.forEach { ease ->
+                            val lbl = when (ease) {
+                                AnimationEasing.LINEAR -> tr("خطي ثابت (Linear)", "Linear")
+                                AnimationEasing.EASE_IN_OUT -> tr("ناعم دخول وخروج (Ease In/Out)", "Ease In/Out")
+                                AnimationEasing.EASE_OUT_BACK -> tr("ارتداد مرن (Ease Out Back)", "Ease Out Back")
+                            }
+                            DarkRadioOptionRow(
+                                label = lbl,
+                                selected = layer.easing == ease,
+                                onClick = { onUpdateLayer(layer.copy(easing = ease)) }
+                            )
+                        }
                     }
-                    Text(
-                        text = tr(
-                            "يُطبَّق الدمج الكامل على GPU أثناء التصدير والمعاينة المُعالَجة.",
-                            "Full GPU blending applies during rendered preview and final export."
-                        ),
-                        color = DarkInspectorPalette.TextSecondary,
-                        modifier = Modifier.padding(12.dp)
-                    )
                 }
-            }
-
-            LayerPanelPage.EFFECTS, LayerPanelPage.OUTLINE_SHADOW_GLOW -> {
-                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(10.dp)) {
-                    LayerEffectsControls(layer = layer, onUpdate = onUpdateLayer)
+                LayerPanelPage.CORNER_PIN -> {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        DarkSectionHeader(tr("ضبط الزوايا والإمالة", "Corner Alignment & Framing"))
+                        DarkSliderRow(
+                            label = tr("ميلان / تدوير", "Angle Tilt"),
+                            value = layer.rotation,
+                            valueRange = -45f..45f,
+                            valueText = "${layer.rotation.toInt()}°",
+                            onValueChange = { onUpdateLayer(layer.copy(rotation = it)) }
+                        )
+                        DarkSliderRow(
+                            label = tr("امتداد أفقي (قص)", "Horizontal Pin"),
+                            value = layer.crop.left,
+                            valueRange = 0f..0.35f,
+                            valueText = "${(layer.crop.left * 100).toInt()}%",
+                            onValueChange = { v ->
+                                onUpdateLayer(layer.copy(crop = layer.crop.copy(enabled = v > 0f || layer.crop.right > 0f, left = v, right = v)))
+                            }
+                        )
+                        DarkSliderRow(
+                            label = tr("امتداد رأسي (قص)", "Vertical Pin"),
+                            value = layer.crop.top,
+                            valueRange = 0f..0.35f,
+                            valueText = "${(layer.crop.top * 100).toInt()}%",
+                            onValueChange = { v ->
+                                onUpdateLayer(layer.copy(crop = layer.crop.copy(enabled = v > 0f || layer.crop.bottom > 0f, top = v, bottom = v)))
+                            }
+                        )
+                        Column(modifier = Modifier.padding(horizontal = 12.dp)) {
+                            VmButton(
+                                label = tr("إعادة ضبط الزوايا", "Reset Pins"),
+                                icon = VmIcons.Replay,
+                                variant = VmButtonVariant.Secondary,
+                                compact = true,
+                                onClick = {
+                                    onUpdateLayer(
+                                        layer.copy(
+                                            rotation = 0f,
+                                            crop = layer.crop.copy(enabled = false, left = 0f, top = 0f, right = 0f, bottom = 0f)
+                                        )
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
                 }
-            }
-
-            LayerPanelPage.CHROMA -> {
-                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(10.dp)) {
-                    if (isVideo) {
-                        ChromaKeyPanelContent(
+                LayerPanelPage.PROPERTIES -> {
+                    Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        DarkLayerPropertiesSubView(
                             draft = draft,
-                            eyedropperActive = eyedropperActive,
-                            onDraftChange = onDraftChange,
+                            layer = layer,
+                            importedFonts = importedFonts,
+                            drawingModeActive = drawingModeActive,
+                            activeBrushStyle = activeBrushStyle,
+                            activeBrushColorHex = activeBrushColorHex,
+                            activeBrushSize = activeBrushSize,
+                            activeBrushOpacity = activeBrushOpacity,
+                            activeEraser = activeEraser,
+                            canUndoStroke = canUndoStroke,
+                            canRedoStroke = canRedoStroke,
+                            activeDrawingShape = activeDrawingShape,
                             onUpdateLayer = onUpdateLayer,
-                            onToggleEyedropper = onToggleEyedropper,
-                            onPickChromaBgImage = onPickChromaBgImage,
-                            onPickChromaBgVideo = onPickChromaBgVideo,
-                            onRefreshPreview = onRefreshPreview,
-                            onSelectVideoTarget = {},
-                            onAddVideoLayer = {}
+                            onOpenFontLibraryForLayer = onOpenFontLibraryForLayer,
+                            onImportAnimatedSticker = onImportAnimatedSticker,
+                            onToggleDrawingMode = onToggleDrawingMode,
+                            onChangeBrushStyle = onChangeBrushStyle,
+                            onChangeBrushColor = onChangeBrushColor,
+                            onChangeBrushSize = onChangeBrushSize,
+                            onChangeBrushOpacity = onChangeBrushOpacity,
+                            onChangeEraser = onChangeEraser,
+                            onChangeDrawingShape = onChangeDrawingShape,
+                            onUndoStroke = onUndoStroke,
+                            onRedoStroke = onRedoStroke,
+                            onClearStrokes = onClearStrokes
                         )
                     }
                 }
-            }
-
-            LayerPanelPage.MIXER -> {
-                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    DarkLayerAudioView(draft, layer, "mixer", onDraftChange, onUpdateLayer)
+                LayerPanelPage.SPEED -> {
+                    Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
+                        DarkSliderRow(
+                            label = tr("سرعة طبقة الفيديو", "Video Layer Speed"),
+                            value = layer.clipSpeed.coerceIn(0.25f, 4.0f),
+                            valueRange = 0.25f..4.0f,
+                            valueText = String.format(Locale.US, "%.2f×", layer.clipSpeed),
+                            onValueChange = { onUpdateLayer(layer.copy(clipSpeed = it)) }
+                        )
+                        listOf(0.5f, 1.0f, 1.5f, 2.0f).forEach { sp ->
+                            DarkRadioOptionRow(
+                                label = String.format(Locale.US, "%.1f×", sp),
+                                selected = abs(layer.clipSpeed - sp) < 0.05f,
+                                onClick = { onUpdateLayer(layer.copy(clipSpeed = sp)) }
+                            )
+                        }
+                    }
                 }
-            }
-
-            LayerPanelPage.EQ -> {
-                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    DarkLayerAudioView(draft, layer, "eq", onDraftChange, onUpdateLayer)
+                LayerPanelPage.SPLIT_SCREEN -> {
+                    Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        DarkSplitScreenView(layer = layer, onUpdateLayer = onUpdateLayer)
+                    }
                 }
-            }
-
-            LayerPanelPage.REVERB -> {
-                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    DarkLayerAudioView(draft, layer, "reverb", onDraftChange, onUpdateLayer)
+                LayerPanelPage.CROP_MASK -> {
+                    Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(10.dp)) {
+                        LayerCropControls(layer = layer, onUpdateLayer = onUpdateLayer)
+                    }
                 }
-            }
-
-            LayerPanelPage.DENOISE -> {
-                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    DarkLayerAudioView(draft, layer, "denoise", onDraftChange, onUpdateLayer)
+                LayerPanelPage.TRACKING -> {
+                    Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(10.dp)) {
+                        LayerKeyframesControls(
+                            layer = layer,
+                            currentTimelineMs = currentTimelineMs,
+                            onUpdateLayer = onUpdateLayer,
+                            onSeekToTimelineMs = onSeekTimeline
+                        )
+                    }
                 }
-            }
-
-            LayerPanelPage.VOICE_CHANGER -> {
-                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    DarkLayerAudioView(draft, layer, "voice", onDraftChange, onUpdateLayer)
+                LayerPanelPage.TRANSFORM -> {
+                    Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        DarkTransformSubView(layer = layer, onUpdateLayer = onUpdateLayer)
+                    }
                 }
-            }
-
-            LayerPanelPage.INFO -> {
-                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    DarkLayerInfoView(layer = layer)
+                LayerPanelPage.FILTER_STYLE -> {
+                    Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        DarkAiStyleView(layer = layer, onUpdateLayer = onUpdateLayer)
+                    }
+                }
+                LayerPanelPage.ADJUST -> {
+                    Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(10.dp)) {
+                        val clip = draft.selectedClip
+                        if (clip != null) {
+                            AdjustPanelContent(
+                                draft = draft,
+                                onDraftChange = onDraftChange,
+                                onApplyToAll = {}
+                            )
+                        } else {
+                            Text(
+                                text = tr("أضف مقطع فيديو أولاً لضبط الإضاءة والتباين.", "Add a video clip first to adjust color."),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DarkInspectorPalette.TextSecondary
+                            )
+                        }
+                    }
+                }
+                LayerPanelPage.ALPHA -> {
+                    Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
+                        DarkSliderRow(
+                            label = tr("ألفا / الشفافية", "Alpha / Opacity"),
+                            value = layer.opacity.coerceIn(0.05f, 1f),
+                            valueRange = 0.05f..1f,
+                            valueText = "${(layer.opacity * 100).toInt()}%",
+                            onValueChange = { onUpdateLayer(layer.copy(opacity = it)) }
+                        )
+                        listOf(0.25f, 0.5f, 0.75f, 1f).forEach { p ->
+                            DarkRadioOptionRow(
+                                label = "${(p * 100).toInt()}%",
+                                selected = abs(layer.opacity - p) < 0.04f,
+                                onClick = { onUpdateLayer(layer.copy(opacity = p)) }
+                            )
+                        }
+                    }
+                }
+                LayerPanelPage.BLEND -> {
+                    Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        LayerBlendMode.entries.forEach { mode ->
+                            DarkRadioOptionRow(
+                                label = mode.localizedLabel(isArabic),
+                                selected = layer.blendMode == mode,
+                                tag = "blend_mode_${mode.name.lowercase(Locale.US)}",
+                                onClick = { onUpdateLayer(layer.copy(blendMode = mode)) }
+                            )
+                        }
+                    }
+                }
+                LayerPanelPage.EFFECTS, LayerPanelPage.OUTLINE_SHADOW_GLOW -> {
+                    Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(10.dp)) {
+                        LayerEffectsControls(layer = layer, onUpdate = onUpdateLayer)
+                    }
+                }
+                LayerPanelPage.CHROMA -> {
+                    Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(10.dp)) {
+                        if (isVideo) {
+                            ChromaKeyPanelContent(
+                                draft = draft,
+                                eyedropperActive = eyedropperActive,
+                                onDraftChange = onDraftChange,
+                                onUpdateLayer = onUpdateLayer,
+                                onToggleEyedropper = onToggleEyedropper,
+                                onPickChromaBgImage = onPickChromaBgImage,
+                                onPickChromaBgVideo = onPickChromaBgVideo,
+                                onRefreshPreview = onRefreshPreview,
+                                onSelectVideoTarget = {},
+                                onAddVideoLayer = {}
+                            )
+                        }
+                    }
+                }
+                LayerPanelPage.MIXER -> {
+                    Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        DarkLayerAudioView(draft, layer, "mixer", onDraftChange, onUpdateLayer)
+                    }
+                }
+                LayerPanelPage.EQ -> {
+                    Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        DarkLayerAudioView(draft, layer, "eq", onDraftChange, onUpdateLayer)
+                    }
+                }
+                LayerPanelPage.REVERB -> {
+                    Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        DarkLayerAudioView(draft, layer, "reverb", onDraftChange, onUpdateLayer)
+                    }
+                }
+                LayerPanelPage.DENOISE -> {
+                    Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        DarkLayerAudioView(draft, layer, "denoise", onDraftChange, onUpdateLayer)
+                    }
+                }
+                LayerPanelPage.VOICE_AI -> {
+                    val clip = draft.selectedClip
+                    val audio = clip?.audioSettings ?: ClipAudioSettings()
+                    val updateAudio: (ClipAudioSettings) -> Unit = { next ->
+                        if (clip != null) {
+                            val nextClips = draft.clips.mapIndexed { i, c ->
+                                if (i == draft.selectedClipIndex) c.copy(audioSettings = next) else c
+                            }
+                            onDraftChange(draft.copy(clips = nextClips))
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = tr(
+                                "معالجة محلية فورية لتحسين وضوح الصوت وعزل الضجيج وتوازن المستوى.",
+                                "Instant local processing for voice clarity, noise gating, and balanced loudness."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DarkInspectorPalette.TextSecondary
+                        )
+                        DarkInspectorRow(
+                            label = tr("تفعيل تحسين الصوت الذكي", "Enable Voice AI Boost"),
+                            icon = VmIcons.Mic,
+                            checked = audio.autoVolume && audio.eqPreset == EqPreset.VOCAL,
+                            onCheckedChange = { enabled ->
+                                updateAudio(
+                                    audio.copy(
+                                        autoVolume = enabled,
+                                        eqPreset = if (enabled) EqPreset.VOCAL else EqPreset.NORMAL,
+                                        eq = AudioEqSettings.fromPreset(if (enabled) EqPreset.VOCAL else EqPreset.NORMAL),
+                                        noiseReductionMode = if (enabled) NoiseReductionMode.BASIC_GATE else NoiseReductionMode.OFF
+                                    )
+                                )
+                            },
+                            onClick = {
+                                val next = !(audio.autoVolume && audio.eqPreset == EqPreset.VOCAL)
+                                updateAudio(
+                                    audio.copy(
+                                        autoVolume = next,
+                                        eqPreset = if (next) EqPreset.VOCAL else EqPreset.NORMAL,
+                                        eq = AudioEqSettings.fromPreset(if (next) EqPreset.VOCAL else EqPreset.NORMAL),
+                                        noiseReductionMode = if (next) NoiseReductionMode.BASIC_GATE else NoiseReductionMode.OFF
+                                    )
+                                )
+                            }
+                        )
+                    }
+                }
+                LayerPanelPage.VOICE_CHANGER -> {
+                    Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        DarkLayerAudioView(draft, layer, "voice", onDraftChange, onUpdateLayer)
+                    }
+                }
+                LayerPanelPage.AUDIO_SEPARATOR -> {
+                    val clip = draft.selectedClip
+                    val audio = clip?.audioSettings ?: ClipAudioSettings()
+                    val updateAudio: (ClipAudioSettings) -> Unit = { next ->
+                        if (clip != null) {
+                            val nextClips = draft.clips.mapIndexed { i, c ->
+                                if (i == draft.selectedClipIndex) c.copy(audioSettings = next) else c
+                            }
+                            onDraftChange(draft.copy(clips = nextClips))
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
+                        DarkSectionHeader(tr("فصل القنوات الصوتية (L / R)", "Stereo Channel Split (L / R)"))
+                        DarkSliderRow(
+                            label = tr("القناة اليسرى (Left)", "Left Channel"),
+                            value = audio.leftVolume,
+                            valueRange = 0f..1f,
+                            valueText = "${(audio.leftVolume * 100).toInt()}%",
+                            onValueChange = { updateAudio(audio.copy(leftVolume = it)) }
+                        )
+                        DarkSliderRow(
+                            label = tr("القناة اليمنى (Right)", "Right Channel"),
+                            value = audio.rightVolume,
+                            valueRange = 0f..1f,
+                            valueText = "${(audio.rightVolume * 100).toInt()}%",
+                            onValueChange = { updateAudio(audio.copy(rightVolume = it)) }
+                        )
+                        if (isVideo && onExtractAudioFromLayer != null) {
+                            DarkInspectorRow(
+                                label = tr("استخراج الصوت كطبقة مستقلة", "Extract Audio to Layer"),
+                                icon = VmIcons.AudioFile,
+                                onClick = { onExtractAudioFromLayer(layer) }
+                            )
+                        }
+                    }
+                }
+                LayerPanelPage.CODEC -> {
+                    Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        DarkSectionHeader(tr("ترميز تصدير المشروع", "Project Export Codec"))
+                        ExportCodec.entries.forEach { codec ->
+                            DarkRadioOptionRow(
+                                label = if (codec == ExportCodec.H264) "H.264 (AVC — متوافق)" else "H.265 (HEVC — حجم أصغر)",
+                                selected = draft.exportCodec == codec,
+                                onClick = { onDraftChange(draft.copy(exportCodec = codec)) }
+                            )
+                        }
+                    }
+                }
+                LayerPanelPage.INFO -> {
+                    Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        DarkLayerInfoView(layer = layer)
+                    }
                 }
             }
         }

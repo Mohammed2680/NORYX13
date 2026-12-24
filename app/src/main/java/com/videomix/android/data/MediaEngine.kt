@@ -845,14 +845,21 @@ class MediaEngine(private val context: Context) {
 
         for (track in activeTracks) {
             val remainingMs = (totalMs - track.offsetMs.coerceAtLeast(0L)).coerceAtLeast(500L)
-            val rawEndMs = if (track.durationMs > 0L) {
-                minOf(track.durationMs, (remainingMs * track.speed).roundToLong())
+            val safeTrimStartMs = track.trimStartMs.coerceAtLeast(0L)
+            val playSourceMs = if (track.durationMs > 0L) {
+                minOf((track.durationMs * track.speed).roundToLong(), (remainingMs * track.speed).roundToLong())
             } else {
                 (remainingMs * track.speed).roundToLong()
             }.coerceAtLeast(250L)
+            val maxSourceMs = if (track.sourceDurationMs > 0L) {
+                track.sourceDurationMs.coerceAtLeast(safeTrimStartMs + 250L)
+            } else {
+                safeTrimStartMs + playSourceMs
+            }
+            val rawEndMs = (safeTrimStartMs + playSourceMs).coerceAtMost(maxSourceMs).coerceAtLeast(safeTrimStartMs + 250L)
 
             val trackItem = EditedMediaItem.Builder(
-                clippedMediaItem(Uri.parse(track.uriString), 0L, rawEndMs)
+                clippedMediaItem(Uri.parse(track.uriString), safeTrimStartMs, rawEndMs)
             )
                 .setRemoveVideo(true)
                 .setEffects(

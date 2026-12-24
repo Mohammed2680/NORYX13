@@ -181,9 +181,10 @@ import com.videomix.android.ui.screens.editor.EditorAudioTrackDarkPanel
 import com.videomix.android.ui.screens.editor.EditorBottomToolbar
 import com.videomix.android.ui.screens.editor.EditorFontLibrarySheet
 import com.videomix.android.ui.screens.editor.EditorGlobalPortraitBar
+import com.videomix.android.ui.screens.editor.EditorInspectorTab
 import com.videomix.android.ui.screens.editor.EditorLandscapeInspector
 import com.videomix.android.ui.screens.editor.EditorLayerContextPanel
-import com.videomix.android.ui.screens.editor.EditorRadialWheel
+import com.videomix.android.ui.screens.editor.EditorStudioHubPanel
 import com.videomix.android.ui.screens.editor.EditorSettingsOverlay
 import com.videomix.android.ui.screens.editor.EditorToolbarAction
 import com.videomix.android.ui.screens.editor.LandscapeToolItem
@@ -2655,6 +2656,27 @@ fun FullEditorScreen(
                     false
                 )
             },
+            onAudioTrackWindowChange = { trackId, offsetMs, durationMs, trimStartMs ->
+                val migrated = draft.effectiveAudioTracks.map {
+                    if (it.id == trackId) {
+                        it.copy(
+                            offsetMs = offsetMs.coerceAtLeast(0L),
+                            durationMs = durationMs.coerceAtLeast(350L),
+                            trimStartMs = trimStartMs.coerceAtLeast(0L)
+                        )
+                    } else it
+                }
+                commitDraft(
+                    draft.copy(
+                        audioTracks = migrated,
+                        musicUri = null,
+                        musicName = null,
+                        voiceoverUri = null,
+                        voiceoverName = null
+                    ),
+                    false
+                )
+            },
             onToggleAudioTrackMute = { trackId ->
                 val migrated = draft.effectiveAudioTracks.map {
                     if (it.id == trackId) it.copy(muted = !it.muted) else it
@@ -2822,7 +2844,17 @@ fun FullEditorScreen(
                         )
                     },
                     onRefreshPreview = startRenderPreview,
-                    onExtractAudioFromLayer = handleExtractAudioFromLayer
+                    onExtractAudioFromLayer = handleExtractAudioFromLayer,
+                    onSaveLayerFrame = captureCurrentFrameToGallery,
+                    onOpenCaptions = {
+                        draft = draft.copy(panel = EditorPanel.TEXT)
+                        textSubTab = 1
+                        if (draft.clips.isNotEmpty()) {
+                            selectionMode = EditorSelectionMode.MainClip(draft.selectedClipIndex.coerceIn(0, draft.clips.lastIndex))
+                            landscapeShowToolGrid = false
+                            portraitShowPanelDetail = true
+                        }
+                    }
                 )
             }
 
@@ -3019,8 +3051,8 @@ fun FullEditorScreen(
             }
 
             allowRadialWheel -> {
-                // Strictly LANDSCAPE-only Radial Wheel (no duplicate Undo/Redo/Export)
-                EditorRadialWheel(
+                // 100% original VideoMix Studio Hub Bento panel (replaces legacy circular wheel)
+                EditorStudioHubPanel(
                     isPlaying = isPlaying,
                     hasClip = draft.selectedClip != null,
                     screenFlipped = draft.selectedClip?.flipHorizontal == true,
@@ -3090,7 +3122,7 @@ fun FullEditorScreen(
     }
 
     val topBarBlock: @Composable () -> Unit = {
-        val exportAccent = VideoMixTheme.colors.accentRose
+        val exportAccent = VideoMixTheme.colors.heroStart
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -3195,8 +3227,8 @@ fun FullEditorScreen(
                     Column(
                         modifier = Modifier
                             .clip(RoundedCornerShape(VmRadius.md))
-                            .background(Color(0xFF141418))
-                            .border(1.dp, Color(0xFF282830), RoundedCornerShape(VmRadius.md))
+                            .background(Color(0xFF0F121D))
+                            .border(1.dp, Color(0xFF262A3C), RoundedCornerShape(VmRadius.md))
                             .padding(vertical = 2.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -3438,75 +3470,102 @@ fun FullEditorScreen(
                 ) {
                     val noiseEnabled = sel?.audioSettings?.noiseReductionMode != com.videomix.android.domain.NoiseReductionMode.OFF
                     listOf(
-                        LandscapeToolItem("audio", trSync(isArabic, "المازج", "Mixer"), VmIcons.AudioWave, enabled = sel != null, active = draft.panel == EditorPanel.AUDIO && landscapeClipSubTool == null && !landscapeShowToolGrid) {
-                            landscapeClipSubTool = null
-                            openPanelDetail(EditorPanel.AUDIO)
-                        },
-                        LandscapeToolItem("speed", trSync(isArabic, "سرعه", "Speed"), VmIcons.Speed, enabled = sel != null && !sel.isStillImage, active = draft.panel == EditorPanel.SPEED && landscapeClipSubTool == null && !landscapeShowToolGrid) {
-                            landscapeClipSubTool = null
-                            openPanelDetail(EditorPanel.SPEED)
-                        },
-                        LandscapeToolItem("curve", trSync(isArabic, "المنحنى", "Curve"), VmIcons.Curve, enabled = sel != null && !sel.isStillImage, active = draft.panel == EditorPanel.SPEED_CURVE && landscapeClipSubTool == null && !landscapeShowToolGrid) {
-                            landscapeClipSubTool = null
-                            openPanelDetail(EditorPanel.SPEED_CURVE)
-                        },
-                        LandscapeToolItem("reverse", trSync(isArabic, "عكس", "Reverse"), VmIcons.Replay, enabled = sel != null && !sel.isStillImage, active = sel?.reversed == true) {
-                            handleReverseClip()
-                        },
-                        LandscapeToolItem("pan_zoom", trSync(isArabic, "تحريك وزوم", "Pan & Zoom"), VmIcons.AspectRatio, enabled = sel != null, active = draft.panel == EditorPanel.PAN_ZOOM && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                        // Tab 1: تحويل وحركة (Transform & Motion)
+                        LandscapeToolItem("pan_zoom", trSync(isArabic, "تحريك وزوم", "Pan & Zoom"), VmIcons.AspectRatio, enabled = sel != null, active = draft.panel == EditorPanel.PAN_ZOOM && landscapeClipSubTool == null && !landscapeShowToolGrid, tab = EditorInspectorTab.TRANSFORM_MOTION) {
                             landscapeClipSubTool = null
                             openPanelDetail(EditorPanel.PAN_ZOOM)
                         },
-                        LandscapeToolItem("rotate_mirror", trSync(isArabic, "تناوب / انعكاس", "Rotate / Mirror"), VmIcons.Rotate, enabled = sel != null, active = draft.panel == EditorPanel.ROTATE_MIRROR && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                        LandscapeToolItem("rotate_mirror", trSync(isArabic, "تحول / تدوير", "Transform"), VmIcons.Rotate, enabled = sel != null, active = draft.panel == EditorPanel.ROTATE_MIRROR && landscapeClipSubTool == null && !landscapeShowToolGrid, tab = EditorInspectorTab.TRANSFORM_MOTION) {
                             landscapeClipSubTool = null
                             openPanelDetail(EditorPanel.ROTATE_MIRROR)
                         },
-                        LandscapeToolItem("filter", trSync(isArabic, "فلتر", "Filter"), VmIcons.Palette, active = draft.panel == EditorPanel.COLOR && landscapeClipSubTool == null && !landscapeShowToolGrid) {
-                            landscapeClipSubTool = null
-                            openPanelDetail(EditorPanel.COLOR)
+                        LandscapeToolItem("reverse", trSync(isArabic, "عكس", "Reverse"), VmIcons.Replay, enabled = sel != null && !sel.isStillImage, active = sel?.reversed == true, tab = EditorInspectorTab.TRANSFORM_MOTION) {
+                            handleReverseClip()
                         },
-                        LandscapeToolItem("adjust", trSync(isArabic, "ضبط", "Adjust"), VmIcons.Sun, active = draft.panel == EditorPanel.ADJUST && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                        LandscapeToolItem("speed", trSync(isArabic, "سرعة", "Speed"), VmIcons.Speed, enabled = sel != null && !sel.isStillImage, active = draft.panel == EditorPanel.SPEED && landscapeClipSubTool == null && !landscapeShowToolGrid, tab = EditorInspectorTab.TRANSFORM_MOTION) {
                             landscapeClipSubTool = null
-                            openPanelDetail(EditorPanel.ADJUST)
+                            openPanelDetail(EditorPanel.SPEED)
                         },
-                        LandscapeToolItem("clip_graphics", trSync(isArabic, "رسومات كليب", "Clip Graphics"), VmIcons.MagicFx, active = draft.panel == EditorPanel.CLIP_GRAPHICS && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                        LandscapeToolItem("curve", trSync(isArabic, "منحنى", "Curve"), VmIcons.Curve, enabled = sel != null && !sel.isStillImage, active = draft.panel == EditorPanel.SPEED_CURVE && landscapeClipSubTool == null && !landscapeShowToolGrid, tab = EditorInspectorTab.TRANSFORM_MOTION) {
                             landscapeClipSubTool = null
-                            openPanelDetail(EditorPanel.CLIP_GRAPHICS)
+                            openPanelDetail(EditorPanel.SPEED_CURVE)
                         },
-                        LandscapeToolItem("fx", trSync(isArabic, "تأثير", "Effects"), VmIcons.Sparkle, active = draft.panel == EditorPanel.EFFECTS && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                        LandscapeToolItem("motion", trSync(isArabic, "رسوم متحركة", "Motion"), VmIcons.ZoomIn, enabled = sel != null, active = draft.panel == EditorPanel.ANIMATION && landscapeClipSubTool == null && !landscapeShowToolGrid, tab = EditorInspectorTab.TRANSFORM_MOTION) {
+                            landscapeClipSubTool = null
+                            openPanelDetail(EditorPanel.ANIMATION)
+                        },
+                        LandscapeToolItem("transitions", trSync(isArabic, "انتقالات", "Transitions"), VmIcons.Swap, enabled = draft.clips.size >= 2, active = draft.panel == EditorPanel.TRANSITIONS && landscapeClipSubTool == null && !landscapeShowToolGrid, tab = EditorInspectorTab.TRANSFORM_MOTION) {
+                            landscapeClipSubTool = null
+                            openPanelDetail(EditorPanel.TRANSITIONS)
+                        },
+                        LandscapeToolItem("freeze", trSync(isArabic, "تجميد", "Freeze"), VmIcons.Freeze, enabled = sel != null && !sel.isStillImage && draft.clips.size < 12, tab = EditorInspectorTab.TRANSFORM_MOTION) {
+                            handleFreezeFrame()
+                        },
+                        // Tab 2: لون وتأثيرات (FX)
+                        LandscapeToolItem("fx", trSync(isArabic, "تأثيرات FX", "FX Effects"), VmIcons.Sparkle, active = draft.panel == EditorPanel.EFFECTS && landscapeClipSubTool == null && !landscapeShowToolGrid, tab = EditorInspectorTab.COLOR_FX) {
                             landscapeClipSubTool = null
                             openPanelDetail(EditorPanel.EFFECTS)
                         },
-                        LandscapeToolItem("background", trSync(isArabic, "خلفية", "Background"), VmIcons.FitScreen, active = draft.panel == EditorPanel.BACKGROUND && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                        LandscapeToolItem("filter", trSync(isArabic, "فلتر", "Filter"), VmIcons.Palette, active = draft.panel == EditorPanel.COLOR && landscapeClipSubTool == null && !landscapeShowToolGrid, tab = EditorInspectorTab.COLOR_FX) {
                             landscapeClipSubTool = null
-                            openPanelDetail(EditorPanel.BACKGROUND)
+                            openPanelDetail(EditorPanel.COLOR)
+                        },
+                        LandscapeToolItem("adjust", trSync(isArabic, "ضبط", "Adjust"), VmIcons.Sun, active = draft.panel == EditorPanel.ADJUST && landscapeClipSubTool == null && !landscapeShowToolGrid, tab = EditorInspectorTab.COLOR_FX) {
+                            landscapeClipSubTool = null
+                            openPanelDetail(EditorPanel.ADJUST)
+                        },
+                        LandscapeToolItem("clip_graphics", trSync(isArabic, "رسومات", "Graphics"), VmIcons.MagicFx, active = draft.panel == EditorPanel.CLIP_GRAPHICS && landscapeClipSubTool == null && !landscapeShowToolGrid, tab = EditorInspectorTab.COLOR_FX) {
+                            landscapeClipSubTool = null
+                            openPanelDetail(EditorPanel.CLIP_GRAPHICS)
+                        },
+                        LandscapeToolItem("chroma", trSync(isArabic, "مفتاح الصفاء", "Chroma Key"), VmIcons.Eyedropper, enabled = sel != null && !sel.isStillImage, active = draft.panel == EditorPanel.CHROMA_KEY && landscapeClipSubTool == null && !landscapeShowToolGrid, tab = EditorInspectorTab.COLOR_FX) {
+                            landscapeClipSubTool = null
+                            openPanelDetail(EditorPanel.CHROMA_KEY)
                         },
                         LandscapeToolItem(
                             id = "vignette",
-                            label = trSync(isArabic, "لمحة", "Vignette"),
+                            label = trSync(isArabic, "تعتيم / لمحة", "Vignette"),
                             icon = VmIcons.Blur,
                             active = draft.vignetteEnabled || (draft.panel == EditorPanel.VIGNETTE && !landscapeShowToolGrid),
                             toggleChecked = draft.vignetteEnabled,
-                            onToggleChange = { checked -> commitDraft(draft.copy(vignetteEnabled = checked), true) }
+                            onToggleChange = { checked -> commitDraft(draft.copy(vignetteEnabled = checked), true) },
+                            tab = EditorInspectorTab.COLOR_FX
                         ) {
                             landscapeClipSubTool = null
                             openPanelDetail(EditorPanel.VIGNETTE)
                         },
-                        LandscapeToolItem("volume_envelope", trSync(isArabic, "مظروف الحجم", "Volume Envelope"), VmIcons.Curve, enabled = sel != null, active = draft.panel == EditorPanel.VOLUME_ENVELOPE && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                        LandscapeToolItem("background", trSync(isArabic, "خلفية", "Background"), VmIcons.FitScreen, active = draft.panel == EditorPanel.BACKGROUND && landscapeClipSubTool == null && !landscapeShowToolGrid, tab = EditorInspectorTab.COLOR_FX) {
                             landscapeClipSubTool = null
-                            openPanelDetail(EditorPanel.VOLUME_ENVELOPE)
+                            openPanelDetail(EditorPanel.BACKGROUND)
                         },
-                        LandscapeToolItem("eq", "EQ", VmIcons.AudioWave, enabled = sel != null, active = draft.panel == EditorPanel.EQ && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                        LandscapeToolItem("stickers", trSync(isArabic, "ملصقات", "Stickers"), VmIcons.Sticker, active = draft.panel == EditorPanel.STICKERS && landscapeClipSubTool == null && !landscapeShowToolGrid, tab = EditorInspectorTab.COLOR_FX) {
+                            landscapeClipSubTool = null
+                            openPanelDetail(EditorPanel.STICKERS)
+                        },
+                        LandscapeToolItem("text", trSync(isArabic, "نص", "Text"), VmIcons.Text, active = draft.panel == EditorPanel.TEXT && landscapeClipSubTool == null && !landscapeShowToolGrid, tab = EditorInspectorTab.COLOR_FX) {
+                            landscapeClipSubTool = null
+                            openPanelDetail(EditorPanel.TEXT)
+                        },
+                        LandscapeToolItem("drawing", trSync(isArabic, "رسم", "Drawing"), VmIcons.Brush, active = draft.panel == EditorPanel.DRAWING && landscapeClipSubTool == null && !landscapeShowToolGrid, tab = EditorInspectorTab.COLOR_FX) {
+                            landscapeClipSubTool = null
+                            openPanelDetail(EditorPanel.DRAWING)
+                        },
+                        // Tab 3: صوت وذكاء اصطناعي (Audio & AI)
+                        LandscapeToolItem("audio", trSync(isArabic, "الحجم والمازج", "Mixer"), VmIcons.AudioWave, enabled = sel != null, active = draft.panel == EditorPanel.AUDIO && landscapeClipSubTool == null && !landscapeShowToolGrid, tab = EditorInspectorTab.AUDIO_AI) {
+                            landscapeClipSubTool = null
+                            openPanelDetail(EditorPanel.AUDIO)
+                        },
+                        LandscapeToolItem("eq", "EQ", VmIcons.AudioWave, enabled = sel != null, active = draft.panel == EditorPanel.EQ && landscapeClipSubTool == null && !landscapeShowToolGrid, tab = EditorInspectorTab.AUDIO_AI) {
                             landscapeClipSubTool = null
                             openPanelDetail(EditorPanel.EQ)
                         },
-                        LandscapeToolItem("reverb", trSync(isArabic, "تردد", "Reverb"), VmIcons.Sparkle, enabled = sel != null, active = draft.panel == EditorPanel.REVERB && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                        LandscapeToolItem("reverb", trSync(isArabic, "تردد", "Reverb"), VmIcons.Sparkle, enabled = sel != null, active = draft.panel == EditorPanel.REVERB && landscapeClipSubTool == null && !landscapeShowToolGrid, tab = EditorInspectorTab.AUDIO_AI) {
                             landscapeClipSubTool = null
                             openPanelDetail(EditorPanel.REVERB)
                         },
                         LandscapeToolItem(
                             id = "noise_reducer",
-                            label = trSync(isArabic, "مزيل الضوضاء", "Noise Reducer"),
+                            label = trSync(isArabic, "مزيل الضوضاء", "Denoise"),
                             icon = VmIcons.VolumeOff,
                             enabled = sel != null,
                             active = noiseEnabled || (draft.panel == EditorPanel.NOISE_REDUCER && !landscapeShowToolGrid),
@@ -3520,55 +3579,39 @@ fun FullEditorScreen(
                                         )
                                     )
                                 }
-                            }
+                            },
+                            tab = EditorInspectorTab.AUDIO_AI
                         ) {
                             landscapeClipSubTool = null
                             openPanelDetail(EditorPanel.NOISE_REDUCER)
                         },
-                        LandscapeToolItem("voice_changer", trSync(isArabic, "مغير الصوت", "Voice Changer"), VmIcons.VoiceFx, enabled = sel != null, active = draft.panel == EditorPanel.VOICE_CHANGER && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                        LandscapeToolItem("volume_envelope", trSync(isArabic, "فاصل / مظروف", "Envelope"), VmIcons.Curve, enabled = sel != null, active = draft.panel == EditorPanel.VOLUME_ENVELOPE && landscapeClipSubTool == null && !landscapeShowToolGrid, tab = EditorInspectorTab.AUDIO_AI) {
+                            landscapeClipSubTool = null
+                            openPanelDetail(EditorPanel.VOLUME_ENVELOPE)
+                        },
+                        LandscapeToolItem("voice_changer", trSync(isArabic, "مغير الصوت", "Voice FX"), VmIcons.VoiceFx, enabled = sel != null, active = draft.panel == EditorPanel.VOICE_CHANGER && landscapeClipSubTool == null && !landscapeShowToolGrid, tab = EditorInspectorTab.AUDIO_AI) {
                             landscapeClipSubTool = null
                             openPanelDetail(EditorPanel.VOICE_CHANGER)
                         },
-                        LandscapeToolItem("extract_audio", trSync(isArabic, "استخراج الصوت", "Extract Audio"), VmIcons.AudioFile, enabled = sel != null && !sel.isStillImage) {
-                            startExtractAudio()
-                        },
-                        LandscapeToolItem("save_frame", trSync(isArabic, "حفظ المقطع", "Save Frame"), VmIcons.Freeze, enabled = sel != null) {
-                            captureCurrentFrameToGallery()
-                        },
-                        LandscapeToolItem("duplicate", trSync(isArabic, "تكرار الفيديو", "Duplicate"), VmIcons.Copy, enabled = sel != null && draft.clips.size < 12) {
-                            handleDuplicateClip()
-                        },
-                        LandscapeToolItem("dup_as_layer", trSync(isArabic, "تكرار كطبقة", "Dup as Layer"), VmIcons.Layers, enabled = sel != null) {
-                            duplicateClipAsLayer()
-                        },
-                        LandscapeToolItem("freeze", trSync(isArabic, "تجميد", "Freeze"), VmIcons.Freeze, enabled = sel != null && !sel.isStillImage && draft.clips.size < 12) {
-                            handleFreezeFrame()
-                        },
-                        LandscapeToolItem("chroma", trSync(isArabic, "كروما", "Chroma Key"), VmIcons.Eyedropper, enabled = sel != null && !sel.isStillImage, active = draft.panel == EditorPanel.CHROMA_KEY && landscapeClipSubTool == null && !landscapeShowToolGrid) {
-                            landscapeClipSubTool = null
-                            openPanelDetail(EditorPanel.CHROMA_KEY)
-                        },
-                        LandscapeToolItem("transitions", trSync(isArabic, "انتقالات", "Transitions"), VmIcons.Swap, enabled = draft.clips.size >= 2, active = draft.panel == EditorPanel.TRANSITIONS && landscapeClipSubTool == null && !landscapeShowToolGrid) {
-                            landscapeClipSubTool = null
-                            openPanelDetail(EditorPanel.TRANSITIONS)
-                        },
-                        LandscapeToolItem("stickers", trSync(isArabic, "ملصقات", "Stickers"), VmIcons.Sticker, active = draft.panel == EditorPanel.STICKERS && landscapeClipSubTool == null && !landscapeShowToolGrid) {
-                            landscapeClipSubTool = null
-                            openPanelDetail(EditorPanel.STICKERS)
-                        },
-                        LandscapeToolItem("text", trSync(isArabic, "نص", "Text"), VmIcons.Text, active = draft.panel == EditorPanel.TEXT && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                        LandscapeToolItem("cc_captions", trSync(isArabic, "تسميات (CC)", "Captions CC"), VmIcons.Subtitles, enabled = sel != null, tab = EditorInspectorTab.AUDIO_AI) {
+                            textSubTab = 1
                             landscapeClipSubTool = null
                             openPanelDetail(EditorPanel.TEXT)
                         },
-                        LandscapeToolItem("drawing", trSync(isArabic, "رسم", "Drawing"), VmIcons.Brush, active = draft.panel == EditorPanel.DRAWING && landscapeClipSubTool == null && !landscapeShowToolGrid) {
-                            landscapeClipSubTool = null
-                            openPanelDetail(EditorPanel.DRAWING)
+                        LandscapeToolItem("extract_audio", trSync(isArabic, "استخراج الصوت", "Extract Audio"), VmIcons.AudioFile, enabled = sel != null && !sel.isStillImage, tab = EditorInspectorTab.AUDIO_AI) {
+                            startExtractAudio()
                         },
-                        LandscapeToolItem("motion", trSync(isArabic, "حركة", "Motion"), VmIcons.ZoomIn, enabled = sel != null, active = draft.panel == EditorPanel.ANIMATION && landscapeClipSubTool == null && !landscapeShowToolGrid) {
-                            landscapeClipSubTool = null
-                            openPanelDetail(EditorPanel.ANIMATION)
+                        // Tab 4: إدارة وملف (Manage & File)
+                        LandscapeToolItem("save_frame", trSync(isArabic, "حفظ إطار", "Save Frame"), VmIcons.Save, enabled = sel != null, tab = EditorInspectorTab.MANAGE_FILE) {
+                            captureCurrentFrameToGallery()
                         },
-                        LandscapeToolItem("clip_info", trSync(isArabic, "معلومات", "Info"), VmIcons.Info, enabled = sel != null, active = draft.panel == EditorPanel.CLIP_INFO && landscapeClipSubTool == null && !landscapeShowToolGrid) {
+                        LandscapeToolItem("duplicate", trSync(isArabic, "تكرار الفيديو", "Duplicate"), VmIcons.Copy, enabled = sel != null && draft.clips.size < 12, tab = EditorInspectorTab.MANAGE_FILE) {
+                            handleDuplicateClip()
+                        },
+                        LandscapeToolItem("dup_as_layer", trSync(isArabic, "تكرار كطبقة", "As Layer"), VmIcons.Layers, enabled = sel != null, tab = EditorInspectorTab.MANAGE_FILE) {
+                            duplicateClipAsLayer()
+                        },
+                        LandscapeToolItem("clip_info", trSync(isArabic, "معلومات", "Info"), VmIcons.Info, enabled = sel != null, active = draft.panel == EditorPanel.CLIP_INFO && landscapeClipSubTool == null && !landscapeShowToolGrid, tab = EditorInspectorTab.MANAGE_FILE) {
                             landscapeClipSubTool = null
                             openPanelDetail(EditorPanel.CLIP_INFO)
                         }
@@ -3673,7 +3716,8 @@ fun FullEditorScreen(
                             Column(
                                 modifier = Modifier
                                     .fillMaxHeight()
-                                    .width(48.dp),
+                                    .width(52.dp)
+                                    .padding(end = 4.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = if (spaceBetween) {
                                     Arrangement.SpaceBetween
@@ -3697,7 +3741,7 @@ fun FullEditorScreen(
                                             .size(38.dp)
                                             .clip(RoundedCornerShape(VmRadius.sm))
                                             .background(
-                                                if (draft.clips.isNotEmpty() && !exporting && !previewBusy) VideoMixTheme.colors.accentRose
+                                                if (draft.clips.isNotEmpty() && !exporting && !previewBusy) VideoMixTheme.colors.heroStart
                                                 else MaterialTheme.colorScheme.surfaceContainerHighest
                                             ),
                                         contentAlignment = Alignment.Center

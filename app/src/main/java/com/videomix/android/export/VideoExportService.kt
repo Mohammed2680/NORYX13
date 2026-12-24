@@ -49,9 +49,10 @@ class VideoExportService : Service() {
         when (intent?.action) {
             ACTION_CANCEL -> {
                 val targetId = intent.getStringExtra(EXTRA_JOB_ID) ?: activeJobId
+                val hadActiveJob = activeExportJob?.isActive == true
                 mediaEngine?.cancelActive()
                 activeExportJob?.cancel()
-                if (targetId != null) {
+                if (targetId != null && hadActiveJob) {
                     ExportManager.markCancelled(targetId)
                     postFinishedNotification(
                         title = getString(R.string.app_name),
@@ -66,6 +67,16 @@ class VideoExportService : Service() {
             ACTION_START -> {
                 val jobId = intent.getStringExtra(EXTRA_JOB_ID)
                 if (jobId.isNullOrBlank()) {
+                    startForegroundCompat(
+                        NOTIFICATION_PROGRESS_ID,
+                        buildProgressNotification(
+                            jobId = "invalid",
+                            projectName = getString(R.string.app_name),
+                            pct = 0,
+                            statusText = localizedStatus("جارٍ الإغلاق...", "Closing...")
+                        )
+                    )
+                    stopForegroundSafely()
                     stopSelf()
                     return START_NOT_STICKY
                 }
@@ -75,10 +86,20 @@ class VideoExportService : Service() {
                 }
                 val draft = ExportManager.consumeDraft(jobId)
                 if (draft == null) {
+                    startForegroundCompat(
+                        NOTIFICATION_PROGRESS_ID,
+                        buildProgressNotification(
+                            jobId = jobId,
+                            projectName = getString(R.string.app_name),
+                            pct = 0,
+                            statusText = localizedStatus("تعذر بدء التصدير", "Unable to start export")
+                        )
+                    )
                     ExportManager.markFailed(
                         jobId,
                         localizedStatus("تعذر العثور على بيانات المشروع", "Project draft unavailable")
                     )
+                    stopForegroundSafely()
                     stopSelf()
                     return START_NOT_STICKY
                 }
@@ -186,23 +207,25 @@ class VideoExportService : Service() {
     }
 
     private fun startForegroundCompat(notificationId: Int, notification: Notification) {
-        when {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM -> {
-                startForeground(
-                    notificationId,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
-                )
-            }
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
-                startForeground(
-                    notificationId,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-                )
-            }
-            else -> {
-                startForeground(notificationId, notification)
+        runCatching {
+            when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM -> {
+                    startForeground(
+                        notificationId,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
+                    )
+                }
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
+                    startForeground(
+                        notificationId,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                    )
+                }
+                else -> {
+                    startForeground(notificationId, notification)
+                }
             }
         }
     }
@@ -266,7 +289,7 @@ class VideoExportService : Service() {
     ): Notification {
         val cancelLabel = localizedStatus("إلغاء", "Cancel")
         return NotificationCompat.Builder(this, CHANNEL_PROGRESS)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_videomix)
             .setContentTitle(projectName)
             .setContentText(statusText)
             .setOngoing(true)
@@ -291,7 +314,7 @@ class VideoExportService : Service() {
     private fun postFinishedNotification(title: String, text: String) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val notif = NotificationCompat.Builder(this, CHANNEL_RESULT)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_videomix)
             .setContentTitle(title)
             .setContentText(text)
             .setAutoCancel(true)

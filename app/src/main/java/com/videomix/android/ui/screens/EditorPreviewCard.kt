@@ -463,9 +463,9 @@ fun EditorPreviewCard(
 
                 // Lightweight frame-synced video frame sampler shared by blurred same-video bg & localized FX layers
                 var bgVideoFrame by remember(selectedClip?.uriString, needFrameSample) { mutableStateOf<Bitmap?>(null) }
-                if (needFrameSample && selectedClip != null) {
-                    val bgSampler = remember(selectedClip.uriString) {
-                        VideoFrameSampler(context.applicationContext, selectedClip.uriString, maxDimension = 320, cacheCapacity = 4)
+                selectedClip?.takeIf { needFrameSample }?.let { clipRef ->
+                    val bgSampler = remember(clipRef.uriString) {
+                        VideoFrameSampler(context.applicationContext, clipRef.uriString, maxDimension = 320, cacheCapacity = 4)
                     }
                     DisposableEffect(bgSampler) {
                         onDispose { bgSampler.release() }

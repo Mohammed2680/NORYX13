@@ -36,6 +36,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,11 +62,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -80,6 +83,8 @@ import com.videomix.android.domain.EditorSelectionMode
 import com.videomix.android.domain.LayerType
 import com.videomix.android.domain.SpeedRampPreset
 import com.videomix.android.domain.formatDuration
+import com.videomix.android.domain.trimAudioTrackLeft
+import com.videomix.android.domain.trimAudioTrackRight
 import com.videomix.android.ui.designsystem.VmIcons
 import com.videomix.android.ui.designsystem.VmRadius
 import com.videomix.android.ui.designsystem.VmSizes
@@ -183,6 +188,9 @@ fun EditorTimeline(
     onTrimChanged: (startMs: Long, endMs: Long) -> Unit,
     onZoomChanged: (Float) -> Unit,
     onAudioTrackOffsetChange: (trackId: String, offsetMs: Long) -> Unit,
+    onAudioTrackWindowChange: (trackId: String, offsetMs: Long, durationMs: Long, trimStartMs: Long) -> Unit = { id, off, _, _ ->
+        onAudioTrackOffsetChange(id, off)
+    },
     onToggleAudioTrackMute: (trackId: String) -> Unit,
     onSelectAudioTrack: (trackId: String) -> Unit = {},
     onDeleteAudioTrack: (trackId: String) -> Unit = {},
@@ -272,8 +280,8 @@ fun EditorTimeline(
         }
     }
 
-    val playheadAccent = Color(0xFFEF4444)
-    val selectedClipYellow = Color(0xFFFACC15)
+    val playheadAccent = Color(0xFF818CF8)
+    val selectedClipYellow = Color(0xFF5EEAD4)
     var snapGuideActive by remember { mutableStateOf(false) }
 
     Column(
@@ -408,8 +416,10 @@ fun EditorTimeline(
             }
         } else {
             val containerShape = if (kineMasterMode) RoundedCornerShape(VmRadius.lg) else RoundedCornerShape(VmRadius.sm)
-            val containerBg = if (kineMasterMode) Color(0xFF141418) else vmColors.surfaceSunken
-            val containerBorder = if (kineMasterMode) Color(0xFF282830) else vmColors.cardBorderSubtle
+            val containerBg = if (kineMasterMode) Color(0xFF0F121D) else vmColors.surfaceSunken
+            val containerBorder = if (kineMasterMode) Color(0xFF262A3C) else vmColors.cardBorderSubtle
+            // Enforce strict LTR progression across ruler, tracks, playhead, and trim/expand handles even in Arabic RTL UI.
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -840,6 +850,9 @@ fun EditorTimeline(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
+                                    if (layer.type == LayerType.VIDEO && layer.muteVideoAudio) {
+                                        Icon(VmIcons.VolumeOff, contentDescription = tr("مكتوم", "Muted"), tint = Color.White, modifier = Modifier.size(11.dp))
+                                    }
                                     if (layer.locked || layer.isPinned) {
                                         Icon(VmIcons.Lock, contentDescription = null, tint = Color.White, modifier = Modifier.size(10.dp))
                                     }
@@ -969,11 +982,12 @@ fun EditorTimeline(
                             }
                         }
 
-                        // Track 4+: Independent Audio Tracks with Waveform Visualization
+                        // Track 4+: Independent Audio Tracks with Waveform Visualization & LTR Trim/Expand Handles
                         audioTracks.forEach { track ->
                             DraggableAudioTrackBar(
                                 track = track,
                                 totalMs = totalMs,
+                                playheadMs = globalPlayheadMs,
                                 pixelsPerSecDp = pixelsPerSecDp,
                                 pixelsPerSecPx = pixelsPerSecPx,
                                 accent = if (track.isVoiceover) MaterialTheme.colorScheme.secondary else vmColors.accentTeal,
@@ -981,6 +995,10 @@ fun EditorTimeline(
                                 kineMasterMode = kineMasterMode,
                                 onSelect = { onSelectAudioTrack(track.id) },
                                 onOffsetChange = { nextOffset -> onAudioTrackOffsetChange(track.id, nextOffset) },
+                                onWindowChange = { nextOff, nextDur, nextTrimStart ->
+                                    onAudioTrackWindowChange(track.id, nextOff, nextDur, nextTrimStart)
+                                },
+                                onSnapGuideChanged = { snapGuideActive = it },
                                 onToggleMute = { onToggleAudioTrackMute(track.id) },
                                 onDelete = { onDeleteAudioTrack(track.id) }
                             )
@@ -1087,6 +1105,7 @@ fun EditorTimeline(
                         )
                     }
                 }
+            }
             }
             }
         }
@@ -1256,6 +1275,7 @@ private fun CanvasTimelineRuler(
 private fun DraggableAudioTrackBar(
     track: AudioTrackItem,
     totalMs: Long,
+    playheadMs: Long = 0L,
     pixelsPerSecDp: Dp,
     pixelsPerSecPx: Float,
     accent: Color,
@@ -1263,6 +1283,8 @@ private fun DraggableAudioTrackBar(
     kineMasterMode: Boolean = false,
     onSelect: () -> Unit = {},
     onOffsetChange: (Long) -> Unit,
+    onWindowChange: (offsetMs: Long, durationMs: Long, trimStartMs: Long) -> Unit = { off, _, _ -> onOffsetChange(off) },
+    onSnapGuideChanged: (Boolean) -> Unit = {},
     onToggleMute: () -> Unit,
     onDelete: () -> Unit = {}
 ) {
@@ -1272,25 +1294,36 @@ private fun DraggableAudioTrackBar(
         peaks = AudioWaveformExtractor.extractPeaks(context, track.uriString, barCount = 56)
     }
 
-    val durMs = if (track.durationMs > 0L) track.durationMs.coerceAtMost(totalMs) else totalMs
-    val offsetDp = ((track.offsetMs.coerceIn(0L, totalMs) / 1000f) * pixelsPerSecDp.value).dp
-    val barWidthDp = ((durMs / 1000f) * pixelsPerSecDp.value).coerceAtLeast(108f).dp
+    val safeOffsetMs = track.offsetMs.coerceIn(0L, (totalMs - 350L).coerceAtLeast(0L))
+    val maxTimelineDur = (totalMs - safeOffsetMs).coerceAtLeast(350L)
+    val durMs = if (track.durationMs > 0L) track.durationMs.coerceIn(350L, maxTimelineDur) else maxTimelineDur
+    val offsetDp = ((safeOffsetMs / 1000f) * pixelsPerSecDp.value).dp
+    val minVisualWidthDp = if (selected) 68f else 48f
+    val barWidthDp = ((durMs / 1000f) * pixelsPerSecDp.value).coerceAtLeast(minVisualWidthDp).dp
+    val handleWidth = 12.dp
     val kmTeal = Color(0xFF14B8A6)
-    val selectedAccent = Color(0xFFFACC15)
+    val selectedAccent = Color(0xFF5EEAD4)
     val baseAccent = if (kineMasterMode && !track.isVoiceover) kmTeal else accent
     val barColor = if (track.muted) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f) else baseAccent
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(if (kineMasterMode) 32.dp else 36.dp)
+            .height(if (selected) 36.dp else if (kineMasterMode) 32.dp else 36.dp)
             .clip(RoundedCornerShape(6.dp))
             .background(if (kineMasterMode) Color.Transparent else baseAccent.copy(alpha = 0.08f))
     ) {
-        val latestTrackOffsetMs by rememberUpdatedState(track.offsetMs)
+        val latestTrack by rememberUpdatedState(track)
+        val latestTrackOffsetMs by rememberUpdatedState(safeOffsetMs)
+        val latestTrackDurMs by rememberUpdatedState(durMs)
         val latestTotalMsAudio by rememberUpdatedState(totalMs)
+        val latestPlayheadMs by rememberUpdatedState(playheadMs)
         val latestPxPerSecAudio by rememberUpdatedState(pixelsPerSecPx)
+        val latestOnSelect by rememberUpdatedState(onSelect)
         val latestOnOffsetChange by rememberUpdatedState(onOffsetChange)
+        val latestOnWindowChange by rememberUpdatedState(onWindowChange)
+        val latestOnSnapChanged by rememberUpdatedState(onSnapGuideChanged)
+
         Box(
             modifier = Modifier
                 .offset(x = offsetDp)
@@ -1313,17 +1346,34 @@ private fun DraggableAudioTrackBar(
                     shape = RoundedCornerShape(if (kineMasterMode) 5.dp else 6.dp)
                 )
                 .clickable(onClick = onSelect)
-                .pointerInput(track.id) {
+                .pointerInput(track.id, "audio_move") {
                     var accumMs = 0f
+                    var dragDurMs = 500L
                     detectHorizontalDragGestures(
-                        onDragStart = { accumMs = latestTrackOffsetMs.toFloat() }
+                        onDragStart = {
+                            accumMs = latestTrackOffsetMs.toFloat()
+                            dragDurMs = latestTrackDurMs
+                            latestOnSelect()
+                            latestOnSnapChanged(false)
+                        },
+                        onDragEnd = { latestOnSnapChanged(false) },
+                        onDragCancel = { latestOnSnapChanged(false) }
                     ) { change, dragAmount ->
                         change.consume()
                         if (!dragAmount.isFinite()) return@detectHorizontalDragGestures
                         val pps = latestPxPerSecAudio.takeIf { it.isFinite() && it > 0f } ?: 1f
-                        val maxOff = (latestTotalMsAudio - 500L).coerceAtLeast(0L).toFloat()
-                        accumMs = safeCoerceFloat(accumMs + (dragAmount / pps) * 1000f, 0f, maxOff)
-                        latestOnOffsetChange(accumMs.roundToLong())
+                        val maxOffLong = (latestTotalMsAudio - dragDurMs).coerceAtLeast(0L)
+                        accumMs = safeCoerceFloat(accumMs + (dragAmount / pps) * 1000f, 0f, maxOffLong.toFloat())
+                        val rawStart = accumMs.roundToLong()
+                        val (snapStart, startSnapped) = snapMsToPlayhead(rawStart, latestPlayheadMs)
+                        val (snapEnd, endSnapped) = snapMsToPlayhead(rawStart + dragDurMs, latestPlayheadMs)
+                        val finalStart = when {
+                            startSnapped -> safeCoerceLong(snapStart, 0L, maxOffLong)
+                            endSnapped -> safeCoerceLong(snapEnd - dragDurMs, 0L, maxOffLong)
+                            else -> safeCoerceLong(rawStart, 0L, maxOffLong)
+                        }
+                        latestOnSnapChanged(startSnapped || endSnapped)
+                        latestOnOffsetChange(finalStart)
                     }
                 }
                 .testTag("timeline_audio_track_${track.id}")
@@ -1346,7 +1396,10 @@ private fun DraggableAudioTrackBar(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 5.dp),
+                    .padding(
+                        start = if (selected) handleWidth + 4.dp else 5.dp,
+                        end = if (selected) handleWidth + 4.dp else 5.dp
+                    ),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
@@ -1373,7 +1426,7 @@ private fun DraggableAudioTrackBar(
                         modifier = Modifier
                             .size(20.dp)
                             .clip(RoundedCornerShape(4.dp))
-                            .background(Color(0xFFEF4444))
+                            .background(Color(0xFFE11D48))
                             .clickable { onDelete() }
                             .testTag("timeline_audio_delete_${track.id}"),
                         contentAlignment = Alignment.Center
@@ -1388,6 +1441,122 @@ private fun DraggableAudioTrackBar(
                 }
             }
         }
+
+        // Selected Audio Track: Teal grip trim/expand handles (LTR: right->left trims, left->right expands)
+        if (selected) {
+            Box(
+                modifier = Modifier
+                    .offset(x = offsetDp)
+                    .width(handleWidth)
+                    .fillMaxHeight()
+                    .padding(vertical = 1.dp)
+                    .clip(RoundedCornerShape(topStart = 5.dp, bottomStart = 5.dp))
+                    .background(selectedAccent),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(16.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF0F121D))
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .offset(x = offsetDp + barWidthDp - handleWidth)
+                    .width(handleWidth)
+                    .fillMaxHeight()
+                    .padding(vertical = 1.dp)
+                    .clip(RoundedCornerShape(topEnd = 5.dp, bottomEnd = 5.dp))
+                    .background(selectedAccent),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(16.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF0F121D))
+                )
+            }
+
+            // Left handle touch target (straddles outer left edge to avoid stealing taps from mute button)
+            Box(
+                modifier = Modifier
+                    .offset(x = offsetDp - 20.dp)
+                    .width(32.dp)
+                    .fillMaxHeight()
+                    .zIndex(3f)
+                    .pointerInput(track.id, "audio_left_trim") {
+                        var startTrack = latestTrack
+                        var accumDeltaPx = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                startTrack = latestTrack
+                                accumDeltaPx = 0f
+                                latestOnSelect()
+                                latestOnSnapChanged(false)
+                            },
+                            onDragEnd = { latestOnSnapChanged(false) },
+                            onDragCancel = { latestOnSnapChanged(false) }
+                        ) { change, dragAmount ->
+                            change.consume()
+                            if (!dragAmount.isFinite()) return@detectHorizontalDragGestures
+                            val pps = latestPxPerSecAudio.takeIf { it.isFinite() && it > 0f } ?: 1f
+                            accumDeltaPx += dragAmount
+                            val rawDeltaMs = ((accumDeltaPx / pps) * 1000f).roundToLong()
+                            val candidate = trimAudioTrackLeft(startTrack, rawDeltaMs, latestTotalMsAudio)
+                            val (snappedOffset, didSnap) = snapMsToPlayhead(candidate.offsetMs, latestPlayheadMs)
+                            val finalTrack = if (didSnap) {
+                                trimAudioTrackLeft(startTrack, snappedOffset - startTrack.offsetMs, latestTotalMsAudio)
+                            } else candidate
+                            latestOnSnapChanged(didSnap)
+                            latestOnWindowChange(finalTrack.offsetMs, finalTrack.durationMs, finalTrack.trimStartMs)
+                        }
+                    }
+                    .testTag("timeline_audio_trim_left_${track.id}")
+            )
+
+            // Right handle touch target (straddles outer right edge to avoid stealing taps from delete button)
+            Box(
+                modifier = Modifier
+                    .offset(x = offsetDp + barWidthDp - 12.dp)
+                    .width(32.dp)
+                    .fillMaxHeight()
+                    .zIndex(3f)
+                    .pointerInput(track.id, "audio_right_trim") {
+                        var startTrack = latestTrack
+                        var accumDeltaPx = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                startTrack = latestTrack
+                                accumDeltaPx = 0f
+                                latestOnSelect()
+                                latestOnSnapChanged(false)
+                            },
+                            onDragEnd = { latestOnSnapChanged(false) },
+                            onDragCancel = { latestOnSnapChanged(false) }
+                        ) { change, dragAmount ->
+                            change.consume()
+                            if (!dragAmount.isFinite()) return@detectHorizontalDragGestures
+                            val pps = latestPxPerSecAudio.takeIf { it.isFinite() && it > 0f } ?: 1f
+                            accumDeltaPx += dragAmount
+                            val rawDeltaMs = ((accumDeltaPx / pps) * 1000f).roundToLong()
+                            val candidate = trimAudioTrackRight(startTrack, rawDeltaMs, latestTotalMsAudio)
+                            val candEnd = candidate.offsetMs + candidate.durationMs
+                            val (snappedEnd, didSnap) = snapMsToPlayhead(candEnd, latestPlayheadMs)
+                            val baseDur = if (startTrack.durationMs > 0L) startTrack.durationMs else (latestTotalMsAudio - startTrack.offsetMs).coerceAtLeast(350L)
+                            val finalTrack = if (didSnap) {
+                                trimAudioTrackRight(startTrack, (snappedEnd - startTrack.offsetMs) - baseDur, latestTotalMsAudio)
+                            } else candidate
+                            latestOnSnapChanged(didSnap)
+                            latestOnWindowChange(finalTrack.offsetMs, finalTrack.durationMs, finalTrack.trimStartMs)
+                        }
+                    }
+                    .testTag("timeline_audio_trim_right_${track.id}")
+            )
+        }
     }
 }
 
@@ -1399,7 +1568,7 @@ private fun TimelineClipTile(
     height: Dp = 64.dp,
     selected: Boolean,
     kineMasterMode: Boolean = false,
-    selectedAccent: Color = Color(0xFFFACC15),
+    selectedAccent: Color = Color(0xFF5EEAD4),
     pixelsPerSecPx: Float = 52f,
     playheadSourceMs: Long = 0L,
     mediaEngine: MediaEngine,
@@ -1747,6 +1916,7 @@ private fun TrimFilmstrip(
     val playheadRatio = (playheadMs / duration).coerceIn(0f, 1f)
     val minGapMs = if (clip.safeDurationMs <= 500L) clip.safeDurationMs / 2L else 250L
 
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
@@ -1866,5 +2036,6 @@ private fun TrimFilmstrip(
                 Box(modifier = Modifier.size(width = 4.dp, height = (stripHeight * 0.56f)).clip(CircleShape).background(vmColors.trimRail))
             }
         }
+    }
     }
 }

@@ -509,6 +509,8 @@ class EditorFeaturesUnitTest {
         assertEquals(track.id, updated.audioTracks.first().id)
         assertEquals(3500L, track.offsetMs)
         assertEquals(5900L, track.durationMs)
+        assertEquals(0L, track.trimStartMs)
+        assertEquals(5900L, track.sourceDurationMs)
         assertEquals(1.2f, track.volume, 0.001f)
         assertFalse(track.muted)
         assertTrue(updated.clips[1].audioSettings.muted)
@@ -547,7 +549,44 @@ class EditorFeaturesUnitTest {
         val (updated, track) = res!!
         assertEquals(2000L, track.offsetMs)
         assertEquals(4000L, track.durationMs)
+        assertEquals(0L, track.trimStartMs)
+        assertEquals(4200L, track.sourceDurationMs)
         assertTrue(updated.layers.first().muteVideoAudio)
         assertEquals(1, updated.audioTracks.size)
+    }
+
+    @Test
+    fun audioTrackTrimAndExpand_obeyStrictLtrRules() {
+        val track = com.videomix.android.domain.AudioTrackItem(
+            id = "a1",
+            uriString = "file:///audio.m4a",
+            name = "Extracted Audio",
+            offsetMs = 2000L,
+            durationMs = 4000L,
+            trimStartMs = 0L,
+            sourceDurationMs = 5000L
+        )
+
+        // Right-to-left on right handle trims/shrinks duration
+        val trimmedRight = com.videomix.android.domain.trimAudioTrackRight(track, deltaMs = -1500L, totalMs = 10000L)
+        assertEquals(2000L, trimmedRight.offsetMs)
+        assertEquals(2500L, trimmedRight.durationMs)
+
+        // Left-to-right on right handle expands up to sourceDurationMs (5000ms)
+        val expandedRight = com.videomix.android.domain.trimAudioTrackRight(trimmedRight, deltaMs = 4000L, totalMs = 10000L)
+        assertEquals(2000L, expandedRight.offsetMs)
+        assertEquals(5000L, expandedRight.durationMs)
+
+        // Left-to-right on left handle trims start and shrinks duration
+        val trimmedLeft = com.videomix.android.domain.trimAudioTrackLeft(track, deltaMs = 1000L, totalMs = 10000L)
+        assertEquals(3000L, trimmedLeft.offsetMs)
+        assertEquals(3000L, trimmedLeft.durationMs)
+        assertEquals(1000L, trimmedLeft.trimStartMs)
+
+        // Right-to-left on left handle expands start back to trimStartMs = 0ms
+        val expandedLeft = com.videomix.android.domain.trimAudioTrackLeft(trimmedLeft, deltaMs = -2000L, totalMs = 10000L)
+        assertEquals(2000L, expandedLeft.offsetMs)
+        assertEquals(4000L, expandedLeft.durationMs)
+        assertEquals(0L, expandedLeft.trimStartMs)
     }
 }

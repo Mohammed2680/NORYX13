@@ -108,8 +108,16 @@ object FontManager {
         if (!exists()) mkdirs()
     }
 
-    fun fontFile(context: Context, record: ImportedFontRecord): File =
-        File(fontsDir(context), record.fileName)
+    fun fontFile(context: Context, record: ImportedFontRecord): File {
+        val dir = fontsDir(context)
+        val safeName = File(record.fileName).name
+        val candidate = File(dir, safeName)
+        return if (candidate.canonicalPath.startsWith(dir.canonicalPath + File.separator)) {
+            candidate
+        } else {
+            File(dir, "invalid_font")
+        }
+    }
 
     /**
      * Copies a user-picked .ttf or .otf document into app-internal storage, validates it via
@@ -131,24 +139,29 @@ object FontManager {
         val storedFileName = "${id}.${ext}"
         val targetFile = File(fontsDir(context), storedFileName)
 
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            var totalBytes = 0L
-            targetFile.outputStream().use { output ->
-                val buffer = ByteArray(16 * 1024)
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read <= 0) break
-                    totalBytes += read
-                    if (totalBytes > MAX_FONT_BYTES) {
-                        throw IllegalArgumentException("Font file exceeds 20 MB limit.")
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                var totalBytes = 0L
+                targetFile.outputStream().use { output ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        totalBytes += read
+                        if (totalBytes > MAX_FONT_BYTES) {
+                            throw IllegalArgumentException("Font file exceeds 20 MB limit.")
+                        }
+                        output.write(buffer, 0, read)
                     }
-                    output.write(buffer, 0, read)
                 }
-            }
-            if (totalBytes < 256L) {
-                throw IllegalArgumentException("Font file is empty or invalid.")
-            }
-        } ?: throw IllegalArgumentException("Unable to read selected font file.")
+                if (totalBytes < 256L) {
+                    throw IllegalArgumentException("Font file is empty or invalid.")
+                }
+            } ?: throw IllegalArgumentException("Unable to read selected font file.")
+        } catch (t: Throwable) {
+            targetFile.delete()
+            throw t
+        }
 
         // Validate SFNT/TrueType/OpenType magic header + Android Typeface parsing
         val header = ByteArray(4)

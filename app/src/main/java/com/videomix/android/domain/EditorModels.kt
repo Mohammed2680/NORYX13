@@ -421,6 +421,8 @@ data class AudioTrackItem(
     val speed: Float = 1.0f,
     val offsetMs: Long = 0L,
     val durationMs: Long = 0L,
+    val trimStartMs: Long = 0L,
+    val sourceDurationMs: Long = 0L,
     val muted: Boolean = false,
     val fadeInSec: Float = 0f,
     val fadeOutSec: Float = 0f,
@@ -846,6 +848,8 @@ fun extractClipAudioAsLayer(
         speed = 1.0f,
         offsetMs = offsetMs,
         durationMs = trackDurationMs,
+        trimStartMs = 0L,
+        sourceDurationMs = trackDurationMs,
         muted = false,
         fadeInSec = clip.audioSettings.fadeInSec,
         fadeOutSec = clip.audioSettings.fadeOutSec,
@@ -878,6 +882,8 @@ fun extractVideoLayerAudioAsLayer(
 ): Pair<EditorDraft, AudioTrackItem>? {
     val layer = draft.layers.firstOrNull { it.id == layerId } ?: return null
     val windowMs = (layer.endMs - layer.startMs).coerceAtLeast(350L)
+    val initialDurationMs = if (durationMs > 0L) minOf(durationMs, windowMs) else windowMs
+    val fullSourceMs = if (durationMs > 0L) maxOf(durationMs, initialDurationMs) else windowMs
     val newTrack = AudioTrackItem(
         uriString = extractedUri,
         name = displayName,
@@ -885,7 +891,9 @@ fun extractVideoLayerAudioAsLayer(
         volume = 1.0f,
         speed = 1.0f,
         offsetMs = layer.startMs.coerceAtLeast(0L),
-        durationMs = if (durationMs > 0L) minOf(durationMs, windowMs) else windowMs,
+        durationMs = initialDurationMs,
+        trimStartMs = 0L,
+        sourceDurationMs = fullSourceMs,
         muted = false
     )
     val nextLayers = draft.layers.map {
@@ -937,3 +945,69 @@ fun duplicateAudioTrackInDraft(draft: EditorDraft, trackId: String): Pair<Editor
     )
     return updatedDraft to copy
 }
+
+/**
+ * Computes the updated [AudioTrackItem] when moving its start edge on an LTR timeline.
+ * - Positive [deltaMs] (dragging left-to-right) trims the start and shrinks the bar.
+ * - Negative [deltaMs] (dragging right-to-left) expands the start toward 0ms up to available source audio.
+ */
+fun trimAudioTrackLeft(
+    track: AudioTrackItem,
+    deltaMs: Long,
+    totalMs: Long,
+    minDurationMs: Long = 350L
+): AudioTrackItem {
+    val safeTotal = totalMs.coerceAtLeast(minDurationMs)
+    val safeSpeed = track.speed.takeIf { it.isFinite() && it >= 0.25f } ?: 1.0f
+    val startOffset = track.offsetMs.coerceIn(0L, (safeTotal - minDurationMs).coerceAtLeast(0L))
+    val currentDur = if (track.durationMs > 0L) {
+        track.durationMs.coerceIn(minDurationMs, (safeTotal - startOffset).coerceAtLeast(minDurationMs))
+    } else {
+        (safeTotal - startOffset).coerceAtLeast(minDurationMs)
+    }
+    val endOffset = (startOffset + currentDur).coerceAtMost(safeTotal)
+    val maxStart = (endOffset - minDurationMs).coerceAtLeast(0L)
+    val safeTrimStart = track.trimStartMs.coerceAtLeast(0L)
+    val maxExpandLeftBySource = (safeTrimStart / safeSpeed).toLong()
+    val minAllowedStart = (startOffset - maxExpandLeftBySource).coerceAtLeast(0L)
+    val nextStart = (startOffset + deltaMs).coerceIn(minAllowedStart, maxStart)
+    val appliedDelta = nextStart - startOffset
+    val nextTrimStart = (safeTrimStart + (appliedDelta * safeSpeed).toLong()).coerceAtLeast(0L)
+    val nextDur = (endOffset - nextStart).coerceAtLeast(minDurationMs)
+    return track.copy(
+        offsetMs = nextStart,
+        durationMs = nextDur,
+        trimStartMs = nextTrimStart
+    )
+}
+
+/**
+ * Computes the updated [AudioTrackItem] when moving its end edge on an LTR timeline.
+ * - Negative [deltaMs] (dragging right-to-left) trims the end and shrinks the bar.
+ * - Positive [deltaMs] (dragging left-to-right) expands the end up to source duration and [totalMs].
+ */
+fun trimAudioTrackRight(
+    track: AudioTrackItem,
+    deltaMs: Long,
+    totalMs: Long,
+    minDurationMs: Long = 350L
+): AudioTrackItem {
+    val safeTotal = totalMs.coerceAtLeast(minDurationMs)
+    val safeSpeed = track.speed.takeIf { it.isFinite() && it >= 0.25f } ?: 1.0f
+    val startOffset = track.offsetMs.coerceIn(0L, (safeTotal - minDurationMs).coerceAtLeast(0L))
+    val maxTimelineDur = (safeTotal - startOffset).coerceAtLeast(minDurationMs)
+    val maxDurBySource = if (track.sourceDurationMs > 0L) {
+        val availSrc = (track.sourceDurationMs - track.trimStartMs.coerceAtLeast(0L)).coerceAtLeast(minDurationMs)
+        (availSrc / safeSpeed).toLong().coerceAtLeast(minDurationMs)
+    } else {
+        maxTimelineDur
+    }
+    val maxDur = minOf(maxTimelineDur, maxDurBySource).coerceAtLeast(minDurationMs)
+    val currentDur = if (track.durationMs > 0L) track.durationMs.coerceIn(minDurationMs, maxDur) else maxDur
+    val nextDur = (currentDur + deltaMs).coerceIn(minDurationMs, maxDur)
+    return track.copy(
+        offsetMs = startOffset,
+        durationMs = nextDur
+    )
+}
+

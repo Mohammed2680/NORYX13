@@ -8,6 +8,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.MergeType
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
@@ -105,7 +106,6 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Timeline
 import androidx.compose.material.icons.rounded.Visibility
@@ -229,7 +229,7 @@ object VmIcons {
     // Stickers & Previews
     val Star: ImageVector = Icons.Rounded.Star
     val StarOutline: ImageVector = Icons.Rounded.StarBorder
-    val Sort: ImageVector = Icons.Rounded.Sort
+    val Sort: ImageVector = Icons.AutoMirrored.Rounded.Sort
     val Link: ImageVector = Icons.Rounded.Link
     val Curve: ImageVector = Icons.Rounded.Timeline
     val Heart: ImageVector = Icons.Rounded.Favorite
