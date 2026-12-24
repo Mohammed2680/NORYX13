@@ -44,6 +44,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,9 +60,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
@@ -785,52 +788,56 @@ fun ToolEditorScreen(
                                             formatDuration((trimEndMs - trimStartMs).coerceAtLeast(0L))
                                         } else null
                                     )
-                                    ToolFilmstripRow(
-                                        uriString = primaryVideo.uri.toString(),
-                                        durationMs = primaryDurationMs,
-                                        mediaEngine = mediaEngine
-                                    )
-                                    if (kind == ToolKind.TRIM && primaryDurationMs > 200L) {
-                                        val maxSec = (primaryDurationMs / 1000f).coerceAtLeast(0.2f)
-                                        val curStart = (trimStartMs / 1000f).coerceIn(0f, maxSec - 0.1f)
-                                        val curEnd = (trimEndMs / 1000f).coerceIn(curStart + 0.1f, maxSec)
-                                        RangeSlider(
-                                            value = curStart..curEnd,
-                                            onValueChange = { range ->
-                                                trimStartMs = (range.start * 1000f).toLong().coerceIn(0L, primaryDurationMs - 100L)
-                                                trimEndMs = (range.endInclusive * 1000f).toLong().coerceIn(trimStartMs + 100L, primaryDurationMs)
-                                                startSecText = String.format(Locale.US, "%.2f", trimStartMs / 1000.0)
-                                                endSecText = String.format(Locale.US, "%.2f", trimEndMs / 1000.0)
-                                            },
-                                            valueRange = 0f..maxSec
-                                        )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)) {
-                                            VmTextField(
-                                                value = startSecText,
-                                                onValueChange = { raw ->
-                                                    startSecText = raw
-                                                    raw.replace(',', '.').toDoubleOrNull()?.takeIf { it >= 0 }?.let { sec ->
-                                                        trimStartMs = (sec * 1000).toLong()
-                                                            .coerceIn(0L, (trimEndMs - 100L).coerceAtLeast(0L))
-                                                    }
-                                                },
-                                                label = tr("البداية (ث)", "Start (s)"),
-                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                                modifier = Modifier.weight(1f)
+                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)) {
+                                            ToolFilmstripRow(
+                                                uriString = primaryVideo.uri.toString(),
+                                                durationMs = primaryDurationMs,
+                                                mediaEngine = mediaEngine
                                             )
-                                            VmTextField(
-                                                value = endSecText,
-                                                onValueChange = { raw ->
-                                                    endSecText = raw
-                                                    raw.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 }?.let { sec ->
-                                                        trimEndMs = (sec * 1000).toLong()
-                                                            .coerceIn((trimStartMs + 100L).coerceAtMost(primaryDurationMs), primaryDurationMs)
-                                                    }
-                                                },
-                                                label = tr("النهاية (ث)", "End (s)"),
-                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                                modifier = Modifier.weight(1f)
-                                            )
+                                            if (kind == ToolKind.TRIM && primaryDurationMs > 200L) {
+                                                val maxSec = (primaryDurationMs / 1000f).coerceAtLeast(0.2f)
+                                                val curStart = (trimStartMs / 1000f).coerceIn(0f, maxSec - 0.1f)
+                                                val curEnd = (trimEndMs / 1000f).coerceIn(curStart + 0.1f, maxSec)
+                                                RangeSlider(
+                                                    value = curStart..curEnd,
+                                                    onValueChange = { range ->
+                                                        trimStartMs = (range.start * 1000f).toLong().coerceIn(0L, primaryDurationMs - 100L)
+                                                        trimEndMs = (range.endInclusive * 1000f).toLong().coerceIn(trimStartMs + 100L, primaryDurationMs)
+                                                        startSecText = String.format(Locale.US, "%.2f", trimStartMs / 1000.0)
+                                                        endSecText = String.format(Locale.US, "%.2f", trimEndMs / 1000.0)
+                                                    },
+                                                    valueRange = 0f..maxSec
+                                                )
+                                                Row(horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)) {
+                                                    VmTextField(
+                                                        value = startSecText,
+                                                        onValueChange = { raw ->
+                                                            startSecText = raw
+                                                            raw.replace(',', '.').toDoubleOrNull()?.takeIf { it >= 0 }?.let { sec ->
+                                                                trimStartMs = (sec * 1000).toLong()
+                                                                    .coerceIn(0L, (trimEndMs - 100L).coerceAtLeast(0L))
+                                                            }
+                                                        },
+                                                        label = tr("البداية (ث)", "Start (s)"),
+                                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    VmTextField(
+                                                        value = endSecText,
+                                                        onValueChange = { raw ->
+                                                            endSecText = raw
+                                                            raw.replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 }?.let { sec ->
+                                                                trimEndMs = (sec * 1000).toLong()
+                                                                    .coerceIn((trimStartMs + 100L).coerceAtMost(primaryDurationMs), primaryDurationMs)
+                                                            }
+                                                        },
+                                                        label = tr("النهاية (ث)", "End (s)"),
+                                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }

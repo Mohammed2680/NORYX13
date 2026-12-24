@@ -1248,21 +1248,31 @@ fun FullEditorScreen(
                         val probedDur = mediaEngine.probeAudioDurationMs(audioUri)
                         val labelBase = clip.name.substringBeforeLast('.').ifBlank { trSync(isArabic, "مقطع", "Clip") }
                         val displayName = trSync(isArabic, "صوت مستخرج · $labelBase", "Extracted · $labelBase")
+                        val shouldAutoMute = editorSettings.autoMuteAfterAudioExtract
                         val (nextDraft, newTrack) = extractClipAudioAsLayer(
                             draft = draft,
                             clipIndex = clipIdx,
                             extractedUri = audioUri.toString(),
                             displayName = displayName,
-                            durationMs = if (probedDur > 0L) probedDur else clip.outputDurationMs
+                            durationMs = if (probedDur > 0L) probedDur else clip.outputDurationMs,
+                            autoMuteSource = shouldAutoMute
                         )
                         commitDraft(nextDraft, true)
                         selectionMode = EditorSelectionMode.AudioTrack(newTrack.id)
                         notify(
-                            trSync(
-                                isArabic,
-                                "تم استخراج الصوت كطبقة مستقلة أسفل المقطع وكتم الصوت الأصلي.",
-                                "Audio extracted as a timeline layer and source clip muted."
-                            )
+                            if (shouldAutoMute) {
+                                trSync(
+                                    isArabic,
+                                    "تم استخراج الصوت كطبقة مستقلة أسفل المقطع وكتم الصوت الأصلي.",
+                                    "Audio extracted as a timeline layer and source clip muted."
+                                )
+                            } else {
+                                trSync(
+                                    isArabic,
+                                    "تم استخراج الصوت كطبقة مستقلة أسفل المقطع.",
+                                    "Audio extracted as a timeline layer."
+                                )
+                            }
                         )
                     } catch (_: CancellationException) {
                         notify(trSync(isArabic, "أُلغي استخراج الصوت.", "Audio extraction cancelled."))
@@ -1289,22 +1299,32 @@ fun FullEditorScreen(
                     val probedDur = mediaEngine.probeAudioDurationMs(audioUri)
                     val labelBase = layer.name.substringBeforeLast('.').ifBlank { trSync(isArabic, "طبقة فيديو", "Video layer") }
                     val displayName = trSync(isArabic, "صوت مستخرج · $labelBase", "Extracted · $labelBase")
+                    val shouldAutoMute = editorSettings.autoMuteAfterAudioExtract
                     val extracted = extractVideoLayerAudioAsLayer(
                         draft = draft,
                         layerId = layer.id,
                         extractedUri = audioUri.toString(),
                         displayName = displayName,
-                        durationMs = probedDur
+                        durationMs = probedDur,
+                        autoMuteSource = shouldAutoMute
                     )
                     if (extracted != null) {
                         commitDraft(extracted.first, true)
                         selectionMode = EditorSelectionMode.AudioTrack(extracted.second.id)
                         notify(
-                            trSync(
-                                isArabic,
-                                "تم استخراج صوت الطبقة كمسار صوتي مستقل وكتم الطبقة الأصلية.",
-                                "Layer audio extracted as a timeline track and source layer muted."
-                            )
+                            if (shouldAutoMute) {
+                                trSync(
+                                    isArabic,
+                                    "تم استخراج صوت الطبقة كمسار صوتي مستقل وكتم الطبقة الأصلية.",
+                                    "Layer audio extracted as a timeline track and source layer muted."
+                                )
+                            } else {
+                                trSync(
+                                    isArabic,
+                                    "تم استخراج صوت الطبقة كمسار صوتي مستقل.",
+                                    "Layer audio extracted as a timeline track."
+                                )
+                            }
                         )
                     }
                 } catch (_: CancellationException) {
@@ -1728,6 +1748,33 @@ fun FullEditorScreen(
             zIndex = nextZ,
             stickerKey = key,
             animatedStickerType = AnimatedStickerType.VECTOR
+        )
+        commitDraft(
+            draft.copy(
+                layers = draft.layers + layer,
+                selectedLayerId = layer.id
+            ),
+            true
+        )
+        selectionMode = EditorSelectionMode.Layer(layer.id)
+        scope.launch { listState.animateScrollToItem(if (exportJobs.isNotEmpty()) 3 else 2) }
+    }
+
+    val addLottieStickerWithUri: (String) -> Unit = { uri ->
+        val totalDur = draft.outputDurationMs.coerceAtLeast(4500L)
+        val start = currentTimelineMs.coerceIn(0L, (totalDur - 500L).coerceAtLeast(0L))
+        val end = (start + 4500L).coerceAtMost(totalDur)
+        val nextZ = (draft.layers.maxOfOrNull { it.zIndex } ?: 0) + 1
+        val count = draft.layers.count { it.type == LayerType.STICKER } + 1
+        val layer = EditorLayer(
+            name = trSync(isArabic, "ملصق متحرك $count", "Animated Sticker $count"),
+            type = LayerType.STICKER,
+            startMs = start,
+            endMs = end,
+            zIndex = nextZ,
+            animatedStickerType = AnimatedStickerType.LOTTIE,
+            animatedStickerUri = uri,
+            animatedStickerLoop = true
         )
         commitDraft(
             draft.copy(
@@ -3046,7 +3093,8 @@ fun FullEditorScreen(
                         }
                     },
                     onAddEffectAsLayer = addEffectAsLayer,
-                    onAddStaticStickerWithKey = addStaticStickerWithKey
+                    onAddStaticStickerWithKey = addStaticStickerWithKey,
+                    onAddLottieStickerWithUri = addLottieStickerWithUri
                 )
             }
 

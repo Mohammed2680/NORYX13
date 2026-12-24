@@ -126,7 +126,8 @@ data class EditorSettings(
     val defaultPhotoDurationSec: Float = 4.5f,
     val defaultTransitionDurationSec: Float = 1.5f,
     val autoDuckAudio: Boolean = false,
-    val defaultAudioFade: Boolean = false
+    val defaultAudioFade: Boolean = false,
+    val autoMuteAfterAudioExtract: Boolean = true
 )
 
 @Serializable

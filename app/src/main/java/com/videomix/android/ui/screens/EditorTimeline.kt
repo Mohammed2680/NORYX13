@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -126,6 +127,12 @@ internal fun snapMsToPlayhead(
         candidateMs to false
     }
 }
+
+private data class TrimDragTooltip(
+    val durationMs: Long,
+    val edgeMs: Long,
+    val isStartEdge: Boolean
+)
 
 internal fun trimClipLeftOfPlayhead(
     clip: EditorClip,
@@ -283,6 +290,7 @@ fun EditorTimeline(
     val playheadAccent = Color(0xFF818CF8)
     val selectedClipYellow = Color(0xFF5EEAD4)
     var snapGuideActive by remember { mutableStateOf(false) }
+    var activeTrimTooltip by remember { mutableStateOf<TrimDragTooltip?>(null) }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -506,17 +514,20 @@ fun EditorTimeline(
                         ) {
                             Box(
                                 modifier = Modifier
+                                    .wrapContentWidth(align = Alignment.Start, unbounded = true)
                                     .offset { IntOffset(-scrollState.value, 0) }
                                     .padding(horizontal = halfViewportDp)
                             ) {
-                                CanvasTimelineRuler(
-                                    totalMs = totalMs,
-                                    pixelsPerSecDp = pixelsPerSecDp,
-                                    scrollXPx = scrollState.value.toFloat(),
-                                    viewportWidthPx = viewportWidthPx,
-                                    kineMasterMode = kineMasterMode,
-                                    onSeekMs = onSeekTimeline
-                                )
+                                Box(modifier = Modifier.width(totalWidthDp)) {
+                                    CanvasTimelineRuler(
+                                        totalMs = totalMs,
+                                        pixelsPerSecDp = pixelsPerSecDp,
+                                        scrollXPx = scrollState.value.toFloat(),
+                                        viewportWidthPx = viewportWidthPx,
+                                        kineMasterMode = kineMasterMode,
+                                        onSeekMs = onSeekTimeline
+                                    )
+                                }
                             }
                         }
 
@@ -574,7 +585,8 @@ fun EditorTimeline(
                                         mediaEngine = mediaEngine,
                                         onClick = { onSelectClip(index) },
                                         onTrimChanged = onTrimChanged,
-                                        onSnapGuideChanged = { snapGuideActive = it }
+                                        onSnapGuideChanged = { snapGuideActive = it },
+                                        onTrimTooltipChanged = { activeTrimTooltip = it }
                                     )
                                 if (index < draft.clips.lastIndex) {
                                     val boundarySettings = draft.transitionForBoundary(index)
@@ -930,8 +942,14 @@ fun EditorTimeline(
                                                             latestOnSelectLayer(layer.id)
                                                             latestOnSnapChanged(false)
                                                         },
-                                                        onDragEnd = { latestOnSnapChanged(false) },
-                                                        onDragCancel = { latestOnSnapChanged(false) }
+                                                        onDragEnd = {
+                                                            latestOnSnapChanged(false)
+                                                            activeTrimTooltip = null
+                                                        },
+                                                        onDragCancel = {
+                                                            latestOnSnapChanged(false)
+                                                            activeTrimTooltip = null
+                                                        }
                                                     ) { change, dragAmount ->
                                                         change.consume()
                                                         if (!dragAmount.isFinite()) return@detectHorizontalDragGestures
@@ -940,8 +958,14 @@ fun EditorTimeline(
                                                         accumStartMs = safeCoerceFloat(accumStartMs + (dragAmount / pps) * 1000f, 0f, maxStartLong.toFloat())
                                                         val (snapped, didSnap) = snapMsToPlayhead(accumStartMs.roundToLong(), latestPlayheadMs)
                                                         val finalStart = safeCoerceLong(snapped, 0L, maxStartLong)
+                                                        val nextEnd = latestLayerEnd.coerceAtLeast(finalStart + 1L)
                                                         latestOnSnapChanged(didSnap)
-                                                        latestOnMoveLayerWindow(layer.id, finalStart, latestLayerEnd.coerceAtLeast(finalStart + 1L))
+                                                        activeTrimTooltip = TrimDragTooltip(
+                                                            durationMs = (nextEnd - finalStart).coerceAtLeast(0L),
+                                                            edgeMs = finalStart,
+                                                            isStartEdge = true
+                                                        )
+                                                        latestOnMoveLayerWindow(layer.id, finalStart, nextEnd)
                                                     }
                                                 }
                                                 .testTag("timeline_layer_trim_left_${layer.id}")
@@ -960,8 +984,14 @@ fun EditorTimeline(
                                                             latestOnSelectLayer(layer.id)
                                                             latestOnSnapChanged(false)
                                                         },
-                                                        onDragEnd = { latestOnSnapChanged(false) },
-                                                        onDragCancel = { latestOnSnapChanged(false) }
+                                                        onDragEnd = {
+                                                            latestOnSnapChanged(false)
+                                                            activeTrimTooltip = null
+                                                        },
+                                                        onDragCancel = {
+                                                            latestOnSnapChanged(false)
+                                                            activeTrimTooltip = null
+                                                        }
                                                     ) { change, dragAmount ->
                                                         change.consume()
                                                         if (!dragAmount.isFinite()) return@detectHorizontalDragGestures
@@ -972,6 +1002,11 @@ fun EditorTimeline(
                                                         val (snapped, didSnap) = snapMsToPlayhead(accumEndMs.roundToLong(), latestPlayheadMs)
                                                         val finalEnd = safeCoerceLong(snapped, minEndLong, safeTotal)
                                                         latestOnSnapChanged(didSnap)
+                                                        activeTrimTooltip = TrimDragTooltip(
+                                                            durationMs = (finalEnd - latestLayerStart).coerceAtLeast(0L),
+                                                            edgeMs = finalEnd,
+                                                            isStartEdge = false
+                                                        )
                                                         latestOnMoveLayerWindow(layer.id, latestLayerStart, finalEnd)
                                                     }
                                                 }
@@ -999,6 +1034,7 @@ fun EditorTimeline(
                                     onAudioTrackWindowChange(track.id, nextOff, nextDur, nextTrimStart)
                                 },
                                 onSnapGuideChanged = { snapGuideActive = it },
+                                onTrimTooltipChanged = { activeTrimTooltip = it },
                                 onToggleMute = { onToggleAudioTrackMute(track.id) },
                                 onDelete = { onDeleteAudioTrack(track.id) }
                             )
@@ -1086,7 +1122,7 @@ fun EditorTimeline(
                     }
                 }
 
-                // Total Duration white pill badge pinned at top-end (matches both reference screenshots)
+                // Total Duration white pill badge pinned at top-end (shown cleanly in every layout)
                 if (kineMasterMode) {
                     Box(
                         modifier = Modifier
@@ -1101,6 +1137,35 @@ fun EditorTimeline(
                             fontSize = 9.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFF141418),
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                // Live floating trim/expand tooltip pill shown while dragging any clip, layer, or audio handle
+                activeTrimTooltip?.let { tip ->
+                    val edgeLabel = if (tip.isStartEdge) {
+                        tr("بداية القص", "Trim Start")
+                    } else {
+                        tr("انتهاء القص", "Trim End")
+                    }
+                    val durLabel = tr("المدة", "Duration")
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 2.dp)
+                            .zIndex(8f)
+                            .clip(RoundedCornerShape(VmRadius.pill))
+                            .background(Color(0xF5FFFFFF))
+                            .border(1.dp, selectedClipYellow, RoundedCornerShape(VmRadius.pill))
+                            .padding(horizontal = 10.dp, vertical = 3.dp)
+                            .testTag("timeline_live_trim_tooltip")
+                    ) {
+                        Text(
+                            text = "$durLabel: ${formatMsTimecode(tip.durationMs)}  ·  $edgeLabel: ${formatMsTimecode(tip.edgeMs)}",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF141826),
                             maxLines = 1
                         )
                     }
@@ -1285,6 +1350,7 @@ private fun DraggableAudioTrackBar(
     onOffsetChange: (Long) -> Unit,
     onWindowChange: (offsetMs: Long, durationMs: Long, trimStartMs: Long) -> Unit = { off, _, _ -> onOffsetChange(off) },
     onSnapGuideChanged: (Boolean) -> Unit = {},
+    onTrimTooltipChanged: (TrimDragTooltip?) -> Unit = {},
     onToggleMute: () -> Unit,
     onDelete: () -> Unit = {}
 ) {
@@ -1323,6 +1389,7 @@ private fun DraggableAudioTrackBar(
         val latestOnOffsetChange by rememberUpdatedState(onOffsetChange)
         val latestOnWindowChange by rememberUpdatedState(onWindowChange)
         val latestOnSnapChanged by rememberUpdatedState(onSnapGuideChanged)
+        val latestOnTooltipChanged by rememberUpdatedState(onTrimTooltipChanged)
 
         Box(
             modifier = Modifier
@@ -1379,13 +1446,19 @@ private fun DraggableAudioTrackBar(
                 .testTag("timeline_audio_track_${track.id}")
         ) {
             if (peaks.isNotEmpty()) {
+                val srcDur = (if (track.sourceDurationMs > 0L) track.sourceDurationMs else durMs).coerceAtLeast(1L)
+                val startFrac = (track.trimStartMs.coerceAtLeast(0L).toFloat() / srcDur.toFloat()).coerceIn(0f, 0.99f)
+                val endFrac = ((track.trimStartMs.coerceAtLeast(0L) + durMs).toFloat() / srcDur.toFloat()).coerceIn(startFrac + 0.01f, 1f)
+                val firstIdx = (startFrac * peaks.size).toInt().coerceIn(0, peaks.lastIndex)
+                val lastIdx = ceil(endFrac * peaks.size).toInt().coerceIn(firstIdx + 1, peaks.size)
+                val visiblePeaks = peaks.subList(firstIdx, lastIdx)
                 Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 2.dp)) {
-                    val step = size.width / peaks.size
+                    val step = size.width / visiblePeaks.size.coerceAtLeast(1)
                     val barW = (step * 0.58f).coerceAtLeast(1.5f)
-                    peaks.forEachIndexed { idx, amp ->
+                    visiblePeaks.forEachIndexed { idx, amp ->
                         val h = (amp * size.height).coerceAtLeast(2.5f)
                         drawRoundRect(
-                            color = if (kineMasterMode) Color.White.copy(alpha = 0.42f) else barColor.copy(alpha = 0.65f),
+                            color = if (kineMasterMode) Color.White.copy(alpha = 0.44f) else barColor.copy(alpha = 0.65f),
                             topLeft = Offset(idx * step, (size.height - h) / 2f),
                             size = Size(barW, h),
                             cornerRadius = CornerRadius(1.5f, 1.5f)
@@ -1498,8 +1571,14 @@ private fun DraggableAudioTrackBar(
                                 latestOnSelect()
                                 latestOnSnapChanged(false)
                             },
-                            onDragEnd = { latestOnSnapChanged(false) },
-                            onDragCancel = { latestOnSnapChanged(false) }
+                            onDragEnd = {
+                                latestOnSnapChanged(false)
+                                latestOnTooltipChanged(null)
+                            },
+                            onDragCancel = {
+                                latestOnSnapChanged(false)
+                                latestOnTooltipChanged(null)
+                            }
                         ) { change, dragAmount ->
                             change.consume()
                             if (!dragAmount.isFinite()) return@detectHorizontalDragGestures
@@ -1512,6 +1591,13 @@ private fun DraggableAudioTrackBar(
                                 trimAudioTrackLeft(startTrack, snappedOffset - startTrack.offsetMs, latestTotalMsAudio)
                             } else candidate
                             latestOnSnapChanged(didSnap)
+                            latestOnTooltipChanged(
+                                TrimDragTooltip(
+                                    durationMs = finalTrack.durationMs,
+                                    edgeMs = finalTrack.offsetMs,
+                                    isStartEdge = true
+                                )
+                            )
                             latestOnWindowChange(finalTrack.offsetMs, finalTrack.durationMs, finalTrack.trimStartMs)
                         }
                     }
@@ -1535,8 +1621,14 @@ private fun DraggableAudioTrackBar(
                                 latestOnSelect()
                                 latestOnSnapChanged(false)
                             },
-                            onDragEnd = { latestOnSnapChanged(false) },
-                            onDragCancel = { latestOnSnapChanged(false) }
+                            onDragEnd = {
+                                latestOnSnapChanged(false)
+                                latestOnTooltipChanged(null)
+                            },
+                            onDragCancel = {
+                                latestOnSnapChanged(false)
+                                latestOnTooltipChanged(null)
+                            }
                         ) { change, dragAmount ->
                             change.consume()
                             if (!dragAmount.isFinite()) return@detectHorizontalDragGestures
@@ -1551,6 +1643,13 @@ private fun DraggableAudioTrackBar(
                                 trimAudioTrackRight(startTrack, (snappedEnd - startTrack.offsetMs) - baseDur, latestTotalMsAudio)
                             } else candidate
                             latestOnSnapChanged(didSnap)
+                            latestOnTooltipChanged(
+                                TrimDragTooltip(
+                                    durationMs = finalTrack.durationMs,
+                                    edgeMs = finalTrack.offsetMs + finalTrack.durationMs,
+                                    isStartEdge = false
+                                )
+                            )
                             latestOnWindowChange(finalTrack.offsetMs, finalTrack.durationMs, finalTrack.trimStartMs)
                         }
                     }
@@ -1574,7 +1673,8 @@ private fun TimelineClipTile(
     mediaEngine: MediaEngine,
     onClick: () -> Unit,
     onTrimChanged: (startMs: Long, endMs: Long) -> Unit = { _, _ -> },
-    onSnapGuideChanged: (Boolean) -> Unit = {}
+    onSnapGuideChanged: (Boolean) -> Unit = {},
+    onTrimTooltipChanged: (TrimDragTooltip?) -> Unit = {}
 ) {
     val context = LocalContext.current
     val frameCount = if (kineMasterMode) (width.value / 56f).toInt().coerceIn(1, 6) else 1
@@ -1672,13 +1772,14 @@ private fun TimelineClipTile(
             }
         }
 
-        // Yellow grip trim handles + white start chevron + real drag-to-trim on selected clip edges
-        if (kineMasterMode && selected) {
+        // Teal grip trim/expand handles + live trim tooltip in both portrait and landscape modes
+        if (selected) {
             val latestClipTrim by rememberUpdatedState(clip)
             val latestPxPerSecClip by rememberUpdatedState(pixelsPerSecPx)
             val latestPlayheadClip by rememberUpdatedState(playheadSourceMs)
             val latestOnTrimClip by rememberUpdatedState(onTrimChanged)
             val latestOnSnapClip by rememberUpdatedState(onSnapGuideChanged)
+            val latestOnTooltipClip by rememberUpdatedState(onTrimTooltipChanged)
             val clipHandleW = 14.dp
             val minGapMs = if (clip.safeDurationMs <= 500L) clip.safeDurationMs / 2L else 350L
 
@@ -1701,7 +1802,7 @@ private fun TimelineClipTile(
                             .width(3.dp)
                             .height(22.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF26262A))
+                            .background(Color(0xFF141826))
                     )
                 }
                 Canvas(modifier = Modifier.size(width = 8.dp, height = 14.dp).padding(start = 1.dp)) {
@@ -1728,7 +1829,7 @@ private fun TimelineClipTile(
                         .width(3.dp)
                         .height(22.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF26262A))
+                        .background(Color(0xFF141826))
                 )
             }
 
@@ -1746,8 +1847,14 @@ private fun TimelineClipTile(
                                     accumStartMs = latestClipTrim.safeTrimStartMs.toFloat()
                                     latestOnSnapClip(false)
                                 },
-                                onDragEnd = { latestOnSnapClip(false) },
-                                onDragCancel = { latestOnSnapClip(false) }
+                                onDragEnd = {
+                                    latestOnSnapClip(false)
+                                    latestOnTooltipClip(null)
+                                },
+                                onDragCancel = {
+                                    latestOnSnapClip(false)
+                                    latestOnTooltipClip(null)
+                                }
                             ) { change, dragAmount ->
                                 change.consume()
                                 if (!dragAmount.isFinite()) return@detectHorizontalDragGestures
@@ -1756,11 +1863,16 @@ private fun TimelineClipTile(
                                 val maxStartLong = (latestClipTrim.safeTrimEndMs - minGapMs).coerceAtLeast(0L)
                                 accumStartMs = safeCoerceFloat(accumStartMs + (dragAmount / pps) * 1000f * speed, 0f, maxStartLong.toFloat())
                                 val (snapped, didSnap) = snapMsToPlayhead(accumStartMs.roundToLong(), latestPlayheadClip)
+                                val nextStart = safeCoerceLong(snapped, 0L, maxStartLong)
                                 latestOnSnapClip(didSnap)
-                                latestOnTrimClip(
-                                    safeCoerceLong(snapped, 0L, maxStartLong),
-                                    latestClipTrim.safeTrimEndMs
+                                latestOnTooltipClip(
+                                    TrimDragTooltip(
+                                        durationMs = ((latestClipTrim.safeTrimEndMs - nextStart) / speed).roundToLong().coerceAtLeast(0L),
+                                        edgeMs = nextStart,
+                                        isStartEdge = true
+                                    )
                                 )
+                                latestOnTrimClip(nextStart, latestClipTrim.safeTrimEndMs)
                             }
                         }
                         .testTag("timeline_clip_trim_left_$index")
@@ -1778,8 +1890,14 @@ private fun TimelineClipTile(
                                     accumEndMs = latestClipTrim.safeTrimEndMs.toFloat()
                                     latestOnSnapClip(false)
                                 },
-                                onDragEnd = { latestOnSnapClip(false) },
-                                onDragCancel = { latestOnSnapClip(false) }
+                                onDragEnd = {
+                                    latestOnSnapClip(false)
+                                    latestOnTooltipClip(null)
+                                },
+                                onDragCancel = {
+                                    latestOnSnapClip(false)
+                                    latestOnTooltipClip(null)
+                                }
                             ) { change, dragAmount ->
                                 change.consume()
                                 if (!dragAmount.isFinite()) return@detectHorizontalDragGestures
@@ -1789,11 +1907,16 @@ private fun TimelineClipTile(
                                 val minEndLong = (latestClipTrim.safeTrimStartMs + minGapMs).coerceAtMost(safeDur)
                                 accumEndMs = safeCoerceFloat(accumEndMs + (dragAmount / pps) * 1000f * speed, minEndLong.toFloat(), safeDur.toFloat())
                                 val (snapped, didSnap) = snapMsToPlayhead(accumEndMs.roundToLong(), latestPlayheadClip)
+                                val nextEnd = safeCoerceLong(snapped, minEndLong, safeDur)
                                 latestOnSnapClip(didSnap)
-                                latestOnTrimClip(
-                                    latestClipTrim.safeTrimStartMs,
-                                    safeCoerceLong(snapped, minEndLong, safeDur)
+                                latestOnTooltipClip(
+                                    TrimDragTooltip(
+                                        durationMs = ((nextEnd - latestClipTrim.safeTrimStartMs) / speed).roundToLong().coerceAtLeast(0L),
+                                        edgeMs = nextEnd,
+                                        isStartEdge = false
+                                    )
                                 )
+                                latestOnTrimClip(latestClipTrim.safeTrimStartMs, nextEnd)
                             }
                         }
                         .testTag("timeline_clip_trim_right_$index")
@@ -1801,8 +1924,9 @@ private fun TimelineClipTile(
             }
         }
 
+        val isClipMuted = clip.audioSettings.muted || clip.audioSettings.effectiveVolume <= 0.01f
         if (kineMasterMode) {
-            // Subtle top-start mute icon + clip name label matching both reference screenshots
+            // Subtle top-start mute icon + clip name label
             Row(
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -1813,11 +1937,11 @@ private fun TimelineClipTile(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                if (clip.audioSettings.muted || clip.audioSettings.effectiveVolume <= 0.01f) {
+                if (isClipMuted) {
                     Icon(
                         imageVector = VmIcons.VolumeOff,
-                        contentDescription = null,
-                        tint = Color.White,
+                        contentDescription = tr("مكتوم", "Muted"),
+                        tint = Color(0xFF5EEAD4),
                         modifier = Modifier.size(11.dp)
                     )
                 }
@@ -1831,10 +1955,27 @@ private fun TimelineClipTile(
                 )
             }
         } else {
+            if (isClipMuted) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = if (selected) 16.dp else 4.dp, top = 3.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color.Black.copy(alpha = 0.65f))
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                ) {
+                    Icon(
+                        imageVector = VmIcons.VolumeOff,
+                        contentDescription = tr("مكتوم", "Muted"),
+                        tint = Color(0xFF5EEAD4),
+                        modifier = Modifier.size(11.dp)
+                    )
+                }
+            }
             Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(3.dp),
+                    .padding(end = if (selected) 16.dp else 3.dp, top = 3.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 if (clip.isStillImage) {

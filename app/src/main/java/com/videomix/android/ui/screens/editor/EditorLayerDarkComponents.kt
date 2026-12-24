@@ -608,27 +608,48 @@ fun DarkTrimSplitView(
     onDuplicate: (() -> Unit)? = null
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
-        TrimSplitVisualRow(
+        TrimSplitVisualActionRow(
+            mode = TrimSplitActionMode.TRIM_LEFT,
             label = tr("قص يسار", "Trim Left"),
-            mode = 0,
+            subtitle = tr("إزالة الجزء قبل المؤشر", "Remove before playhead"),
             enabled = canTrimLeft,
             tag = "dark_trim_left",
-            onClick = onTrimLeft
+            onClick = onTrimLeft,
+            labelColor = DarkInspectorPalette.TextPrimary,
+            subtitleColor = DarkInspectorPalette.TextSecondary,
+            activeDiagramColor = Color(0xFF5EEAD4),
+            dimDiagramColor = Color.White.copy(alpha = 0.22f),
+            playheadColor = DarkInspectorPalette.Accent
         )
-        TrimSplitVisualRow(
+        HorizontalDivider(color = DarkInspectorPalette.DividerSubtle, modifier = Modifier.padding(horizontal = 16.dp))
+        TrimSplitVisualActionRow(
+            mode = TrimSplitActionMode.TRIM_RIGHT,
             label = tr("قص يمين", "Trim Right"),
-            mode = 1,
+            subtitle = tr("إزالة الجزء بعد المؤشر", "Remove after playhead"),
             enabled = canTrimRight,
             tag = "dark_trim_right",
-            onClick = onTrimRight
+            onClick = onTrimRight,
+            labelColor = DarkInspectorPalette.TextPrimary,
+            subtitleColor = DarkInspectorPalette.TextSecondary,
+            activeDiagramColor = Color(0xFF5EEAD4),
+            dimDiagramColor = Color.White.copy(alpha = 0.22f),
+            playheadColor = DarkInspectorPalette.Accent
         )
-        TrimSplitVisualRow(
+        HorizontalDivider(color = DarkInspectorPalette.DividerSubtle, modifier = Modifier.padding(horizontal = 16.dp))
+        TrimSplitVisualActionRow(
+            mode = TrimSplitActionMode.SPLIT,
             label = tr("تقسيم", "Split"),
-            mode = 2,
+            subtitle = tr("فصل الطبقة عند موضع المؤشر", "Split at playhead"),
             enabled = canSplit,
             tag = "dark_split_layer",
-            onClick = onSplit
+            onClick = onSplit,
+            labelColor = DarkInspectorPalette.TextPrimary,
+            subtitleColor = DarkInspectorPalette.TextSecondary,
+            activeDiagramColor = Color(0xFF5EEAD4),
+            dimDiagramColor = Color.White.copy(alpha = 0.22f),
+            playheadColor = DarkInspectorPalette.Accent
         )
+        HorizontalDivider(color = DarkInspectorPalette.DividerSubtle, modifier = Modifier.padding(horizontal = 16.dp))
         if (onDuplicate != null) {
             DarkInspectorRow(
                 label = tr("تكرار الطبقة", "Duplicate Layer"),
@@ -647,62 +668,6 @@ fun DarkTrimSplitView(
                 .padding(vertical = 10.dp)
         )
     }
-}
-
-@Composable
-private fun TrimSplitVisualRow(
-    label: String,
-    mode: Int,
-    enabled: Boolean,
-    tag: String,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 52.dp)
-            .alpha(if (enabled) 1f else 0.4f)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 16.dp)
-            .testTag(tag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Canvas(modifier = Modifier.size(width = 30.dp, height = 20.dp)) {
-            val w = size.width
-            val h = size.height
-            val dim = Color.White.copy(alpha = 0.25f)
-            val bright = Color.White.copy(alpha = 0.92f)
-            val cut = DarkInspectorPalette.Accent
-            val r = CornerRadius(4f, 4f)
-            when (mode) {
-                0 -> {
-                    drawRoundRect(color = dim, topLeft = Offset.Zero, size = Size(w * 0.44f, h), cornerRadius = r)
-                    drawRoundRect(color = bright, topLeft = Offset(w * 0.52f, 0f), size = Size(w * 0.48f, h), cornerRadius = r)
-                    drawLine(color = cut, start = Offset(w * 0.48f, -2f), end = Offset(w * 0.48f, h + 2f), strokeWidth = 2.5f)
-                }
-                1 -> {
-                    drawRoundRect(color = bright, topLeft = Offset.Zero, size = Size(w * 0.48f, h), cornerRadius = r)
-                    drawRoundRect(color = dim, topLeft = Offset(w * 0.56f, 0f), size = Size(w * 0.44f, h), cornerRadius = r)
-                    drawLine(color = cut, start = Offset(w * 0.52f, -2f), end = Offset(w * 0.52f, h + 2f), strokeWidth = 2.5f)
-                }
-                else -> {
-                    drawRoundRect(color = bright, topLeft = Offset.Zero, size = Size(w * 0.44f, h), cornerRadius = r)
-                    drawRoundRect(color = bright, topLeft = Offset(w * 0.56f, 0f), size = Size(w * 0.44f, h), cornerRadius = r)
-                    drawLine(color = cut, start = Offset(w * 0.5f, -2f), end = Offset(w * 0.5f, h + 2f), strokeWidth = 2.5f)
-                }
-            }
-        }
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
-            color = DarkInspectorPalette.TextPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-    HorizontalDivider(color = DarkInspectorPalette.DividerSubtle, modifier = Modifier.padding(start = 16.dp))
 }
 
 /**

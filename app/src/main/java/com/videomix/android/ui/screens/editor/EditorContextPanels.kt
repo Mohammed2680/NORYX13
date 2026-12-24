@@ -83,7 +83,8 @@ fun StickersPanelContent(
     onImportAnimatedSticker: () -> Unit,
     onDuplicateLayer: (EditorLayer) -> Unit,
     onDeleteLayer: (String) -> Unit,
-    onAddStaticStickerWithKey: (String) -> Unit = { _ -> onAddStickerLayer() }
+    onAddStaticStickerWithKey: (String) -> Unit = { _ -> onAddStickerLayer() },
+    onAddLottieStickerWithUri: (String) -> Unit = { _ -> onAddStickerLayer() }
 ) {
     val stickerLayer = draft.selectedLayer?.takeIf { it.type == LayerType.STICKER }
 
@@ -113,7 +114,7 @@ fun StickersPanelContent(
                         )
                     )
                 } else {
-                    onAddStickerLayer()
+                    onAddLottieStickerWithUri(uri)
                 }
             },
             onImportAnimatedSticker = onImportAnimatedSticker

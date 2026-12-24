@@ -833,7 +833,8 @@ fun extractClipAudioAsLayer(
     clipIndex: Int,
     extractedUri: String,
     displayName: String,
-    durationMs: Long
+    durationMs: Long,
+    autoMuteSource: Boolean = true
 ): Pair<EditorDraft, AudioTrackItem> {
     require(draft.clips.isNotEmpty()) { "No clip available to extract audio from." }
     val safeIndex = clipIndex.coerceIn(0, draft.clips.lastIndex)
@@ -856,7 +857,9 @@ fun extractClipAudioAsLayer(
         voiceEffect = clip.audioSettings.voiceEffect
     )
     val nextClips = draft.clips.toMutableList()
-    nextClips[safeIndex] = clip.copy(audioSettings = clip.audioSettings.copy(muted = true))
+    if (autoMuteSource) {
+        nextClips[safeIndex] = clip.copy(audioSettings = clip.audioSettings.copy(muted = true))
+    }
     val nextTracks = draft.effectiveAudioTracks + newTrack
     val updatedDraft = draft.copy(
         clips = nextClips,
@@ -878,7 +881,8 @@ fun extractVideoLayerAudioAsLayer(
     layerId: String,
     extractedUri: String,
     displayName: String,
-    durationMs: Long
+    durationMs: Long,
+    autoMuteSource: Boolean = true
 ): Pair<EditorDraft, AudioTrackItem>? {
     val layer = draft.layers.firstOrNull { it.id == layerId } ?: return null
     val windowMs = (layer.endMs - layer.startMs).coerceAtLeast(350L)
@@ -897,7 +901,7 @@ fun extractVideoLayerAudioAsLayer(
         muted = false
     )
     val nextLayers = draft.layers.map {
-        if (it.id == layer.id) it.copy(muteVideoAudio = true) else it
+        if (autoMuteSource && it.id == layer.id) it.copy(muteVideoAudio = true) else it
     }
     val nextTracks = draft.effectiveAudioTracks + newTrack
     val updatedDraft = draft.copy(

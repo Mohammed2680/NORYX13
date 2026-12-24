@@ -426,6 +426,32 @@ fun EditorSettingsOverlay(
                             },
                             testTag = "settings_default_audio_fade"
                         )
+                        SettingsSwitchRow(
+                            label = tr("كتم الفيديو تلقائياً بعد استخراج الصوت", "Auto-mute video after extracting audio"),
+                            checked = editorSettings.autoMuteAfterAudioExtract,
+                            onCheckedChange = {
+                                onUpdateSettings(editorSettings.copy(autoMuteAfterAudioExtract = it))
+                            },
+                            testTag = "settings_auto_mute_extract"
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = tr("اتجاه شريط التوقيت والقص", "Timeline & trim direction"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = tr("يسار ← يمين (LTR)", "Left → Right (LTR)"),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                 }
             }

@@ -161,7 +161,8 @@ fun EditorSettingsPanel(
     onApplyColorToAll: () -> Unit = {},
     onApplyFilterToAll: () -> Unit = {},
     onAddEffectAsLayer: (EditorEffect) -> Unit = {},
-    onAddStaticStickerWithKey: (String) -> Unit = { _ -> onAddStickerLayer() }
+    onAddStaticStickerWithKey: (String) -> Unit = { _ -> onAddStickerLayer() },
+    onAddLottieStickerWithUri: (String) -> Unit = { _ -> onAddStickerLayer() }
 ) {
     val isArabic = LocalIsArabic.current
 
@@ -506,7 +507,8 @@ fun EditorSettingsPanel(
                             onImportAnimatedSticker = onImportAnimatedSticker,
                             onDuplicateLayer = onDuplicateLayer,
                             onDeleteLayer = onDeleteLayer,
-                            onAddStaticStickerWithKey = onAddStaticStickerWithKey
+                            onAddStaticStickerWithKey = onAddStaticStickerWithKey,
+                            onAddLottieStickerWithUri = onAddLottieStickerWithUri
                         )
                     }
 

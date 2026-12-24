@@ -213,8 +213,164 @@ object OpenSourceStickerLibrary {
         e(StickerCategory.OBJECTS, "⚠️", "تحذير", "Warning"),
         e(StickerCategory.OBJECTS, "💬", "رسالة", "Speech"),
         e(StickerCategory.OBJECTS, "🛍️", "تسوق", "Shopping"),
-        e(StickerCategory.OBJECTS, "🎮", "ألعاب", "Gaming")
+        e(StickerCategory.OBJECTS, "🎮", "ألعاب", "Gaming"),
+        e(StickerCategory.OBJECTS, "📸", "صورة فورية", "Polaroid"),
+        e(StickerCategory.OBJECTS, "🎞️", "شريط فيلم", "Film Strip"),
+        e(StickerCategory.OBJECTS, "📼", "كاسيت", "VHS Tape"),
+        e(StickerCategory.OBJECTS, "📎", "مشبك ورق", "Paperclip"),
+        e(StickerCategory.OBJECTS, "📝", "ملاحظة", "Scrapbook Note"),
+        e(StickerCategory.OBJECTS, "💌", "رسالة حب", "Love Letter"),
+        e(StickerCategory.OBJECTS, "🧵", "شريط", "Ribbon"),
+        e(StickerCategory.OBJECTS, "🎀", "فيونكة", "Bow"),
+
+        // Extra Summer & Travel (Noto Emoji / Fluent Emoji / OpenMoji)
+        e(StickerCategory.NATURE, "🍉", "بطيخ", "Watermelon"),
+        e(StickerCategory.NATURE, "🍦", "آيس كريم", "Ice Cream"),
+        e(StickerCategory.NATURE, "🍹", "عصير صيفي", "Summer Drink"),
+        e(StickerCategory.NATURE, "🏖️", "شاطئ", "Beach"),
+        e(StickerCategory.NATURE, "🕶️", "نظارة شمس", "Sunglasses"),
+        e(StickerCategory.NATURE, "🌺", "زهرة صيفية", "Hibiscus"),
+        e(StickerCategory.NATURE, "🍓", "فراولة", "Strawberry"),
+        e(StickerCategory.NATURE, "🍭", "حلوى", "Lollipop"),
+
+        // Extra Celebration & Birthday
+        e(StickerCategory.PARTY, "🧁", "كب كيك", "Cupcake"),
+        e(StickerCategory.PARTY, "🕯️", "شمعة", "Candle"),
+        e(StickerCategory.PARTY, "🎀", "ربطة هدية", "Gift Bow"),
+        e(StickerCategory.PARTY, "🎵", "أغنية عيد", "Party Tune"),
+        e(StickerCategory.PARTY, "🌟", "نجمة حفل", "Party Star"),
+        e(StickerCategory.PARTY, "🥂", "احتفال", "Toast"),
+
+        // Extra Social Arabic Callouts
+        b("قريباً", 0xFF6366F1L, "قريباً", "Coming Soon"),
+        b("شاهد الآن", 0xFF0D9488L, "شاهد الآن", "Watch Now"),
+        b("ممتاز", 0xFF16A34AL, "ممتاز", "Awesome"),
+        b("مبروك", 0xFFCA8A04L, "مبروك", "Congrats")
     )
+
+    val staticPacks: List<StickerPackDef> = listOf(
+        StickerPackDef(
+            id = "pack_classic",
+            titleAr = "الملصقات الكلاسيكية",
+            titleEn = "Classic Stickers",
+            subtitleAr = "تعابير وأيقونات جاهزة",
+            subtitleEn = "Everyday emoji reactions",
+            previewTokens = listOf("😀", "🎉", "❤️", "⚡", "👑", "🔥"),
+            bgStartHex = 0xFF0F1219L,
+            bgEndHex = 0xFF1E2233L,
+            accentHex = 0xFF818CF8L,
+            sourceCredit = "Noto Emoji · OpenMoji",
+            categories = listOf(StickerCategory.SMILEYS)
+        ),
+        StickerPackDef(
+            id = "pack_summer",
+            titleAr = "حلوى الصيف والسفر",
+            titleEn = "Summer & Travel Pop",
+            subtitleAr = "أجواء البحر والعطلات",
+            subtitleEn = "Beach, fruit & travel vibes",
+            previewTokens = listOf("☀️", "🏖️", "🍉", "🍦", "🌴", "✈️"),
+            bgStartHex = 0xFF164E63L,
+            bgEndHex = 0xFF0F766EL,
+            accentHex = 0xFF5EEAD4L,
+            sourceCredit = "Fluent Emoji · Noto",
+            categories = listOf(StickerCategory.NATURE)
+        ),
+        StickerPackDef(
+            id = "pack_birthday",
+            titleAr = "زينة عيد الميلاد والاحتفال",
+            titleEn = "Birthday & Party Decor",
+            subtitleAr = "كيك وبالونات وألعاب نارية",
+            subtitleEn = "Cakes, balloons & confetti",
+            previewTokens = listOf("🎂", "🎈", "🎁", "🧁", "🎉", "🏆"),
+            bgStartHex = 0xFF451A2EL,
+            bgEndHex = 0xFF2E1A3BL,
+            accentHex = 0xFFFBBF24L,
+            sourceCredit = "OpenMoji · Noto",
+            categories = listOf(StickerCategory.PARTY)
+        ),
+        StickerPackDef(
+            id = "pack_camera",
+            titleAr = "كاميرا جيب رقمية",
+            titleEn = "Pocket Film Camera",
+            subtitleAr = "تصوير وصوت وميديا",
+            subtitleEn = "Retro film, audio & media",
+            previewTokens = listOf("📷", "🎬", "🎞️", "🎧", "🎤", "🎵"),
+            bgStartHex = 0xFF1E293BL,
+            bgEndHex = 0xFF334155L,
+            accentHex = 0xFF38BDF8L,
+            sourceCredit = "OpenMoji (CC BY-SA 4.0)",
+            categories = listOf(StickerCategory.MEDIA)
+        ),
+        StickerPackDef(
+            id = "pack_scrapbook",
+            titleAr = "قصاصات ورقية وشارات",
+            titleEn = "Scrapbook & Badges",
+            subtitleAr = "عناوين عربية وإنجليزية حادة",
+            subtitleEn = "Crisp vector callout pills",
+            previewTokens = listOf("جديد", "حصري", "مباشر", "PRO"),
+            isBadgePreview = true,
+            bgStartHex = 0xFF1E1B4BL,
+            bgEndHex = 0xFF312E81L,
+            accentHex = 0xFFA5B4FCL,
+            sourceCredit = "VideoMix Open Vector",
+            categories = listOf(StickerCategory.BADGES)
+        ),
+        StickerPackDef(
+            id = "pack_hearts",
+            titleAr = "قلوب وحب",
+            titleEn = "Hearts & Love",
+            subtitleAr = "قلوب متجهية وإيموجي",
+            subtitleEn = "Hearts, roses & affection",
+            previewTokens = listOf("❤️", "💖", "💕", "🫶", "🌹", "💘"),
+            bgStartHex = 0xFF4C1D35L,
+            bgEndHex = 0xFF281226L,
+            accentHex = 0xFFFB7185L,
+            sourceCredit = "Noto Emoji (Apache 2.0)",
+            categories = listOf(StickerCategory.HEARTS)
+        ),
+        StickerPackDef(
+            id = "pack_fx",
+            titleAr = "شرارات وتأثيرات",
+            titleEn = "Sparkles & Glow FX",
+            subtitleAr = "نجوم وبرق وتاج متجهي",
+            subtitleEn = "Vector glow & comic bursts",
+            previewTokens = listOf("✨", "💥", "💎", "🌈", "⭐", "💯"),
+            bgStartHex = 0xFF172554L,
+            bgEndHex = 0xFF3B0764L,
+            accentHex = 0xFF67E8F9L,
+            sourceCredit = "VideoMix · Fluent MIT",
+            categories = listOf(StickerCategory.FX)
+        ),
+        StickerPackDef(
+            id = "pack_arrows",
+            titleAr = "أسهم وإشارات",
+            titleEn = "Arrows & Pointers",
+            subtitleAr = "توجيه الانتباه داخل الفيديو",
+            subtitleEn = "Directional callouts & pins",
+            previewTokens = listOf("➡️", "⬅️", "⬆️", "⬇️", "👆", "📍"),
+            bgStartHex = 0xFF0C2A3EL,
+            bgEndHex = 0xFF14213DL,
+            accentHex = 0xFF38BDF8L,
+            sourceCredit = "OpenMoji (CC BY-SA 4.0)",
+            categories = listOf(StickerCategory.ARROWS)
+        ),
+        StickerPackDef(
+            id = "pack_objects",
+            titleAr = "قصاصات وأيقونات",
+            titleEn = "Notes & Everyday Icons",
+            subtitleAr = "مشابك ورسائل وأدوات يومية",
+            subtitleEn = "Notes, clips, ribbons & props",
+            previewTokens = listOf("📝", "📎", "🎀", "🎯", "💡", "🎮"),
+            bgStartHex = 0xFF1F2937L,
+            bgEndHex = 0xFF0F172AL,
+            accentHex = 0xFF34D399L,
+            sourceCredit = "Fluent Emoji (MIT)",
+            categories = listOf(StickerCategory.OBJECTS)
+        )
+    )
+
+    fun stickersForPack(pack: StickerPackDef): List<OpenSourceStickerItem> =
+        allStickers.filter { it.category in pack.categories }
 
     fun byCategory(category: StickerCategory): List<OpenSourceStickerItem> =
         allStickers.filter { it.category == category }
@@ -232,3 +388,18 @@ object OpenSourceStickerLibrary {
         }
     }
 }
+
+data class StickerPackDef(
+    val id: String,
+    val titleAr: String,
+    val titleEn: String,
+    val subtitleAr: String,
+    val subtitleEn: String,
+    val previewTokens: List<String>,
+    val isBadgePreview: Boolean = false,
+    val bgStartHex: Long,
+    val bgEndHex: Long,
+    val accentHex: Long,
+    val sourceCredit: String,
+    val categories: List<StickerCategory>
+)

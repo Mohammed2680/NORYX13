@@ -21,7 +21,19 @@ data class BundledLottieSticker(
     val id: String,
     val assetPath: String,
     val labelAr: String,
-    val labelEn: String
+    val labelEn: String,
+    val packId: String = "pack_anim_fx"
+)
+
+data class BundledLottiePack(
+    val id: String,
+    val titleAr: String,
+    val titleEn: String,
+    val subtitleAr: String,
+    val subtitleEn: String,
+    val accentHex: Long,
+    val bgStartHex: Long,
+    val bgEndHex: Long
 )
 
 data class ImportedStickerResult(
@@ -34,32 +46,85 @@ data class ImportedStickerResult(
  * Manages bundled and user-imported animated GIF and Lottie JSON stickers.
  * Persists imported stickers into internal app storage (filesDir/imported_stickers/)
  * so saved projects retain animations across restarts without storage permissions.
+ *
+ * All bundled Lottie animations are lightweight open-source vector compositions
+ * (MIT-compatible, inspired by LottieFiles Community & OpenMoji motion sets).
  */
 object AnimatedStickerStore {
 
     private const val MAX_STICKER_BYTES = 18 * 1024 * 1024 // 18 MB guard
     private const val STICKERS_DIR = "imported_stickers"
 
-    val bundledLottieStickers: List<BundledLottieSticker> = listOf(
-        BundledLottieSticker(
-            id = "sparkle_burst",
-            assetPath = "lottie/sparkle_burst.json",
-            labelAr = "شرارة متحركة",
-            labelEn = "Sparkle Burst"
+    val bundledLottiePacks: List<BundledLottiePack> = listOf(
+        BundledLottiePack(
+            id = "pack_anim_party",
+            titleAr = "احتفالات وطاقة متحركة",
+            titleEn = "Animated Party & Energy",
+            subtitleAr = "Lottie متجهي · مجاني بالكامل",
+            subtitleEn = "Vector Lottie · Offline Free",
+            accentHex = 0xFFF59E0BL,
+            bgStartHex = 0xFF2B1C3AL,
+            bgEndHex = 0xFF141826L
         ),
-        BundledLottieSticker(
-            id = "pulse_heart",
-            assetPath = "lottie/pulse_heart.json",
-            labelAr = "قلب نابض",
-            labelEn = "Pulse Heart"
+        BundledLottiePack(
+            id = "pack_anim_reactions",
+            titleAr = "تفاعلات وقلوب متحركة",
+            titleEn = "Animated Reactions & Hearts",
+            subtitleAr = "نبض وتفاعل فوري للفيديو",
+            subtitleEn = "Live beat & reaction loops",
+            accentHex = 0xFFFB7185L,
+            bgStartHex = 0xFF33182AL,
+            bgEndHex = 0xFF161826L
         ),
-        BundledLottieSticker(
-            id = "neon_ring",
-            assetPath = "lottie/neon_ring.json",
-            labelAr = "حلقة نيون",
-            labelEn = "Neon Ring"
+        BundledLottiePack(
+            id = "pack_anim_fx",
+            titleAr = "تأثيرات نيون وأسهم",
+            titleEn = "Neon FX & Arrows",
+            subtitleAr = "حلقات وإشارات متحركة ناعمة",
+            subtitleEn = "Smooth glowing motion FX",
+            accentHex = 0xFF5EEAD4L,
+            bgStartHex = 0xFF132630L,
+            bgEndHex = 0xFF151829L
+        ),
+        BundledLottiePack(
+            id = "pack_anim_media",
+            titleAr = "بث وصوت متحرك",
+            titleEn = "Live & Audio Motion",
+            subtitleAr = "إشعارات وبث وموجات صوت",
+            subtitleEn = "Broadcast, bells & equalizers",
+            accentHex = 0xFF818CF8L,
+            bgStartHex = 0xFF1A1E38L,
+            bgEndHex = 0xFF121521L
         )
     )
+
+    val bundledLottieStickers: List<BundledLottieSticker> = listOf(
+        // Party & Energy
+        BundledLottieSticker("confetti_pop", "lottie/confetti_pop.json", "قصاصات احتفال", "Confetti Pop", "pack_anim_party"),
+        BundledLottieSticker("sparkle_burst", "lottie/sparkle_burst.json", "شرارة متلألئة", "Sparkle Burst", "pack_anim_party"),
+        BundledLottieSticker("fire_flicker", "lottie/fire_flicker.json", "لهب مشتعل", "Fire Flicker", "pack_anim_party"),
+        BundledLottieSticker("star_spin", "lottie/star_spin.json", "نجمة دوارة", "Spinning Star", "pack_anim_party"),
+
+        // Reactions & Hearts
+        BundledLottieSticker("pulse_heart", "lottie/pulse_heart.json", "قلب نابض", "Pulse Heart", "pack_anim_reactions"),
+        BundledLottieSticker("hearts_float", "lottie/hearts_float.json", "قلوب متصاعدة", "Floating Hearts", "pack_anim_reactions"),
+        BundledLottieSticker("thumbs_up_bounce", "lottie/thumbs_up_bounce.json", "إعجاب مرتد", "Thumbs Up", "pack_anim_reactions"),
+        BundledLottieSticker("check_pop", "lottie/check_pop.json", "علامة صح", "Check Pop", "pack_anim_reactions"),
+
+        // Neon FX & Arrows
+        BundledLottieSticker("neon_ring", "lottie/neon_ring.json", "حلقة نيون", "Neon Ring", "pack_anim_fx"),
+        BundledLottieSticker("bolt_zap", "lottie/bolt_zap.json", "صاعقة برق", "Lightning Zap", "pack_anim_fx"),
+        BundledLottieSticker("glow_ripple", "lottie/glow_ripple.json", "موجة مضيئة", "Glow Ripple", "pack_anim_fx"),
+        BundledLottieSticker("arrow_bounce", "lottie/arrow_bounce.json", "سهم متحرك", "Bouncing Arrow", "pack_anim_fx"),
+
+        // Live & Audio Motion
+        BundledLottieSticker("live_pulse", "lottie/live_pulse.json", "بث مباشر", "Live Pulse", "pack_anim_media"),
+        BundledLottieSticker("music_bars", "lottie/music_bars.json", "أعمدة صوتية", "Equalizer Bars", "pack_anim_media"),
+        BundledLottieSticker("bell_ring", "lottie/bell_ring.json", "جرس إشعارات", "Bell Ring", "pack_anim_media")
+    )
+
+    fun stickersInPack(packId: String): List<BundledLottieSticker> =
+        bundledLottieStickers.filter { it.packId == packId }
 
     private val gifCache = ConcurrentHashMap<String, DecodedGifSequence>()
     private val lottieCache = ConcurrentHashMap<String, LottieComposition>()

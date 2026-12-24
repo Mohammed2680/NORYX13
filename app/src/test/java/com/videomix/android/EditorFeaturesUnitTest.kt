@@ -110,6 +110,21 @@ class EditorFeaturesUnitTest {
     }
 
     @Test
+    fun stickerPacksAndAnimatedLottiePacks_areCompleteAndMapped() {
+        val staticPacks = OpenSourceStickerLibrary.staticPacks
+        assertTrue(staticPacks.size >= 9)
+        assertTrue(staticPacks.all { OpenSourceStickerLibrary.stickersForPack(it).isNotEmpty() })
+
+        val lottiePacks = com.videomix.android.data.AnimatedStickerStore.bundledLottiePacks
+        val lottieStickers = com.videomix.android.data.AnimatedStickerStore.bundledLottieStickers
+        assertEquals(4, lottiePacks.size)
+        assertTrue(lottieStickers.size >= 15)
+        val packIds = lottiePacks.map { it.id }.toSet()
+        assertTrue(lottieStickers.all { it.packId in packIds && it.assetPath.startsWith("lottie/") && it.assetPath.endsWith(".json") })
+        assertTrue(lottiePacks.all { com.videomix.android.data.AnimatedStickerStore.stickersInPack(it.id).isNotEmpty() })
+    }
+
+    @Test
     fun editorPanelsAndClipGraphics_areSeparatedAndComplete() {
         assertEquals(31, ClipGraphicPreset.entries.size)
         val panels = EditorPanel.entries.toSet()
@@ -553,6 +568,17 @@ class EditorFeaturesUnitTest {
         assertEquals(4200L, track.sourceDurationMs)
         assertTrue(updated.layers.first().muteVideoAudio)
         assertEquals(1, updated.audioTracks.size)
+
+        val unmutedRes = com.videomix.android.domain.extractVideoLayerAudioAsLayer(
+            draft = draft,
+            layerId = "vl1",
+            extractedUri = "file:///data/extracted/overlay2.m4a",
+            displayName = "Extracted Overlay 2",
+            durationMs = 4200L,
+            autoMuteSource = false
+        )
+        assertNotNull(unmutedRes)
+        assertFalse(unmutedRes!!.first.layers.first().muteVideoAudio)
     }
 
     @Test
