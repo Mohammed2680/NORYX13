@@ -314,15 +314,18 @@ object MediaEffectsFactory {
         }
 
         // Independent animated layer stack overlay (Text, Image, Sticker, Line, Drawing, Effect)
-        // Preserves exact z-order when any layer uses a non-NORMAL GPU blend mode.
+        // Routes LayerType.EFFECT through real OpenGL ES 2.0 LocalizedEffectLayerGlEffect shader nodes
+        // and preserves exact z-order relative to overlays & blended layers.
         val activeLayers = targetDraft.layers
             .filter { it.visible && it.endMs > it.startMs }
             .sortedBy { it.zIndex }
         if (activeLayers.isNotEmpty()) {
             val importedFonts = runCatching { PreferencesRepository(context).loadImportedFonts() }
                 .getOrDefault(emptyList())
-            val hasBlendedLayers = activeLayers.any { it.blendMode != LayerBlendMode.NORMAL }
-            if (!hasBlendedLayers) {
+            val needsPerLayerOrder = activeLayers.any {
+                it.blendMode != LayerBlendMode.NORMAL || it.type == com.videomix.android.domain.LayerType.EFFECT
+            }
+            if (!needsPerLayerOrder) {
                 overlays.add(
                     TimedLayersOverlay(
                         context = context,
@@ -337,7 +340,7 @@ object MediaEffectsFactory {
                     effects.add(OverlayEffect(ImmutableList.copyOf(overlays)))
                 }
             } else {
-                // Flush base overlays (static/title/pip/captions) first so blended layers sample them
+                // Flush base overlays (static/title/pip/captions) first so shader/blended layers sample them
                 if (overlays.isNotEmpty()) {
                     effects.add(OverlayEffect(ImmutableList.copyOf(overlays)))
                     overlays.clear()
@@ -363,7 +366,16 @@ object MediaEffectsFactory {
                     }
                 }
                 for (layer in activeLayers) {
-                    if (layer.blendMode == LayerBlendMode.NORMAL) {
+                    if (layer.type == com.videomix.android.domain.LayerType.EFFECT) {
+                        flushNormalRun()
+                        val fxNode = LocalizedEffectLayerGlEffect(
+                            layer = layer,
+                            clipOffsetMs = clipOffsetMs
+                        )
+                        if (!fxNode.isNoOp(targetW, targetH)) {
+                            effects.add(fxNode)
+                        }
+                    } else if (layer.blendMode == LayerBlendMode.NORMAL) {
                         normalRun.add(layer)
                     } else {
                         flushNormalRun()

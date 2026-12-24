@@ -142,6 +142,14 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
+                    androidx.compose.runtime.DisposableEffect(isInFullEditor, darkTheme) {
+                        val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+                        val useLightBars = !isInFullEditor && !darkTheme
+                        insetsController.isAppearanceLightStatusBars = useLightBars
+                        insetsController.isAppearanceLightNavigationBars = useLightBars
+                        onDispose { }
+                    }
+
                     NavHost(
                         navController = navController,
                         startDestination = HomeRoute,
@@ -216,17 +224,18 @@ class MainActivity : ComponentActivity() {
                         composable<FullEditorRoute> {
                             val initialDraft = androidx.compose.runtime.remember { vm.consumePendingDraft() }
                             val autoOpenGallery = androidx.compose.runtime.remember { vm.consumePendingAutoOpenGallery() }
-                            FullEditorScreen(
-                                defaultBitrate = settings.defaultBitrate,
-                                mediaEngine = vm.mediaEngine,
-                                prefs = vm.prefs,
-                                initialDraft = initialDraft,
-                                autoOpenGallery = autoOpenGallery,
-                                onBack = {
-                                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                                    vm.refreshDrafts()
-                                    navController.popBackStack()
-                                },
+                            com.videomix.android.ui.theme.VideoMixEditorDarkTheme {
+                                FullEditorScreen(
+                                    defaultBitrate = settings.defaultBitrate,
+                                    mediaEngine = vm.mediaEngine,
+                                    prefs = vm.prefs,
+                                    initialDraft = initialDraft,
+                                    autoOpenGallery = autoOpenGallery,
+                                    onBack = {
+                                        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                        vm.refreshDrafts()
+                                        navController.popBackStack()
+                                    },
                                 onOrientationModeChanged = { mode ->
                                     if (navController.currentBackStackEntry?.destination?.hasRoute<FullEditorRoute>() == true) {
                                         applyOrientationMode(mode)
@@ -254,11 +263,12 @@ class MainActivity : ComponentActivity() {
                                     val mime = if (media.isAudio) "audio/*" else "video/*"
                                     vm.shareMedia(media.contentUri.toString(), mime, media.displayName)
                                 },
-                                onShareProject = { project ->
-                                    val mime = if (project.isAudio) "audio/*" else "video/*"
-                                    vm.shareMedia(project.contentUri, mime, project.name)
-                                }
-                            )
+                                    onShareProject = { project ->
+                                        val mime = if (project.isAudio) "audio/*" else "video/*"
+                                        vm.shareMedia(project.contentUri, mime, project.name)
+                                    }
+                                )
+                            }
                         }
 
                         composable<ToolRoute> { backStackEntry ->

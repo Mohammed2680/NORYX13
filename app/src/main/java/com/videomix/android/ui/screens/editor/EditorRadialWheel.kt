@@ -188,19 +188,20 @@ fun EditorRadialWheel(
     }
 
     val density = LocalDensity.current
-    val surfaceLow = MaterialTheme.colorScheme.surfaceContainerLow
-    val surfaceHigh = MaterialTheme.colorScheme.surfaceContainerHigh
-    val outlineColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-    val inverseSurface = MaterialTheme.colorScheme.inverseSurface
-    val onInverseSurface = MaterialTheme.colorScheme.inverseOnSurface
+    val surfaceLow = DarkInspectorPalette.Surface
+    val surfaceHigh = DarkInspectorPalette.SurfaceRaised
+    val outlineColor = DarkInspectorPalette.Divider
+    val subWheelFill = DarkInspectorPalette.SurfaceRaised
+    val onSubWheel = DarkInspectorPalette.TextPrimary
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .testTag("global_radial_wheel"),
         shape = RoundedCornerShape(VmRadius.lg),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 2.dp
+        color = DarkInspectorPalette.Bg,
+        contentColor = DarkInspectorPalette.TextPrimary,
+        tonalElevation = 0.dp
     ) {
         BoxWithConstraints(
             modifier = Modifier
@@ -294,8 +295,8 @@ fun EditorRadialWheel(
                     label = "radial_wheel_tier"
                 ) { isLayerTier ->
                     val items = if (isLayerTier) layerItems else mainItems
-                    val wheelFill = if (isLayerTier) inverseSurface else surfaceLow
-                    val wheelBorder = if (isLayerTier) inverseSurface else outlineColor
+                    val wheelFill = if (isLayerTier) subWheelFill else surfaceLow
+                    val wheelBorder = if (isLayerTier) DarkInspectorPalette.Accent.copy(alpha = 0.55f) else outlineColor
 
                     Box(
                         modifier = Modifier
@@ -340,14 +341,14 @@ fun EditorRadialWheel(
                             }
                             val iconTint = when {
                                 !item.enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.36f)
-                                isLayerTier -> onInverseSurface
+                                isLayerTier -> onSubWheel
                                 item.active -> MaterialTheme.colorScheme.onPrimary
                                 item.accent -> MaterialTheme.colorScheme.primary
                                 else -> MaterialTheme.colorScheme.onSurface
                             }
                             val labelColor = when {
                                 !item.enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                                isLayerTier -> onInverseSurface
+                                isLayerTier -> onSubWheel
                                 item.active -> MaterialTheme.colorScheme.primary
                                 else -> MaterialTheme.colorScheme.onSurface
                             }
@@ -424,7 +425,7 @@ fun EditorRadialWheel(
                                 )
                                 .border(
                                     width = 2.dp,
-                                    color = if (isLayerTier) inverseSurface else MaterialTheme.colorScheme.surface,
+                                    color = if (isLayerTier) DarkInspectorPalette.Accent.copy(alpha = 0.65f) else DarkInspectorPalette.Bg,
                                     shape = CircleShape
                                 )
                                 .clickable(enabled = isLayerTier || hasClip) {

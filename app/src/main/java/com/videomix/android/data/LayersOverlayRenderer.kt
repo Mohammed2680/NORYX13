@@ -81,7 +81,7 @@ object LayersOverlayRenderer {
             if (sample.alpha <= 0.01f) continue
 
             if (layer.type == LayerType.EFFECT) {
-                drawEffectLayer(canvas, layer, sample.alpha, w, h)
+                // Rendered directly on GPU by LocalizedEffectLayerGlEffect in MediaEffectsFactory
                 continue
             }
 

@@ -20,13 +20,17 @@ import com.videomix.android.domain.EditorLayer
 import com.videomix.android.domain.EditorPanel
 import com.videomix.android.domain.EditorTransition
 import com.videomix.android.domain.EditorTransitionOverride
+import com.videomix.android.domain.EffectLayerSpecs
 import com.videomix.android.domain.LayerCropSettings
+import com.videomix.android.domain.LayerEffectStyle
 import com.videomix.android.domain.LayerMaskShape
 import com.videomix.android.domain.LayerType
 import com.videomix.android.domain.MotionPreset
 import com.videomix.android.domain.VolumeEnvelopePoint
 import com.videomix.android.domain.sampleVolumeEnvelope
 import com.videomix.android.ui.screens.editor.resolveActiveTransition
+import com.videomix.android.ui.screens.safeCoerceFloat
+import com.videomix.android.ui.screens.safeCoerceLong
 import com.videomix.android.ui.screens.snapMsToPlayhead
 import com.videomix.android.ui.screens.trimClipLeftOfPlayhead
 import com.videomix.android.ui.screens.trimClipRightOfPlayhead
@@ -360,5 +364,190 @@ class EditorFeaturesUnitTest {
         assertEquals(EditorTransition.CUBE_3D, secondCut.transition)
         assertEquals(800L, secondCut.durationMs)
         assertEquals(0.5f, secondCut.progress, 0.01f)
+    }
+
+    @Test
+    fun timelineDragSafety_guardsInvertedRangesNaNAndEdgeLayers() {
+        // Inverted min/max ranges must never throw IllegalArgumentException
+        assertEquals(500L, safeCoerceLong(value = 200L, minVal = 500L, maxVal = 100L))
+        assertEquals(250L, safeCoerceLong(value = 250L, minVal = 100L, maxVal = 500L))
+
+        // Non-finite floats must safely fall back to finite bounds
+        assertEquals(10f, safeCoerceFloat(Float.NaN, 10f, 50f), 0.0001f)
+        assertEquals(10f, safeCoerceFloat(Float.POSITIVE_INFINITY, 10f, 50f), 0.0001f)
+        assertEquals(0f, safeCoerceFloat(Float.NaN, Float.NaN, Float.POSITIVE_INFINITY), 0.0001f)
+        assertEquals(20f, safeCoerceFloat(5f, 20f, 10f), 0.0001f)
+
+        // Layers extending beyond totalDurationMs must return null safely without throwing
+        val edgeLayer = EditorLayer(
+            id = "edge",
+            name = "Edge",
+            type = LayerType.TEXT,
+            startMs = 6000L,
+            endMs = 7000L
+        )
+        assertNull(trimLayerLeftOfPlayhead(edgeLayer, playheadMs = 2000L, totalDurationMs = 4000L))
+        assertNull(trimLayerRightOfPlayhead(edgeLayer, playheadMs = 2000L, totalDurationMs = 4000L))
+    }
+
+    @Test
+    fun effectLayerSpecs_coversMosaicBlurParamsBoxAndLegacyJson() {
+        // Mosaic block size strictly follows 5..20 range from reference screenshots
+        val mosaicSpecs = EffectLayerSpecs.paramSpecsFor(com.videomix.android.domain.EditorEffect.PIXELATE)
+        assertEquals(1, mosaicSpecs.size)
+        assertEquals(EffectLayerSpecs.PARAM_BLOCK_SIZE, mosaicSpecs[0].key)
+        assertEquals(5f, mosaicSpecs[0].min, 0.001f)
+        assertEquals(20f, mosaicSpecs[0].max, 0.001f)
+        assertTrue(
+            EffectLayerSpecs.mosaicCellPx(20f, 1080f) > EffectLayerSpecs.mosaicCellPx(5f, 1080f)
+        )
+
+        // Default params and custom overrides resolve cleanly per layer
+        val fxLayer = EditorLayer(
+            id = "fx1",
+            name = "Basic - Mosaic",
+            type = LayerType.EFFECT,
+            effectCategoryId = "basic",
+            effectParams = mapOf(EffectLayerSpecs.PARAM_BLOCK_SIZE to 20f),
+            effectWidthFraction = 0.5f,
+            effectHeightFraction = 0.4f,
+            effectShape = LayerMaskShape.ROUNDED,
+            style = LayerEffectStyle(visualEffect = com.videomix.android.domain.EditorEffect.PIXELATE)
+        )
+        assertEquals(20f, EffectLayerSpecs.resolveParam(fxLayer, EffectLayerSpecs.PARAM_BLOCK_SIZE, 10f), 0.001f)
+        val box = EffectLayerSpecs.computeBox(
+            fxLayer,
+            com.videomix.android.domain.LayerAnimSample(),
+            canvasW = 1000f,
+            canvasH = 2000f
+        )
+        assertEquals(500f, box.centerX, 0.1f)
+        assertEquals(1000f, box.centerY, 0.1f)
+        assertEquals(500f, box.width, 0.1f)
+        assertEquals(800f, box.height, 0.1f)
+
+        // Shader ID mapping covers Pixelate and Blur distinctly
+        assertEquals(2, EffectLayerSpecs.shaderEffectId(com.videomix.android.domain.EditorEffect.PIXELATE))
+        assertEquals(1, EffectLayerSpecs.shaderEffectId(com.videomix.android.domain.EditorEffect.BLUR))
+        assertEquals(1, EffectLayerSpecs.maskShapeId(LayerMaskShape.ROUNDED))
+
+        // Timeline label format matches "<Category> - <EffectName>"
+        val label = EffectLayerSpecs.formatTimelineLabel(fxLayer, "فسيفساء", isArabic = true)
+        assertEquals("التأثيرات الأساسية - فسيفساء", label)
+
+        // Legacy layer JSON without FX properties must decode cleanly with safe defaults
+        val json = Json { ignoreUnknownKeys = true }
+        val legacy = json.decodeFromString<EditorLayer>("""{"name":"OldFX","type":"EFFECT"}""")
+        assertEquals("basic", legacy.effectCategoryId)
+        assertTrue(legacy.effectParams.isEmpty())
+        assertEquals(LayerMaskShape.RECTANGLE, legacy.effectShape)
+        assertFalse(legacy.isPinned)
+    }
+
+    @Test
+    fun splitScreenPresets_applySafeBoundsAndToggleCrop() {
+        val base = EditorLayer(
+            id = "vid1",
+            name = "Overlay",
+            type = LayerType.VIDEO,
+            x = 0.5f,
+            y = 0.5f,
+            scale = 1f,
+            rotation = 25f
+        )
+        val presets = com.videomix.android.ui.screens.editor.DarkSplitScreenPresets
+        assertTrue(presets.size >= 5)
+
+        val leftHalf = presets.first { it.id == "left" }
+        val appliedLeft = com.videomix.android.ui.screens.editor.applySplitScreenPreset(base, leftHalf)
+        assertEquals(0.25f, appliedLeft.x, 0.001f)
+        assertEquals(0f, appliedLeft.rotation, 0.001f)
+        assertTrue(appliedLeft.crop.enabled)
+        assertEquals(0.5f, appliedLeft.crop.right, 0.001f)
+
+        val fullFrame = presets.first { it.id == "full" }
+        val appliedFull = com.videomix.android.ui.screens.editor.applySplitScreenPreset(appliedLeft, fullFrame)
+        assertEquals(0.5f, appliedFull.x, 0.001f)
+        assertFalse(appliedFull.crop.enabled)
+        assertEquals(0f, appliedFull.crop.right, 0.001f)
+
+        presets.forEach { p ->
+            val out = com.videomix.android.ui.screens.editor.applySplitScreenPreset(base, p)
+            assertTrue(out.x in 0.05f..0.95f)
+            assertTrue(out.y in 0.05f..0.95f)
+            assertTrue(out.scale in 0.25f..3.5f)
+        }
+    }
+
+    @Test
+    fun extractClipAudioAsLayer_createsTrackAtClipOffsetAndMutesClip() {
+        val c1 = EditorClip(id = "c1", uriString = "file://a.mp4", name = "Intro.mp4", durationMs = 4000L)
+        val c2 = EditorClip(
+            id = "c2",
+            uriString = "file://b.mp4",
+            name = "Main.mp4",
+            durationMs = 6000L,
+            audioSettings = ClipAudioSettings(volume = 1.2f, muted = false)
+        )
+        val draft = EditorDraft(
+            clips = listOf(c1, c2),
+            selectedClipIndex = 1,
+            transition = EditorTransition.FADE,
+            transitionSeconds = 0.5
+        )
+        val expectedOffset = com.videomix.android.domain.clipTimelineOffsetMs(draft, 1)
+        assertEquals(3500L, expectedOffset)
+
+        val (updated, track) = com.videomix.android.domain.extractClipAudioAsLayer(
+            draft = draft,
+            clipIndex = 1,
+            extractedUri = "file:///data/extracted/main.m4a",
+            displayName = "Extracted Main",
+            durationMs = 5900L
+        )
+        assertEquals(1, updated.audioTracks.size)
+        assertEquals(track.id, updated.audioTracks.first().id)
+        assertEquals(3500L, track.offsetMs)
+        assertEquals(5900L, track.durationMs)
+        assertEquals(1.2f, track.volume, 0.001f)
+        assertFalse(track.muted)
+        assertTrue(updated.clips[1].audioSettings.muted)
+        assertFalse(updated.clips[0].audioSettings.muted)
+
+        val dup = com.videomix.android.domain.duplicateAudioTrackInDraft(updated, track.id)
+        assertNotNull(dup)
+        assertEquals(2, dup!!.first.audioTracks.size)
+
+        val afterDelete = com.videomix.android.domain.removeAudioTrackFromDraft(dup.first, track.id)
+        assertEquals(1, afterDelete.audioTracks.size)
+        assertEquals(dup.second.id, afterDelete.audioTracks.first().id)
+    }
+
+    @Test
+    fun extractVideoLayerAudioAsLayer_createsTrackAtLayerStartAndMutesLayer() {
+        val clip = EditorClip(id = "c1", uriString = "file://a.mp4", name = "Base.mp4", durationMs = 10000L)
+        val videoLayer = EditorLayer(
+            id = "vl1",
+            name = "Overlay.mp4",
+            type = LayerType.VIDEO,
+            startMs = 2000L,
+            endMs = 6000L,
+            mediaUri = "file://overlay.mp4",
+            muteVideoAudio = false
+        )
+        val draft = EditorDraft(clips = listOf(clip), layers = listOf(videoLayer))
+        val res = com.videomix.android.domain.extractVideoLayerAudioAsLayer(
+            draft = draft,
+            layerId = "vl1",
+            extractedUri = "file:///data/extracted/overlay.m4a",
+            displayName = "Extracted Overlay",
+            durationMs = 4200L
+        )
+        assertNotNull(res)
+        val (updated, track) = res!!
+        assertEquals(2000L, track.offsetMs)
+        assertEquals(4000L, track.durationMs)
+        assertTrue(updated.layers.first().muteVideoAudio)
+        assertEquals(1, updated.audioTracks.size)
     }
 }

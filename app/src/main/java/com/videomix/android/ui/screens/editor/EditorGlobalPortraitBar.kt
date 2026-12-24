@@ -108,8 +108,8 @@ fun EditorGlobalPortraitBar(
             .fillMaxWidth()
             .testTag("global_portrait_bar"),
         color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 4.dp,
-        shadowElevation = 6.dp
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
     ) {
         Column(
             modifier = Modifier

@@ -103,7 +103,7 @@ fun EditorBottomToolbar(
                 .fillMaxWidth()
                 .testTag("portrait_compact_toolbar"),
             color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 3.dp
+            tonalElevation = 0.dp
         ) {
             Column(
                 modifier = Modifier
@@ -128,7 +128,7 @@ fun EditorBottomToolbar(
                             modifier = Modifier
                                 .size(width = 36.dp, height = 48.dp)
                                 .clip(RoundedCornerShape(VmRadius.sm))
-                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                                 .clickable(onClick = onClearLayerSelection)
                                 .testTag("toolbar_clear_layer_selection"),
                             contentAlignment = Alignment.Center
@@ -136,7 +136,7 @@ fun EditorBottomToolbar(
                             Icon(
                                 imageVector = VmIcons.Back,
                                 contentDescription = clearLabel ?: tr("رجوع", "Back"),
-                                tint = MaterialTheme.colorScheme.surface,
+                                tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -195,7 +195,7 @@ fun EditorBottomToolbar(
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 4.dp
+        tonalElevation = 0.dp
     ) {
         Column(
             modifier = Modifier

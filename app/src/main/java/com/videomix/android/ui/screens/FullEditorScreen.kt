@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -78,6 +79,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -165,11 +168,16 @@ import com.videomix.android.domain.EditorOrientationMode
 import com.videomix.android.domain.EditorSelectionMode
 import com.videomix.android.domain.EditorSettings
 import com.videomix.android.domain.computePinchZoomAroundCentroid
+import com.videomix.android.domain.duplicateAudioTrackInDraft
+import com.videomix.android.domain.extractClipAudioAsLayer
+import com.videomix.android.domain.extractVideoLayerAudioAsLayer
+import com.videomix.android.domain.removeAudioTrackFromDraft
 import com.videomix.android.domain.slipLayerSource
 import com.videomix.android.domain.slipLayerWindow
 import com.videomix.android.domain.splitLayerAtTime
 import com.videomix.android.ui.screens.editor.ChooseAudioOverlay
 import com.videomix.android.ui.screens.editor.EditorAddLayerSheet
+import com.videomix.android.ui.screens.editor.EditorAudioTrackDarkPanel
 import com.videomix.android.ui.screens.editor.EditorBottomToolbar
 import com.videomix.android.ui.screens.editor.EditorFontLibrarySheet
 import com.videomix.android.ui.screens.editor.EditorGlobalPortraitBar
@@ -273,12 +281,14 @@ fun FullEditorScreen(
                     EditorSelectionMode.GlobalHub -> "hub"
                     is EditorSelectionMode.MainClip -> "clip:${mode.clipIndex}"
                     is EditorSelectionMode.Layer -> "layer:${mode.layerId}"
+                    is EditorSelectionMode.AudioTrack -> "audio:${mode.trackId}"
                 }
             },
             restore = { raw ->
                 when {
                     raw.startsWith("clip:") -> EditorSelectionMode.MainClip(raw.removePrefix("clip:").toIntOrNull() ?: 0)
                     raw.startsWith("layer:") -> EditorSelectionMode.Layer(raw.removePrefix("layer:"))
+                    raw.startsWith("audio:") -> EditorSelectionMode.AudioTrack(raw.removePrefix("audio:"))
                     else -> EditorSelectionMode.GlobalHub
                 }
             }
@@ -1222,36 +1232,120 @@ fun FullEditorScreen(
 
     val startExtractAudio: () -> Unit = {
         val clip = draft.selectedClip
+        val clipIdx = draft.selectedClipIndex
         if (clip != null && !clip.isStillImage && !exporting && !previewBusy) {
+            if (!clip.hasAudio) {
+                notify(trSync(isArabic, "هذا المقطع لا يحتوي على مسار صوتي لاستخراجه.", "This clip has no audio stream to extract."))
+            } else {
+                exporting = true
+                progress = 0f
+                busyLabel = trSync(isArabic, "جارٍ استخراج الصوت كطبقة…", "Extracting audio as layer…")
+                activeJob = scope.launch {
+                    try {
+                        val audioFile = mediaEngine.extractClipAudioAsTrackFile(clip) { progress = it }
+                        val audioUri = Uri.fromFile(audioFile)
+                        val probedDur = mediaEngine.probeAudioDurationMs(audioUri)
+                        val labelBase = clip.name.substringBeforeLast('.').ifBlank { trSync(isArabic, "مقطع", "Clip") }
+                        val displayName = trSync(isArabic, "صوت مستخرج · $labelBase", "Extracted · $labelBase")
+                        val (nextDraft, newTrack) = extractClipAudioAsLayer(
+                            draft = draft,
+                            clipIndex = clipIdx,
+                            extractedUri = audioUri.toString(),
+                            displayName = displayName,
+                            durationMs = if (probedDur > 0L) probedDur else clip.outputDurationMs
+                        )
+                        commitDraft(nextDraft, true)
+                        selectionMode = EditorSelectionMode.AudioTrack(newTrack.id)
+                        notify(
+                            trSync(
+                                isArabic,
+                                "تم استخراج الصوت كطبقة مستقلة أسفل المقطع وكتم الصوت الأصلي.",
+                                "Audio extracted as a timeline layer and source clip muted."
+                            )
+                        )
+                    } catch (_: CancellationException) {
+                        notify(trSync(isArabic, "أُلغي استخراج الصوت.", "Audio extraction cancelled."))
+                    } catch (error: Exception) {
+                        notify(error.localizedMessage ?: trSync(isArabic, "تعذر استخراج الصوت.", "Audio extraction failed."))
+                    } finally {
+                        exporting = false
+                        activeJob = null
+                    }
+                }
+            }
+        }
+    }
+
+    val handleExtractAudioFromLayer: (EditorLayer) -> Unit = { layer ->
+        if (layer.type == LayerType.VIDEO && !layer.mediaUri.isNullOrBlank() && !exporting && !previewBusy) {
             exporting = true
             progress = 0f
-            busyLabel = trSync(isArabic, "يُستخرج الصوت…", "Extracting audio…")
+            busyLabel = trSync(isArabic, "جارٍ استخراج صوت الطبقة…", "Extracting layer audio…")
             activeJob = scope.launch {
                 try {
-                    val result = mediaEngine.extractClipAudio(clip, defaultBitrate) { progress = it }
-                    val media = result.outputs.first()
-                    onExported(
-                        MediaProject(
-                            path = media.filePath,
-                            contentUri = media.contentUri.toString(),
-                            name = media.displayName,
-                            createdAtEpochMs = System.currentTimeMillis(),
-                            isAudio = true,
-                            durationMs = clip.outputDurationMs,
-                            sizeBytes = media.sizeBytes
-                        )
+                    val audioFile = mediaEngine.extractLayerAudioAsTrackFile(layer) { progress = it }
+                    val audioUri = Uri.fromFile(audioFile)
+                    val probedDur = mediaEngine.probeAudioDurationMs(audioUri)
+                    val labelBase = layer.name.substringBeforeLast('.').ifBlank { trSync(isArabic, "طبقة فيديو", "Video layer") }
+                    val displayName = trSync(isArabic, "صوت مستخرج · $labelBase", "Extracted · $labelBase")
+                    val extracted = extractVideoLayerAudioAsLayer(
+                        draft = draft,
+                        layerId = layer.id,
+                        extractedUri = audioUri.toString(),
+                        displayName = displayName,
+                        durationMs = probedDur
                     )
-                    exportSuccess = Triple(media, result.encoderLabel, result.elapsedMs)
+                    if (extracted != null) {
+                        commitDraft(extracted.first, true)
+                        selectionMode = EditorSelectionMode.AudioTrack(extracted.second.id)
+                        notify(
+                            trSync(
+                                isArabic,
+                                "تم استخراج صوت الطبقة كمسار صوتي مستقل وكتم الطبقة الأصلية.",
+                                "Layer audio extracted as a timeline track and source layer muted."
+                            )
+                        )
+                    }
                 } catch (_: CancellationException) {
                     notify(trSync(isArabic, "أُلغي استخراج الصوت.", "Audio extraction cancelled."))
                 } catch (error: Exception) {
-                    notify(error.localizedMessage ?: trSync(isArabic, "تعذر استخراج الصوت.", "Audio extraction failed."))
+                    notify(error.localizedMessage ?: trSync(isArabic, "تعذر استخراج صوت الطبقة.", "Failed to extract layer audio."))
                 } finally {
                     exporting = false
                     activeJob = null
                 }
             }
         }
+    }
+
+    val handleDeleteAudioTrack: (String) -> Unit = { trackId ->
+        val deletingSelected = (selectionMode as? EditorSelectionMode.AudioTrack)?.trackId == trackId
+        commitDraft(removeAudioTrackFromDraft(draft, trackId), true)
+        if (deletingSelected) selectionMode = EditorSelectionMode.GlobalHub
+        notify(trSync(isArabic, "تم حذف المسار الصوتي.", "Audio track deleted."))
+    }
+
+    val handleDuplicateAudioTrack: (String) -> Unit = { trackId ->
+        val duplicated = duplicateAudioTrackInDraft(draft, trackId)
+        if (duplicated != null) {
+            commitDraft(duplicated.first, true)
+            selectionMode = EditorSelectionMode.AudioTrack(duplicated.second.id)
+            notify(trSync(isArabic, "تم تكرار المسار الصوتي.", "Audio track duplicated."))
+        }
+    }
+
+    val handleUpdateAudioTrack: (AudioTrackItem) -> Unit = { updated ->
+        val nextTracks = draft.effectiveAudioTracks.map { if (it.id == updated.id) updated else it }
+        commitDraft(
+            draft.copy(
+                audioTracks = nextTracks,
+                musicUri = null,
+                musicName = null,
+                voiceoverUri = null,
+                voiceoverName = null
+            ),
+            false
+        )
     }
 
     val handleFreezeFrame: () -> Unit = {
@@ -1532,14 +1626,23 @@ fun FullEditorScreen(
                 lineThickness = 6f,
                 lineLength = 0.55f
             )
-            LayerType.EFFECT -> EditorLayer(
-                name = trSync(isArabic, "تمويه ضبابي $count", "Blur $count"),
-                type = LayerType.EFFECT,
-                startMs = start,
-                endMs = end,
-                zIndex = nextZ,
-                style = LayerEffectStyle(visualEffect = EditorEffect.BLUR, effectIntensity = 0.7f)
-            )
+            LayerType.EFFECT -> {
+                val defaultFx = EditorEffect.BLUR
+                val cat = com.videomix.android.domain.EffectLayerSpecs.categoryForEffect(defaultFx)
+                val fxLabel = defaultFx.localizedLabel(isArabic)
+                EditorLayer(
+                    name = "${if (isArabic) cat.labelAr else cat.labelEn} - $fxLabel",
+                    type = LayerType.EFFECT,
+                    startMs = start,
+                    endMs = end,
+                    zIndex = nextZ,
+                    effectCategoryId = cat.id,
+                    effectParams = com.videomix.android.domain.EffectLayerSpecs.defaultParamsFor(defaultFx),
+                    effectWidthFraction = 0.44f,
+                    effectHeightFraction = 0.40f,
+                    style = LayerEffectStyle(visualEffect = defaultFx, effectIntensity = 0.7f)
+                )
+            }
             LayerType.STICKER -> EditorLayer(
                 name = trSync(isArabic, "ملصق $count", "Sticker $count"),
                 type = LayerType.STICKER,
@@ -1579,12 +1682,18 @@ fun FullEditorScreen(
         val start = currentTimelineMs.coerceIn(0L, (totalDur - 500L).coerceAtLeast(0L))
         val end = (start + 4500L).coerceAtMost(totalDur)
         val nextZ = (draft.layers.maxOfOrNull { it.zIndex } ?: 0) + 1
+        val cat = com.videomix.android.domain.EffectLayerSpecs.categoryForEffect(fx)
+        val fxLabel = fx.localizedLabel(isArabic)
         val layer = EditorLayer(
-            name = fx.localizedLabel(isArabic),
+            name = "${if (isArabic) cat.labelAr else cat.labelEn} - $fxLabel",
             type = LayerType.EFFECT,
             startMs = start,
             endMs = end,
             zIndex = nextZ,
+            effectCategoryId = cat.id,
+            effectParams = com.videomix.android.domain.EffectLayerSpecs.defaultParamsFor(fx),
+            effectWidthFraction = 0.44f,
+            effectHeightFraction = 0.40f,
             style = LayerEffectStyle(
                 visualEffect = fx,
                 effectIntensity = draft.effectIntensity.toFloat().coerceIn(0.1f, 1f),
@@ -2503,12 +2612,13 @@ fun FullEditorScreen(
         )
     }
 
-    val timelineBlock: @Composable () -> Unit = {
+    val timelineBlock: @Composable (Dp?) -> Unit = { maxTracksH ->
         EditorTimeline(
             draft = draft,
             selectionMode = selectionMode,
             playheadMs = positionMs,
             mediaEngine = mediaEngine,
+            maxTracksHeight = maxTracksH,
             onSelectClip = { idx ->
                 val nextPanel = if (draft.panel in MainClipPanels) draft.panel else EditorPanel.CLIPS
                 drawingModeActive = false
@@ -2522,8 +2632,11 @@ fun FullEditorScreen(
             onTrimChanged = { start, end ->
                 val clip = draft.selectedClip ?: return@EditorTimeline
                 val updated = draft.clips.toMutableList()
+                if (updated.isEmpty()) return@EditorTimeline
                 val idx = draft.selectedClipIndex.coerceIn(0, updated.lastIndex)
-                updated[idx] = clip.copy(trimStartMs = start, trimEndMs = end)
+                val safeEnd = end.coerceIn(1L, clip.safeDurationMs)
+                val safeStart = start.coerceIn(0L, (safeEnd - 1L).coerceAtLeast(0L))
+                updated[idx] = clip.copy(trimStartMs = safeStart, trimEndMs = safeEnd)
                 commitDraft(draft.copy(clips = updated), false)
             },
             onZoomChanged = { z -> draft = draft.copy(timelineZoom = z) },
@@ -2557,6 +2670,12 @@ fun FullEditorScreen(
                     true
                 )
             },
+            onSelectAudioTrack = { trackId ->
+                drawingModeActive = false
+                draft = draft.copy(selectedLayerId = null)
+                selectionMode = EditorSelectionMode.AudioTrack(trackId)
+            },
+            onDeleteAudioTrack = handleDeleteAudioTrack,
             onAddVideo = {
                 mediaGalleryPicker.launch(
                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
@@ -2702,8 +2821,27 @@ fun FullEditorScreen(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
                         )
                     },
-                    onRefreshPreview = startRenderPreview
+                    onRefreshPreview = startRenderPreview,
+                    onExtractAudioFromLayer = handleExtractAudioFromLayer
                 )
+            }
+
+            activeMode is EditorSelectionMode.AudioTrack -> {
+                val selTrack = draft.effectiveAudioTracks.firstOrNull { it.id == activeMode.trackId }
+                if (selTrack != null) {
+                    EditorAudioTrackDarkPanel(
+                        track = selTrack,
+                        totalDurationMs = draft.outputDurationMs,
+                        onDone = deselectToHub,
+                        onUpdateTrack = handleUpdateAudioTrack,
+                        onReplaceTrack = { targetId ->
+                            audioReplaceTargetId = targetId
+                            audioPickMode = AudioPickMode.REPLACE
+                        },
+                        onDuplicateTrack = handleDuplicateAudioTrack,
+                        onDeleteTrack = handleDeleteAudioTrack
+                    )
+                }
             }
 
             activeMode is EditorSelectionMode.MainClip && draft.selectedClip != null -> {
@@ -2920,6 +3058,10 @@ fun FullEditorScreen(
             if (selId != null && restored.layers.none { it.id == selId }) {
                 selectionMode = EditorSelectionMode.GlobalHub
             }
+            val selAudioId = (selectionMode as? EditorSelectionMode.AudioTrack)?.trackId
+            if (selAudioId != null && restored.effectiveAudioTracks.none { it.id == selAudioId }) {
+                selectionMode = EditorSelectionMode.GlobalHub
+            }
             if (restored.clips.isEmpty() && selectionMode is EditorSelectionMode.MainClip) {
                 selectionMode = EditorSelectionMode.GlobalHub
             }
@@ -2934,6 +3076,10 @@ fun FullEditorScreen(
             draft = restored
             val selId = (selectionMode as? EditorSelectionMode.Layer)?.layerId
             if (selId != null && restored.layers.none { it.id == selId }) {
+                selectionMode = EditorSelectionMode.GlobalHub
+            }
+            val selAudioId = (selectionMode as? EditorSelectionMode.AudioTrack)?.trackId
+            if (selAudioId != null && restored.effectiveAudioTracks.none { it.id == selAudioId }) {
                 selectionMode = EditorSelectionMode.GlobalHub
             }
             if (restored.clips.isEmpty() && selectionMode is EditorSelectionMode.MainClip) {
@@ -3010,7 +3156,7 @@ fun FullEditorScreen(
             .only(WindowInsetsSides.Top + WindowInsetsSides.Start + WindowInsetsSides.Bottom)
         Surface(
             color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 1.dp
+            tonalElevation = 0.dp
         ) {
             Column(
                 modifier = Modifier
@@ -3123,7 +3269,15 @@ fun FullEditorScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            val portraitBottomInsets = WindowInsets.navigationBars
+                .union(WindowInsets.displayCutout)
+                .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .zIndex(3f)
+                    .then(if (!useLandscape) Modifier.windowInsetsPadding(portraitBottomInsets) else Modifier)
+            ) {
                 if (exporting || previewBusy) {
                     Box(
                         modifier = Modifier
@@ -3422,7 +3576,9 @@ fun FullEditorScreen(
                 }
 
                 Row(modifier = Modifier.fillMaxSize()) {
-                    landscapeSideRailBlock()
+                    Box(modifier = Modifier.zIndex(3f)) {
+                        landscapeSideRailBlock()
+                    }
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -3430,7 +3586,7 @@ fun FullEditorScreen(
                             .windowInsetsPadding(landscapeContentInsets)
                     ) {
                         if (exportJobs.isNotEmpty()) {
-                            Box(modifier = Modifier.padding(horizontal = VmSpacing.xs)) {
+                            Box(modifier = Modifier.padding(horizontal = VmSpacing.xs).zIndex(3f)) {
                                 ExportStatusBanner(
                                     jobs = exportJobs,
                                     onClick = { showExportSheet = true },
@@ -3445,17 +3601,13 @@ fun FullEditorScreen(
                             }
                             when {
                                 currentMode is EditorSelectionMode.Layer && selLayer != null -> {
-                                    EditorLandscapeInspector(
-                                        title = selLayer.name.ifBlank { tr("الطبقة", "Layer") },
-                                        showToolGrid = false,
-                                        tools = emptyList(),
-                                        onBack = {
-                                            landscapeShowToolGrid = true
-                                            deselectToHub()
-                                        }
-                                    ) {
-                                        contextPanelBlock(false)
-                                    }
+                                    // Render the unified dark layer/FX panel directly without double-wrapping header
+                                    contextPanelBlock(false)
+                                }
+                                currentMode is EditorSelectionMode.AudioTrack &&
+                                    draft.effectiveAudioTracks.any { it.id == currentMode.trackId } -> {
+                                    // Render the unified dark audio track panel directly without double-wrapping header
+                                    contextPanelBlock(false)
                                 }
                                 currentMode is EditorSelectionMode.MainClip && sel != null -> {
                                     val inspectorTitle = when {
@@ -3573,10 +3725,8 @@ fun FullEditorScreen(
 
                         if (isExpandedPreview) {
                             BackHandler { isExpandedPreview = false }
-                            // EXPANDED PREVIEW LANDSCAPE (Reference Screenshot 2):
-                            // Preview expands vertically to full height on the left/center;
-                            // Right column keeps Radial/Inspector + Export (top) / Play (bottom) + compact timeline underneath
-                            val expandedRightWidth = (landscapeAvailableWidth * 0.44f).coerceIn(270.dp, 360.dp)
+                            val expandedRightWidth = (landscapeAvailableWidth * 0.44f).coerceIn(270.dp, 380.dp)
+                            val expandedTimelineMaxH = (landscapeAvailableHeight * if (isTimelineExpanded) 0.44f else 0.30f).coerceIn(104.dp, 220.dp)
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
@@ -3587,7 +3737,9 @@ fun FullEditorScreen(
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .fillMaxHeight(),
+                                        .fillMaxHeight()
+                                        .clipToBounds()
+                                        .zIndex(0f),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     previewCardBlock(landscapeAvailableHeight, true, false, true)
@@ -3595,7 +3747,8 @@ fun FullEditorScreen(
                                 Column(
                                     modifier = Modifier
                                         .width(expandedRightWidth)
-                                        .fillMaxHeight(),
+                                        .fillMaxHeight()
+                                        .zIndex(2f),
                                     verticalArrangement = Arrangement.spacedBy(VmSpacing.xxs)
                                 ) {
                                     Row(
@@ -3608,21 +3761,31 @@ fun FullEditorScreen(
                                         Box(
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .fillMaxHeight(),
+                                                .fillMaxHeight()
+                                                .clipToBounds()
+                                                .zIndex(2f),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             sidePaneContent()
                                         }
-                                        exportAndPlayRail(true)
+                                        Box(modifier = Modifier.zIndex(3f)) {
+                                            exportAndPlayRail(true)
+                                        }
                                     }
-                                    Box(modifier = Modifier.fillMaxWidth()) {
-                                        timelineBlock()
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clipToBounds()
+                                            .zIndex(3f)
+                                    ) {
+                                        timelineBlock(expandedTimelineMaxH)
                                     }
                                 }
                             }
                         } else {
-                            // NORMAL LANDSCAPE (Reference Screenshot 1):
-                            // Large preview + Side Inspector/Radial + Export/Play on top; full-width timeline along bottom
+                            // NORMAL LANDSCAPE:
+                            // Preview (z0, clipped) + Side Inspector (z2, clipped) + Export/Play rail (z3); bounded scrollable timeline along bottom (z3)
+                            val normalTimelineMaxH = (landscapeAvailableHeight * if (isTimelineExpanded) 0.48f else 0.34f).coerceIn(112.dp, 250.dp)
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
@@ -3634,7 +3797,9 @@ fun FullEditorScreen(
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .fillMaxHeight(),
+                                        .fillMaxHeight()
+                                        .clipToBounds()
+                                        .zIndex(0f),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     previewCardBlock(landscapeStageHeight, false, false, true)
@@ -3642,125 +3807,181 @@ fun FullEditorScreen(
                                 Box(
                                     modifier = Modifier
                                         .width(sidePaneWidth)
-                                        .fillMaxHeight(),
+                                        .fillMaxHeight()
+                                        .padding(end = 2.dp)
+                                        .clipToBounds()
+                                        .zIndex(2f),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     sidePaneContent()
                                 }
-                                exportAndPlayRail(false)
+                                Box(modifier = Modifier.zIndex(3f)) {
+                                    exportAndPlayRail(false)
+                                }
                             }
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .clipToBounds()
+                                    .zIndex(3f)
                                     .padding(horizontal = VmSpacing.xs, vertical = 2.dp)
                             ) {
-                                timelineBlock()
+                                timelineBlock(normalTimelineMaxH)
                             }
                         }
                     }
                 }
             } else {
-                // PORTRAIT: Edge-to-edge top bar + large aspect-matched preview + clean timeline + locked bottom bar
+                // PORTRAIT: Flexible weighted Column isolating preview (z0), transport (z3), scrollable timeline (z2), and dark detail panel (z2)
+                val shouldShowPortraitDetail = selectionMode is EditorSelectionMode.Layer ||
+                    selectionMode is EditorSelectionMode.AudioTrack ||
+                    (selectionMode is EditorSelectionMode.MainClip && portraitShowPanelDetail)
+                val portraitAvailableHeight = maxHeight
                 val isTallCanvas = draft.canvasRatio == CanvasRatio.PORTRAIT ||
                     draft.canvasRatio == CanvasRatio.PORTRAIT_THREE_FOUR ||
                     draft.canvasRatio == CanvasRatio.PORTRAIT_FOUR_FIVE ||
                     (draft.canvasRatio == CanvasRatio.ORIGINAL && (draft.selectedClip?.let { it.height > it.width } == true))
-                val portraitStageHeight = (maxHeight * if (isTallCanvas) 0.44f else 0.34f).coerceIn(220.dp, 440.dp)
+                val portraitTimelineMaxH = when {
+                    shouldShowPortraitDetail -> (portraitAvailableHeight * 0.22f).coerceIn(104.dp, 168.dp)
+                    isTimelineExpanded -> (portraitAvailableHeight * 0.50f).coerceIn(220.dp, 420.dp)
+                    else -> (portraitAvailableHeight * 0.36f).coerceIn(148.dp, 280.dp)
+                }
+                val previewWeight = when {
+                    shouldShowPortraitDetail -> 0.34f
+                    isTimelineExpanded -> 0.38f
+                    isTallCanvas -> 0.56f
+                    else -> 0.46f
+                }
+
                 VmCenteredContainer(modifier = Modifier.fillMaxSize()) {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        topBarBlock()
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(horizontal = VmSpacing.xs, vertical = 2.dp),
-                            verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = VmSpacing.xs),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Box(modifier = Modifier.zIndex(3f)) {
+                            topBarBlock()
+                        }
+                        if (exportJobs.isNotEmpty()) {
+                            Box(modifier = Modifier.zIndex(3f)) {
+                                ExportStatusBanner(
+                                    jobs = exportJobs,
+                                    onClick = { showExportSheet = true },
+                                    onCancelActive = { ExportManager.cancelActive(context) }
+                                )
+                            }
+                        }
+                        // Preview Stage strictly clipped & behind toolbars/panels
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(previewWeight)
+                                .heightIn(min = 148.dp)
+                                .clipToBounds()
+                                .zIndex(0f),
+                            contentAlignment = Alignment.Center
                         ) {
-                            if (exportJobs.isNotEmpty()) {
-                                item {
-                                    ExportStatusBanner(
-                                        jobs = exportJobs,
-                                        onClick = { showExportSheet = true },
-                                        onCancelActive = { ExportManager.cancelActive(context) }
+                            previewCardBlock(portraitAvailableHeight * previewWeight, false, false, true)
+                        }
+                        // Slim Portrait transport bar directly above timeline
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .zIndex(3f)
+                                .padding(horizontal = VmSpacing.xxs),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            IconButton(
+                                onClick = { isTimelineExpanded = !isTimelineExpanded },
+                                modifier = Modifier.testTag("portrait_timeline_expand")
+                            ) {
+                                Icon(
+                                    imageVector = if (isTimelineExpanded) VmIcons.CollapseTimeline else VmIcons.ExpandTimeline,
+                                    contentDescription = tr("توسيع المسار", "Expand timeline")
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = {
+                                        player.pause()
+                                        seekToTimelineMs(0L)
+                                    },
+                                    enabled = draft.selectedClip != null
+                                ) {
+                                    Icon(VmIcons.StepBack, contentDescription = tr("البداية", "Previous"))
+                                }
+                                IconButton(
+                                    onClick = { if (player.isPlaying) player.pause() else player.play() },
+                                    enabled = draft.selectedClip != null,
+                                    modifier = Modifier.testTag("portrait_play_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isPlaying) VmIcons.Pause else VmIcons.Play,
+                                        contentDescription = if (isPlaying) tr("إيقاف", "Pause") else tr("تشغيل", "Play"),
+                                        modifier = Modifier.size(28.dp)
                                     )
                                 }
-                            }
-                            item {
-                                previewCardBlock(portraitStageHeight, false, false, false)
-                            }
-                            // Slim Portrait transport bar directly above timeline (matches reference screenshot)
-                            item {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = VmSpacing.xxs),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                IconButton(
+                                    onClick = {
+                                        player.pause()
+                                        seekToTimelineMs(draft.outputDurationMs)
+                                    },
+                                    enabled = draft.selectedClip != null
                                 ) {
-                                    IconButton(
-                                        onClick = { isTimelineExpanded = !isTimelineExpanded },
-                                        modifier = Modifier.testTag("portrait_timeline_expand")
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isTimelineExpanded) VmIcons.CollapseTimeline else VmIcons.ExpandTimeline,
-                                            contentDescription = tr("توسيع المسار", "Expand timeline")
-                                        )
-                                    }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        IconButton(
-                                            onClick = {
-                                                player.pause()
-                                                seekToTimelineMs(0L)
-                                            },
-                                            enabled = draft.selectedClip != null
-                                        ) {
-                                            Icon(VmIcons.StepBack, contentDescription = tr("البداية", "Previous"))
-                                        }
-                                        IconButton(
-                                            onClick = { if (player.isPlaying) player.pause() else player.play() },
-                                            enabled = draft.selectedClip != null,
-                                            modifier = Modifier.testTag("portrait_play_button")
-                                        ) {
-                                            Icon(
-                                                imageVector = if (isPlaying) VmIcons.Pause else VmIcons.Play,
-                                                contentDescription = if (isPlaying) tr("إيقاف", "Pause") else tr("تشغيل", "Play"),
-                                                modifier = Modifier.size(28.dp)
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = {
-                                                player.pause()
-                                                seekToTimelineMs(draft.outputDurationMs)
-                                            },
-                                            enabled = draft.selectedClip != null
-                                        ) {
-                                            Icon(VmIcons.StepForward, contentDescription = tr("النهاية", "Next"))
-                                        }
-                                    }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        IconButton(
-                                            onClick = handleUndo,
-                                            enabled = undoStack.isNotEmpty() && !exporting && !previewBusy
-                                        ) {
-                                            Icon(VmIcons.Undo, contentDescription = tr("تراجع", "Undo"))
-                                        }
-                                        IconButton(
-                                            onClick = handleRedo,
-                                            enabled = redoStack.isNotEmpty() && !exporting && !previewBusy
-                                        ) {
-                                            Icon(VmIcons.Redo, contentDescription = tr("إعادة", "Redo"))
-                                        }
-                                    }
+                                    Icon(VmIcons.StepForward, contentDescription = tr("النهاية", "Next"))
                                 }
                             }
-                            item {
-                                timelineBlock()
-                            }
-                            val shouldShowPortraitDetail = selectionMode is EditorSelectionMode.Layer ||
-                                (selectionMode is EditorSelectionMode.MainClip && portraitShowPanelDetail)
-                            if (shouldShowPortraitDetail) {
-                                item {
-                                    contextPanelBlock(false)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = handleUndo,
+                                    enabled = undoStack.isNotEmpty() && !exporting && !previewBusy
+                                ) {
+                                    Icon(VmIcons.Undo, contentDescription = tr("تراجع", "Undo"))
                                 }
+                                IconButton(
+                                    onClick = handleRedo,
+                                    enabled = redoStack.isNotEmpty() && !exporting && !previewBusy
+                                ) {
+                                    Icon(VmIcons.Redo, contentDescription = tr("إعادة", "Redo"))
+                                }
+                            }
+                        }
+                        // Bounded vertically-scrollable multi-track Timeline (isolated from preview & detail panel)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (shouldShowPortraitDetail) {
+                                        Modifier.heightIn(min = 96.dp, max = portraitTimelineMaxH)
+                                    } else {
+                                        Modifier.weight(1f - previewWeight).clipToBounds()
+                                    }
+                                )
+                                .clipToBounds()
+                                .zIndex(2f)
+                        ) {
+                            timelineBlock(portraitTimelineMaxH)
+                        }
+                        // Independent scrollable detail/layer inspector panel
+                        if (shouldShowPortraitDetail) {
+                            val isLayerMode = selectionMode is EditorSelectionMode.Layer ||
+                                selectionMode is EditorSelectionMode.AudioTrack
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(0.46f)
+                                    .heightIn(min = 160.dp)
+                                    .clipToBounds()
+                                    .zIndex(2f)
+                                    .then(
+                                        if (isLayerMode) Modifier
+                                        else Modifier.verticalScroll(rememberScrollState())
+                                    )
+                                    .padding(bottom = VmSpacing.xxs)
+                            ) {
+                                contextPanelBlock(false)
                             }
                         }
                     }
@@ -4231,6 +4452,10 @@ fun FullEditorScreen(
             onAddEffectLayer = { addNewLayer(LayerType.EFFECT) },
             onAddDrawingLayer = { addNewLayer(LayerType.DRAWING) },
             onAddStickerLayer = { addNewLayer(LayerType.STICKER) },
+            onAddAudioTrack = {
+                audioReplaceTargetId = null
+                audioPickMode = AudioPickMode.ADD
+            },
             onDuplicateAsLayer = duplicateClipAsLayer
         )
     }

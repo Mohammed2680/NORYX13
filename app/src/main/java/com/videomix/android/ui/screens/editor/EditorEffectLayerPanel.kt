@@ -1,0 +1,777 @@
+package com.videomix.android.ui.screens.editor
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.videomix.android.data.OpenSourceEffectsCatalog
+import com.videomix.android.domain.EditorDraft
+import com.videomix.android.domain.EditorEffect
+import com.videomix.android.domain.EditorLayer
+import com.videomix.android.domain.EffectCategorySpec
+import com.videomix.android.domain.EffectLayerSpecs
+import com.videomix.android.domain.LayerInAnimation
+import com.videomix.android.domain.LayerMaskShape
+import com.videomix.android.domain.LayerOutAnimation
+import com.videomix.android.domain.LayerOverallAnimation
+import com.videomix.android.domain.formatDuration
+import com.videomix.android.domain.removeLayerKeyframeById
+import com.videomix.android.domain.upsertLayerKeyframe
+import com.videomix.android.ui.designsystem.VmButton
+import com.videomix.android.ui.designsystem.VmButtonVariant
+import com.videomix.android.ui.designsystem.VmIcons
+import com.videomix.android.ui.designsystem.VmRadius
+import com.videomix.android.ui.designsystem.VmSpacing
+import com.videomix.android.ui.l10n.LocalIsArabic
+import com.videomix.android.ui.l10n.localizedLabel
+import com.videomix.android.ui.l10n.tr
+import com.videomix.android.ui.screens.trimLayerLeftOfPlayhead
+import com.videomix.android.ui.screens.trimLayerRightOfPlayhead
+import java.util.Locale
+
+private enum class FxPanelPage {
+    MAIN,
+    REPLACE,
+    SETTINGS,
+    ALPHA,
+    IN_ANIM,
+    EXPRESSION,
+    OUT_ANIM,
+    TRIM_SPLIT,
+    SLIP,
+    SHAPE,
+    TRACKING,
+    TRANSFORM,
+    INFO
+}
+
+/**
+ * Dedicated FX Layer inspector harmonized with the unified dark obsidian design language.
+ * Keeps Mosaic blockSize 5..20, per-effect settings, shape mask, tracking, and GLSL export parity intact.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun EditorEffectLayerPanel(
+    draft: EditorDraft,
+    layer: EditorLayer,
+    currentTimelineMs: Long,
+    onDone: () -> Unit,
+    onUpdateLayer: (EditorLayer) -> Unit,
+    onSplitLayer: (EditorLayer) -> Unit,
+    onSlipWindow: (EditorLayer, Long) -> Unit,
+    onDuplicateLayer: (EditorLayer) -> Unit,
+    onDeleteLayer: (String) -> Unit,
+    onSeekTimeline: (Long) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val isArabic = LocalIsArabic.current
+    var page by remember(layer.id) { mutableStateOf(FxPanelPage.MAIN) }
+    val fx = layer.style.visualEffect ?: EditorEffect.BLUR
+    val category = EffectLayerSpecs.categoryForEffect(fx)
+    val fxTitle = EffectLayerSpecs.formatTimelineLabel(layer, fx.localizedLabel(isArabic), isArabic)
+
+    val title = when (page) {
+        FxPanelPage.MAIN -> fxTitle
+        FxPanelPage.REPLACE -> tr("استبدال التأثير", "Replace Effect")
+        FxPanelPage.SETTINGS -> tr("الإعدادات", "Settings")
+        FxPanelPage.ALPHA -> tr("ألفا (تعتيم)", "Alpha (Opacity)")
+        FxPanelPage.IN_ANIM -> tr("رسوم متحركة داخلية", "In Animation")
+        FxPanelPage.EXPRESSION -> tr("التعبير", "Expression")
+        FxPanelPage.OUT_ANIM -> tr("رسوم متحركة خارجية", "Out Animation")
+        FxPanelPage.TRIM_SPLIT -> tr("قص / تقسيم", "Trim / Split")
+        FxPanelPage.SLIP -> tr("انزلاق", "Slip")
+        FxPanelPage.SHAPE -> tr("شكل", "Shape")
+        FxPanelPage.TRACKING -> tr("التتبع", "Tracking")
+        FxPanelPage.TRANSFORM -> tr("تحول", "Transform")
+        FxPanelPage.INFO -> tr("معلومات", "Info")
+    }
+
+    DarkInspectorShell(
+        title = title,
+        onBack = { if (page == FxPanelPage.MAIN) onDone() else page = FxPanelPage.MAIN },
+        onDelete = if (page == FxPanelPage.MAIN) ({ onDeleteLayer(layer.id) }) else null,
+        backTag = "fx_panel_back",
+        deleteTag = "fx_panel_delete",
+        modifier = modifier.testTag("fx_layer_context_panel")
+    ) {
+        when (page) {
+            FxPanelPage.MAIN -> {
+                DarkQuickTopBar(
+                    actions = listOf(
+                        DarkQuickActionSpec(
+                            id = "fx_replace",
+                            label = tr("استبدال", "Replace"),
+                            icon = VmIcons.Swap,
+                            onClick = { page = FxPanelPage.REPLACE }
+                        ),
+                        DarkQuickActionSpec(
+                            id = "fx_settings",
+                            label = tr("الإعدادات", "Settings"),
+                            icon = VmIcons.Customize,
+                            badgeDot = true,
+                            onClick = { page = FxPanelPage.SETTINGS }
+                        ),
+                        DarkQuickActionSpec(
+                            id = "fx_alpha",
+                            label = tr("ألفا (تعتيم)", "Alpha"),
+                            icon = VmIcons.Blur,
+                            onClick = { page = FxPanelPage.ALPHA }
+                        )
+                    )
+                )
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    DarkInspectorRow(
+                        label = tr("رسوم متحركة داخلية", "In Animation"),
+                        icon = VmIcons.ZoomIn,
+                        active = layer.inAnimation != LayerInAnimation.NONE,
+                        trailingText = if (layer.inAnimation != LayerInAnimation.NONE) layer.inAnimation.localizedLabel(isArabic) else null,
+                        tag = "fx_row_in_anim",
+                        onClick = { page = FxPanelPage.IN_ANIM }
+                    )
+                    DarkInspectorRow(
+                        label = tr("التعبير", "Expression"),
+                        icon = VmIcons.Sparkle,
+                        active = layer.overallAnimation != LayerOverallAnimation.NONE,
+                        trailingText = if (layer.overallAnimation != LayerOverallAnimation.NONE) layer.overallAnimation.localizedLabel(isArabic) else null,
+                        tag = "fx_row_expression",
+                        onClick = { page = FxPanelPage.EXPRESSION }
+                    )
+                    DarkInspectorRow(
+                        label = tr("رسوم متحركة خارجية", "Out Animation"),
+                        icon = VmIcons.Speed,
+                        active = layer.outAnimation != LayerOutAnimation.NONE,
+                        trailingText = if (layer.outAnimation != LayerOutAnimation.NONE) layer.outAnimation.localizedLabel(isArabic) else null,
+                        tag = "fx_row_out_anim",
+                        onClick = { page = FxPanelPage.OUT_ANIM }
+                    )
+                    DarkInspectorRow(
+                        label = tr("قص / تقسيم", "Trim / Split"),
+                        icon = VmIcons.Split,
+                        tag = "fx_row_trim_split",
+                        onClick = { page = FxPanelPage.TRIM_SPLIT }
+                    )
+                    DarkInspectorRow(
+                        label = tr("انزلاق", "Slip"),
+                        icon = VmIcons.Drag,
+                        tag = "fx_row_slip",
+                        onClick = { page = FxPanelPage.SLIP }
+                    )
+                    DarkInspectorRow(
+                        label = tr("شكل", "Shape"),
+                        icon = VmIcons.Crop,
+                        trailingText = shapeLabel(layer.effectShape, isArabic),
+                        tag = "fx_row_shape",
+                        onClick = { page = FxPanelPage.SHAPE }
+                    )
+                    DarkInspectorRow(
+                        label = tr("التتبع", "Tracking"),
+                        icon = VmIcons.FitScreen,
+                        active = layer.keyframes.isNotEmpty(),
+                        trailingText = if (layer.keyframes.isNotEmpty()) "${layer.keyframes.size}" else null,
+                        tag = "fx_row_tracking",
+                        onClick = { page = FxPanelPage.TRACKING }
+                    )
+                    DarkInspectorRow(
+                        label = tr("تحول", "Transform"),
+                        icon = VmIcons.Drag,
+                        tag = "fx_row_transform",
+                        onClick = { page = FxPanelPage.TRANSFORM }
+                    )
+                    DarkInspectorRow(
+                        label = tr("تثبيت", "Pin"),
+                        icon = if (layer.isPinned) VmIcons.Lock else VmIcons.Unlock,
+                        checked = layer.isPinned,
+                        onCheckedChange = { onUpdateLayer(layer.copy(isPinned = it)) },
+                        tag = "fx_pin_switch",
+                        onClick = { onUpdateLayer(layer.copy(isPinned = !layer.isPinned)) }
+                    )
+                    DarkInspectorRow(
+                        label = tr("معلومات", "Info"),
+                        icon = VmIcons.Info,
+                        tag = "fx_row_info",
+                        onClick = { page = FxPanelPage.INFO }
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+            }
+
+            FxPanelPage.SETTINGS -> {
+                val specs = remember(fx) { EffectLayerSpecs.paramSpecsFor(fx) }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = fx.localizedLabel(isArabic),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = DarkInspectorPalette.Accent,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
+                    specs.forEach { spec ->
+                        val cur = EffectLayerSpecs.resolveParam(layer, spec.key, spec.defaultValue)
+                        val steps = if (spec.step > 0f) {
+                            (((spec.max - spec.min) / spec.step).toInt() - 1).coerceAtLeast(0)
+                        } else 0
+                        DarkSliderRow(
+                            label = if (isArabic) spec.labelAr else spec.labelEn,
+                            value = cur.coerceIn(spec.min, spec.max),
+                            valueRange = spec.min..spec.max,
+                            steps = steps,
+                            valueText = EffectLayerSpecs.formatParamValue(spec, cur),
+                            onValueChange = { nextVal ->
+                                val cleanVal = if (spec.isInteger) kotlin.math.round(nextVal) else nextVal
+                                val nextParams = layer.effectParams.toMutableMap().apply {
+                                    put(spec.key, cleanVal)
+                                }
+                                val nextStyle = when (spec.key) {
+                                    EffectLayerSpecs.PARAM_INTENSITY -> layer.style.copy(effectIntensity = cleanVal)
+                                    EffectLayerSpecs.PARAM_SCALE -> layer.style.copy(effectScale = cleanVal)
+                                    EffectLayerSpecs.PARAM_SPEED -> layer.style.copy(effectSpeed = cleanVal)
+                                    EffectLayerSpecs.PARAM_BLOCK_SIZE -> layer.style.copy(
+                                        effectScale = ((cleanVal - 5f) / 15f).coerceIn(0f, 1f)
+                                    )
+                                    EffectLayerSpecs.PARAM_BLUR_RADIUS -> layer.style.copy(
+                                        effectIntensity = ((cleanVal - 2f) / 28f).coerceIn(0.05f, 1f)
+                                    )
+                                    else -> layer.style
+                                }
+                                onUpdateLayer(layer.copy(effectParams = nextParams, style = nextStyle))
+                            }
+                        )
+                    }
+                    Text(
+                        text = tr(
+                            "تُحفظ هذه الإعدادات لهذه الطبقة فقط وتُطبَّق لحظيًا في المعاينة والتصدير.",
+                            "Settings are stored per layer and applied live in preview and export."
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DarkInspectorPalette.TextSecondary,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                    Box(modifier = Modifier.padding(horizontal = 12.dp)) {
+                        VmButton(
+                            label = tr("إعادة الضبط الافتراضي", "Reset Parameters"),
+                            icon = VmIcons.Replay,
+                            variant = VmButtonVariant.Secondary,
+                            compact = true,
+                            onClick = {
+                                onUpdateLayer(layer.copy(effectParams = EffectLayerSpecs.defaultParamsFor(fx)))
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+
+            FxPanelPage.REPLACE -> {
+                var selectedCat by remember(layer.effectCategoryId) {
+                    mutableStateOf(EffectLayerSpecs.categoryById(layer.effectCategoryId))
+                }
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    EffectLayerCategoryGridPickerDark(
+                        selectedCategory = selectedCat,
+                        activeEffect = fx,
+                        onSelectCategory = { selectedCat = it },
+                        onPickEffect = { nextCat, nextFx ->
+                            val nextLabel = EffectLayerSpecs.formatTimelineLabel(
+                                layer.copy(effectCategoryId = nextCat.id),
+                                nextFx.localizedLabel(isArabic),
+                                isArabic
+                            )
+                            onUpdateLayer(
+                                layer.copy(
+                                    name = nextLabel,
+                                    effectCategoryId = nextCat.id,
+                                    effectParams = EffectLayerSpecs.defaultParamsFor(nextFx),
+                                    style = layer.style.copy(visualEffect = nextFx)
+                                )
+                            )
+                            page = FxPanelPage.MAIN
+                        }
+                    )
+                }
+            }
+
+            FxPanelPage.ALPHA -> {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 8.dp)
+                ) {
+                    DarkSliderRow(
+                        label = tr("شفافية طبقة التأثير", "FX Layer Opacity"),
+                        value = layer.opacity.coerceIn(0.05f, 1f),
+                        valueRange = 0.05f..1f,
+                        valueText = "${(layer.opacity * 100).toInt()}%",
+                        onValueChange = { onUpdateLayer(layer.copy(opacity = it)) }
+                    )
+                    listOf(0.25f, 0.5f, 0.75f, 1f).forEach { preset ->
+                        DarkRadioOptionRow(
+                            label = "${(preset * 100).toInt()}%",
+                            selected = kotlin.math.abs(layer.opacity - preset) < 0.04f,
+                            onClick = { onUpdateLayer(layer.copy(opacity = preset)) }
+                        )
+                    }
+                }
+            }
+
+            FxPanelPage.IN_ANIM -> {
+                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    LayerInAnimation.entries.forEach { anim ->
+                        DarkRadioOptionRow(
+                            label = anim.localizedLabel(isArabic),
+                            selected = layer.inAnimation == anim,
+                            onClick = { onUpdateLayer(layer.copy(inAnimation = anim)) }
+                        )
+                    }
+                }
+                if (layer.inAnimation != LayerInAnimation.NONE) {
+                    DarkDurationRuler(
+                        durationSec = layer.inDurationSec,
+                        onDurationChange = { onUpdateLayer(layer.copy(inDurationSec = it)) }
+                    )
+                }
+            }
+
+            FxPanelPage.EXPRESSION -> {
+                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    LayerOverallAnimation.entries.forEach { anim ->
+                        DarkRadioOptionRow(
+                            label = anim.localizedLabel(isArabic),
+                            selected = layer.overallAnimation == anim,
+                            onClick = { onUpdateLayer(layer.copy(overallAnimation = anim)) }
+                        )
+                    }
+                }
+                if (layer.overallAnimation != LayerOverallAnimation.NONE) {
+                    DarkSliderRow(
+                        label = tr("سرعة التعبير", "Expression Speed"),
+                        value = layer.overallSpeed,
+                        valueRange = 0.25f..3.0f,
+                        valueText = String.format(Locale.US, "%.1f×", layer.overallSpeed),
+                        onValueChange = { onUpdateLayer(layer.copy(overallSpeed = it)) }
+                    )
+                }
+            }
+
+            FxPanelPage.OUT_ANIM -> {
+                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    LayerOutAnimation.entries.forEach { anim ->
+                        DarkRadioOptionRow(
+                            label = anim.localizedLabel(isArabic),
+                            selected = layer.outAnimation == anim,
+                            onClick = { onUpdateLayer(layer.copy(outAnimation = anim)) }
+                        )
+                    }
+                }
+                if (layer.outAnimation != LayerOutAnimation.NONE) {
+                    DarkDurationRuler(
+                        durationSec = layer.outDurationSec,
+                        onDurationChange = { onUpdateLayer(layer.copy(outDurationSec = it)) }
+                    )
+                }
+            }
+
+            FxPanelPage.TRIM_SPLIT -> {
+                val totalDur = draft.outputDurationMs.coerceAtLeast(1000L)
+                val trimmedLeft = trimLayerLeftOfPlayhead(layer, currentTimelineMs, totalDur)
+                val trimmedRight = trimLayerRightOfPlayhead(layer, currentTimelineMs, totalDur)
+                val canSplit = currentTimelineMs > layer.startMs + 200L && currentTimelineMs < layer.endMs - 200L
+                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    DarkTrimSplitView(
+                        canTrimLeft = trimmedLeft != null && !layer.locked,
+                        canTrimRight = trimmedRight != null && !layer.locked,
+                        canSplit = canSplit && !layer.locked,
+                        startMs = layer.startMs,
+                        endMs = layer.endMs,
+                        onTrimLeft = { if (trimmedLeft != null) onUpdateLayer(trimmedLeft) },
+                        onTrimRight = { if (trimmedRight != null) onUpdateLayer(trimmedRight) },
+                        onSplit = { onSplitLayer(layer) },
+                        onDuplicate = { onDuplicateLayer(layer) }
+                    )
+                }
+            }
+
+            FxPanelPage.SLIP -> {
+                Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    DarkSlipPad(
+                        startMs = layer.startMs,
+                        endMs = layer.endMs,
+                        locked = layer.locked,
+                        showSourceToggle = false,
+                        onSlipWindow = { delta -> onSlipWindow(layer, delta) },
+                        onSlipSource = {}
+                    )
+                }
+            }
+
+            FxPanelPage.SHAPE -> {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        LayerMaskShape.entries.forEach { s ->
+                            DarkPillChip(
+                                label = shapeLabel(s, isArabic),
+                                selected = layer.effectShape == s,
+                                onClick = { onUpdateLayer(layer.copy(effectShape = s)) }
+                            )
+                        }
+                    }
+                    DarkSliderRow(
+                        label = tr("نعومة الحواف (Feather)", "Edge Feather"),
+                        value = layer.crop.feather.coerceIn(0f, 0.5f),
+                        valueRange = 0f..0.5f,
+                        valueText = "${(layer.crop.feather * 200).toInt()}%",
+                        onValueChange = { onUpdateLayer(layer.copy(crop = layer.crop.copy(feather = it))) }
+                    )
+                }
+            }
+
+            FxPanelPage.TRACKING -> {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = tr(
+                            "حرّك المربع فوق الهدف ثم أضف نقطة تتبع في كل لحظة زمنية ليتبع التأثير الحركة تلقائيًا.",
+                            "Move the box over the subject and add tracking keyframes along the timeline."
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DarkInspectorPalette.TextSecondary
+                    )
+                    VmButton(
+                        label = tr("إضافة نقطة تتبع هنا", "Add Tracking Point Here"),
+                        icon = VmIcons.FitScreen,
+                        variant = VmButtonVariant.Primary,
+                        compact = true,
+                        onClick = {
+                            onUpdateLayer(
+                                upsertLayerKeyframe(
+                                    layer = layer,
+                                    timelineMs = currentTimelineMs,
+                                    offsetX = 0f,
+                                    offsetY = 0f,
+                                    scale = 1f,
+                                    rotation = 0f,
+                                    opacity = 1f
+                                )
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    layer.keyframes.forEach { kf ->
+                        val globalMs = layer.startMs + kf.timeMs
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(VmRadius.sm))
+                                .background(DarkInspectorPalette.Surface)
+                                .clickable { onSeekTimeline(globalMs) }
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = formatDuration(globalMs),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = DarkInspectorPalette.TextPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(onClick = { onUpdateLayer(removeLayerKeyframeById(layer, kf.id)) }) {
+                                Icon(
+                                    VmIcons.Delete,
+                                    contentDescription = tr("حذف النقطة", "Remove point"),
+                                    tint = DarkInspectorPalette.TextSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            FxPanelPage.TRANSFORM -> {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 8.dp)
+                ) {
+                    DarkSliderRow(
+                        label = tr("العرض", "Width"),
+                        value = layer.effectWidthFraction,
+                        valueRange = 0.12f..1.0f,
+                        valueText = "${(layer.effectWidthFraction * 100).toInt()}%",
+                        onValueChange = { onUpdateLayer(layer.copy(effectWidthFraction = it)) }
+                    )
+                    DarkSliderRow(
+                        label = tr("الارتفاع", "Height"),
+                        value = layer.effectHeightFraction,
+                        valueRange = 0.12f..1.0f,
+                        valueText = "${(layer.effectHeightFraction * 100).toInt()}%",
+                        onValueChange = { onUpdateLayer(layer.copy(effectHeightFraction = it)) }
+                    )
+                    DarkSliderRow(
+                        label = tr("الحجم", "Scale"),
+                        value = layer.scale,
+                        valueRange = 0.25f..3.5f,
+                        valueText = String.format(Locale.US, "%.2f×", layer.scale),
+                        onValueChange = { onUpdateLayer(layer.copy(scale = it)) }
+                    )
+                    DarkSliderRow(
+                        label = tr("التدوير", "Rotation"),
+                        value = layer.rotation,
+                        valueRange = -180f..180f,
+                        valueText = "${layer.rotation.toInt()}°",
+                        onValueChange = { onUpdateLayer(layer.copy(rotation = it)) }
+                    )
+                    DarkSliderRow(
+                        label = tr("أفقي (X)", "Position X"),
+                        value = layer.x,
+                        valueRange = 0.05f..0.95f,
+                        valueText = "${(layer.x * 100).toInt()}%",
+                        onValueChange = { onUpdateLayer(layer.copy(x = it)) }
+                    )
+                    DarkSliderRow(
+                        label = tr("رأسي (Y)", "Position Y"),
+                        value = layer.y,
+                        valueRange = 0.05f..0.95f,
+                        valueText = "${(layer.y * 100).toInt()}%",
+                        onValueChange = { onUpdateLayer(layer.copy(y = it)) }
+                    )
+                    Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                        VmButton(
+                            label = tr("إعادة ضبط الإطار", "Reset Transform"),
+                            icon = VmIcons.Replay,
+                            variant = VmButtonVariant.Secondary,
+                            compact = true,
+                            onClick = {
+                                onUpdateLayer(
+                                    layer.copy(
+                                        x = 0.5f, y = 0.5f, scale = 1f, rotation = 0f,
+                                        effectWidthFraction = 0.44f, effectHeightFraction = 0.40f
+                                    )
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+
+            FxPanelPage.INFO -> {
+                val osMeta = remember(fx) { OpenSourceEffectsCatalog.find(fx) }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(12.dp)
+                ) {
+                    val rows = listOf(
+                        tr("التأثير", "Effect") to fx.localizedLabel(isArabic),
+                        tr("التصنيف", "Category") to if (isArabic) category.labelAr else category.labelEn,
+                        tr("المدة", "Duration") to "${formatDuration(layer.startMs)} → ${formatDuration(layer.endMs)}",
+                        tr("الشكل", "Shape") to shapeLabel(layer.effectShape, isArabic),
+                        tr("الموضع", "Position") to "${(layer.x * 100).toInt()}%, ${(layer.y * 100).toInt()}%",
+                        tr("التدوير", "Rotation") to "${layer.rotation.toInt()}°",
+                        tr("الشفافية", "Opacity") to "${(layer.opacity * 100).toInt()}%",
+                        tr("المحرك", "Engine") to (osMeta?.let { "${it.sourceRepo} (${it.license})" } ?: "VideoMix OpenGL ES 2.0")
+                    )
+                    rows.forEach { (k, v) ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(k, style = MaterialTheme.typography.bodySmall, color = DarkInspectorPalette.TextSecondary)
+                            Text(v, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = DarkInspectorPalette.TextPrimary)
+                        }
+                        HorizontalDivider(color = DarkInspectorPalette.DividerSubtle)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EffectLayerCategoryGridPickerDark(
+    selectedCategory: EffectCategorySpec,
+    activeEffect: EditorEffect,
+    onSelectCategory: (EffectCategorySpec) -> Unit,
+    onPickEffect: (EffectCategorySpec, EditorEffect) -> Unit
+) {
+    val isArabic = LocalIsArabic.current
+    Row(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier
+                .weight(0.46f)
+                .fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            items(EffectLayerSpecs.categories, key = { it.id }) { cat ->
+                val selected = cat.id == selectedCategory.id
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .background(if (selected) DarkInspectorPalette.SurfaceRaised else Color.Transparent)
+                        .clickable { onSelectCategory(cat) }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Brush.linearGradient(listOf(Color(cat.accentStartHex), Color(cat.accentEndHex))))
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (isArabic) cat.labelAr else cat.labelEn,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = DarkInspectorPalette.TextPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+        VerticalDivider(color = DarkInspectorPalette.Divider)
+        LazyColumn(
+            modifier = Modifier
+                .weight(0.54f)
+                .fillMaxSize()
+                .padding(8.dp)
+        ) {
+            item {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    maxItemsInEachRow = 2
+                ) {
+                    selectedCategory.effects.forEach { fx ->
+                        val isCurrent = fx == activeEffect
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 68.dp)
+                                .clip(RoundedCornerShape(VmRadius.sm))
+                                .background(if (isCurrent) DarkInspectorPalette.AccentSoft else DarkInspectorPalette.Surface)
+                                .border(
+                                    width = if (isCurrent) 1.5.dp else 1.dp,
+                                    color = if (isCurrent) DarkInspectorPalette.Accent else DarkInspectorPalette.Divider,
+                                    shape = RoundedCornerShape(VmRadius.sm)
+                                )
+                                .clickable { onPickEffect(selectedCategory, fx) }
+                                .padding(6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = VmIcons.MagicFx,
+                                contentDescription = null,
+                                tint = if (isCurrent) DarkInspectorPalette.Accent else DarkInspectorPalette.TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = fx.localizedLabel(isArabic),
+                                fontSize = 10.sp,
+                                color = DarkInspectorPalette.TextPrimary,
+                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 2,
+                                textAlign = TextAlign.Center,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun shapeLabel(shape: LayerMaskShape, isArabic: Boolean): String = when (shape) {
+    LayerMaskShape.RECTANGLE -> if (isArabic) "مستطيل" else "Rectangle"
+    LayerMaskShape.ROUNDED -> if (isArabic) "مستدير" else "Rounded"
+    LayerMaskShape.CIRCLE -> if (isArabic) "دائرة" else "Circle"
+    LayerMaskShape.OVAL -> if (isArabic) "بيضاوي" else "Oval"
+    LayerMaskShape.HEART -> if (isArabic) "قلب" else "Heart"
+    LayerMaskShape.STAR -> if (isArabic) "نجمة" else "Star"
+    LayerMaskShape.DIAMOND -> if (isArabic) "معين" else "Diamond"
+    LayerMaskShape.TRIANGLE -> if (isArabic) "مثلث" else "Triangle"
+}

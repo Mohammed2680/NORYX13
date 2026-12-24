@@ -21,11 +21,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilledTonalIconButton
@@ -44,6 +46,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -84,6 +87,8 @@ import com.videomix.android.ui.designsystem.VmSpacing
 import com.videomix.android.ui.l10n.tr
 import com.videomix.android.ui.theme.VideoMixTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.withContext
@@ -93,6 +98,17 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
+
+internal fun safeCoerceLong(value: Long, minVal: Long, maxVal: Long): Long {
+    return if (minVal <= maxVal) value.coerceIn(minVal, maxVal) else minVal
+}
+
+internal fun safeCoerceFloat(value: Float, minVal: Float, maxVal: Float): Float {
+    val safeMin = if (minVal.isFinite()) minVal else 0f
+    val safeMax = if (maxVal.isFinite()) maxVal else safeMin
+    val safeVal = if (value.isFinite()) value else safeMin
+    return if (safeMin <= safeMax) safeVal.coerceIn(safeMin, safeMax) else safeMin
+}
 
 internal fun snapMsToPlayhead(
     candidateMs: Long,
@@ -137,8 +153,8 @@ internal fun trimLayerLeftOfPlayhead(
     minDurationMs: Long = 350L
 ): EditorLayer? {
     val safeTotal = totalDurationMs.coerceAtLeast(minDurationMs)
-    val start = layer.startMs.coerceIn(0L, safeTotal)
-    val end = layer.endMs.coerceIn(start + 1L, safeTotal)
+    val start = safeCoerceLong(layer.startMs, 0L, safeTotal)
+    val end = safeCoerceLong(layer.endMs, start, safeTotal)
     if (playheadMs <= start + 40L || playheadMs >= end - minDurationMs) return null
     return layer.copy(startMs = playheadMs)
 }
@@ -150,8 +166,8 @@ internal fun trimLayerRightOfPlayhead(
     minDurationMs: Long = 350L
 ): EditorLayer? {
     val safeTotal = totalDurationMs.coerceAtLeast(minDurationMs)
-    val start = layer.startMs.coerceIn(0L, safeTotal)
-    val end = layer.endMs.coerceIn(start + 1L, safeTotal)
+    val start = safeCoerceLong(layer.startMs, 0L, safeTotal)
+    val end = safeCoerceLong(layer.endMs, start, safeTotal)
     if (playheadMs >= end - 40L || playheadMs <= start + minDurationMs) return null
     return layer.copy(endMs = playheadMs)
 }
@@ -168,6 +184,8 @@ fun EditorTimeline(
     onZoomChanged: (Float) -> Unit,
     onAudioTrackOffsetChange: (trackId: String, offsetMs: Long) -> Unit,
     onToggleAudioTrackMute: (trackId: String) -> Unit,
+    onSelectAudioTrack: (trackId: String) -> Unit = {},
+    onDeleteAudioTrack: (trackId: String) -> Unit = {},
     onAddVideo: () -> Unit,
     onEditTransition: (Int) -> Unit,
     onSelectLayer: (String) -> Unit = {},
@@ -182,11 +200,13 @@ fun EditorTimeline(
     onToggleExpandTimeline: (() -> Unit)? = null,
     onJumpPrevClip: () -> Unit = {},
     onJumpNextClip: () -> Unit = {},
-    onMoveLayerWindow: (layerId: String, nextStartMs: Long, nextEndMs: Long) -> Unit = { _, _, _ -> }
+    onMoveLayerWindow: (layerId: String, nextStartMs: Long, nextEndMs: Long) -> Unit = { _, _, _ -> },
+    maxTracksHeight: Dp? = null
 ) {
     val selected = draft.selectedClip
     val isMainClipSelected = selectionMode is EditorSelectionMode.MainClip
     val selectedLayerId = (selectionMode as? EditorSelectionMode.Layer)?.layerId
+    val selectedAudioTrackId = (selectionMode as? EditorSelectionMode.AudioTrack)?.trackId
     val vmColors = VideoMixTheme.colors
     val zoom = draft.timelineZoom.coerceIn(0.6f, 3.0f)
     val totalMs = draft.outputDurationMs.coerceAtLeast(1000L)
@@ -195,6 +215,7 @@ fun EditorTimeline(
     val pixelsPerSecPx = with(density) { pixelsPerSecDp.toPx() }.coerceAtLeast(1f)
     val totalWidthDp = ((totalMs / 1000f) * pixelsPerSecDp.value).coerceAtLeast(180f).dp
     val scrollState = rememberScrollState()
+    val verticalTracksScroll = rememberScrollState()
 
     val clipTimelineOffsetMs = remember(draft.clips, draft.selectedClipIndex) {
         var acc = 0L
@@ -214,21 +235,32 @@ fun EditorTimeline(
     // Bidirectional sync: manual scroll scrubs playhead without fighting programmatic playback scroll
     var programmaticScrolling by remember { mutableStateOf(false) }
     LaunchedEffect(scrollState) {
+        var lastSeekMs = -1L
         snapshotFlow { scrollState.value to scrollState.isScrollInProgress }
             .filter { (_, scrolling) -> scrolling && !programmaticScrolling }
             .distinctUntilChanged()
+            .conflate()
             .collect { (scrollX, _) ->
-                val targetMs = ((scrollX / currentPxPerSec) * 1000f)
-                    .roundToLong()
-                    .coerceIn(0L, currentTotalMs)
+                val pps = currentPxPerSec.takeIf { it.isFinite() && it > 0f } ?: 1f
+                val rawMs = (scrollX.toFloat() / pps) * 1000f
+                if (!rawMs.isFinite()) return@collect
+                val totalCap = currentTotalMs.coerceAtLeast(0L)
+                val targetMs = safeCoerceLong(rawMs.roundToLong(), 0L, totalCap)
+                if (targetMs == lastSeekMs) return@collect
+                val atEdge = targetMs == 0L || targetMs == totalCap
+                if (!atEdge && lastSeekMs >= 0L && abs(targetMs - lastSeekMs) < 33L) return@collect
+                lastSeekMs = targetMs
                 currentOnSeek(targetMs)
+                if (!atEdge) delay(24L)
             }
     }
 
     LaunchedEffect(globalPlayheadMs, pixelsPerSecPx) {
         if (!scrollState.isScrollInProgress) {
-            val targetPx = ((globalPlayheadMs / 1000f) * pixelsPerSecPx).roundToInt()
-                .coerceIn(0, scrollState.maxValue)
+            val rawPx = (globalPlayheadMs / 1000f) * pixelsPerSecPx
+            val maxScroll = scrollState.maxValue.coerceAtLeast(0)
+            if (!rawPx.isFinite()) return@LaunchedEffect
+            val targetPx = rawPx.roundToInt().coerceIn(0, maxScroll)
             if (abs(scrollState.value - targetPx) > 4) {
                 programmaticScrolling = true
                 try {
@@ -381,10 +413,15 @@ fun EditorTimeline(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(
+                        if (maxTracksHeight != null) Modifier.heightIn(max = maxTracksHeight)
+                        else Modifier
+                    )
                     .clip(containerShape)
+                    .clipToBounds()
                     .background(containerBg)
                     .border(1.dp, containerBorder, containerShape),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Top
             ) {
                 // Slim left control rail in Landscape KineMaster mode (↕, |<, >|) when docked inline
                 if (kineMasterMode && compactLandscape && showLandscapeRail) {
@@ -434,47 +471,70 @@ fun EditorTimeline(
                     Box(
                         modifier = Modifier
                             .width(1.dp)
-                            .height(if (isTimelineExpanded) 170.dp else 118.dp)
+                            .height(104.dp)
                             .background(Color.White.copy(alpha = 0.08f))
                     )
                 }
 
-                // Fixed-center-playhead synchronized multi-track timeline
+                // Fixed-center-playhead synchronized multi-track timeline (pinned ruler + vertically scrollable tracks)
                 BoxWithConstraints(
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .clipToBounds()
                 ) {
                     val viewportWidthDp = maxWidth
                     val halfViewportDp = viewportWidthDp / 2f
                     val viewportWidthPx = with(density) { viewportWidthDp.toPx() }
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(scrollState)
-                            .pointerInput(Unit) {
-                                detectTapGestures {
-                                    // Tapping empty space returns cleanly to Global Hub
-                                    onDeselectAll()
-                                }
-                            }
-                            .padding(
-                                horizontal = halfViewportDp,
-                                vertical = if (kineMasterMode) 4.dp else VmSpacing.xs
-                            )
-                    ) {
-                        Column(
-                            modifier = Modifier.width(totalWidthDp),
-                            verticalArrangement = Arrangement.spacedBy(if (kineMasterMode) 5.dp else 6.dp)
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        // Pinned time ruler synchronized to scrollState.value (always visible during vertical track scrolling)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = if (kineMasterMode) 4.dp else 4.dp)
+                                .clipToBounds()
                         ) {
-                            // Canvas-drawn Time Ruler (culled to visible viewport for fast 3.0× zoom)
-                            CanvasTimelineRuler(
-                                totalMs = totalMs,
-                                pixelsPerSecDp = pixelsPerSecDp,
-                                scrollXPx = scrollState.value.toFloat(),
-                                viewportWidthPx = viewportWidthPx,
-                                kineMasterMode = kineMasterMode,
-                                onSeekMs = onSeekTimeline
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .offset { IntOffset(-scrollState.value, 0) }
+                                    .padding(horizontal = halfViewportDp)
+                            ) {
+                                CanvasTimelineRuler(
+                                    totalMs = totalMs,
+                                    pixelsPerSecDp = pixelsPerSecDp,
+                                    scrollXPx = scrollState.value.toFloat(),
+                                    viewportWidthPx = viewportWidthPx,
+                                    kineMasterMode = kineMasterMode,
+                                    onSeekMs = onSeekTimeline
+                                )
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (maxTracksHeight != null) {
+                                        Modifier.heightIn(max = (maxTracksHeight - 28.dp).coerceAtLeast(64.dp))
+                                    } else Modifier
+                                )
+                                .verticalScroll(verticalTracksScroll)
+                                .horizontalScroll(scrollState)
+                                .pointerInput(Unit) {
+                                    detectTapGestures {
+                                        // Tapping empty space returns cleanly to Global Hub
+                                        onDeselectAll()
+                                    }
+                                }
+                                .padding(
+                                    horizontal = halfViewportDp,
+                                    vertical = if (kineMasterMode) 4.dp else VmSpacing.xs
+                                )
+                        ) {
+                            Column(
+                                modifier = Modifier.width(totalWidthDp),
+                                verticalArrangement = Arrangement.spacedBy(if (kineMasterMode) 5.dp else 6.dp)
+                            ) {
 
                             // Track 1: Main Sequential Video / Image Clips
                             val clipTileHeight = when {
@@ -624,8 +684,9 @@ fun EditorTimeline(
 
                         // Track 3b+: Independent Layer Tracks
                         draft.layers.sortedByDescending { it.zIndex }.forEach { layer ->
-                            val lStart = layer.startMs.coerceIn(0L, totalMs)
-                            val lEnd = layer.endMs.coerceIn(lStart + 100L, totalMs)
+                            val maxLayerStart = (totalMs - 100L).coerceAtLeast(0L)
+                            val lStart = safeCoerceLong(layer.startMs, 0L, maxLayerStart)
+                            val lEnd = safeCoerceLong(layer.endMs, lStart + 100L, totalMs.coerceAtLeast(lStart + 100L))
                             val startDp = ((lStart / 1000f) * pixelsPerSecDp.value).dp
                             val wDp = (((lEnd - lStart).coerceAtLeast(350L) / 1000f) * pixelsPerSecDp.value).dp
                             val isSelected = layer.id == selectedLayerId
@@ -636,7 +697,7 @@ fun EditorTimeline(
                                 LayerType.STICKER -> Color(0xFFFFB703)
                                 LayerType.LINE -> vmColors.accentPrimary
                                 LayerType.DRAWING -> vmColors.accentRose
-                                LayerType.EFFECT -> vmColors.accentAmber
+                                LayerType.EFFECT -> Color(0xFF0284C7)
                             }
                             val layerIcon = when (layer.type) {
                                 LayerType.TEXT -> VmIcons.Text
@@ -663,7 +724,7 @@ fun EditorTimeline(
                                 val latestPlayheadMs by rememberUpdatedState(globalPlayheadMs)
                                 val latestOnSelectLayer by rememberUpdatedState(onSelectLayer)
                                 val latestOnMoveLayerWindow by rememberUpdatedState(onMoveLayerWindow)
-                                val latestOnSnapChanged by rememberUpdatedState<(Boolean) -> Unit> { snapGuideActive = it }
+                                val latestOnSnapChanged by rememberUpdatedState<(Boolean) -> Unit>({ active -> snapGuideActive = active })
 
                                 val frameColor = if (isSelected) selectedClipYellow else Color.Transparent
                                 val barModifier = Modifier
@@ -697,20 +758,21 @@ fun EditorTimeline(
                                                     onDragCancel = { latestOnSnapChanged(false) }
                                                 ) { change, dragAmount ->
                                                     change.consume()
-                                                    val pps = latestPxPerSec.coerceAtLeast(1f)
-                                                    val maxStart = (latestTotalMs - durMs).coerceAtLeast(0L).toFloat()
-                                                    accumStartMs = (accumStartMs + (dragAmount / pps) * 1000f)
-                                                        .coerceIn(0f, maxStart)
+                                                    if (!dragAmount.isFinite()) return@detectHorizontalDragGestures
+                                                    val pps = latestPxPerSec.takeIf { it.isFinite() && it > 0f } ?: 1f
+                                                    val maxStartLong = (latestTotalMs - durMs).coerceAtLeast(0L)
+                                                    val maxStart = maxStartLong.toFloat()
+                                                    accumStartMs = safeCoerceFloat(accumStartMs + (dragAmount / pps) * 1000f, 0f, maxStart)
                                                     val rawStart = accumStartMs.roundToLong()
                                                     val (snapStart, startSnapped) = snapMsToPlayhead(rawStart, latestPlayheadMs)
                                                     val (snapEnd, endSnapped) = snapMsToPlayhead(rawStart + durMs, latestPlayheadMs)
                                                     val finalStart = when {
-                                                        startSnapped -> snapStart.coerceIn(0L, maxStart.roundToLong())
-                                                        endSnapped -> (snapEnd - durMs).coerceIn(0L, maxStart.roundToLong())
-                                                        else -> rawStart
+                                                        startSnapped -> safeCoerceLong(snapStart, 0L, maxStartLong)
+                                                        endSnapped -> safeCoerceLong(snapEnd - durMs, 0L, maxStartLong)
+                                                        else -> safeCoerceLong(rawStart, 0L, maxStartLong)
                                                     }
                                                     latestOnSnapChanged(startSnapped || endSnapped)
-                                                    latestOnMoveLayerWindow(layer.id, finalStart, (finalStart + durMs).coerceAtMost(latestTotalMs))
+                                                    latestOnMoveLayerWindow(layer.id, finalStart, (finalStart + durMs).coerceAtMost(latestTotalMs.coerceAtLeast(finalStart + 1L)))
                                                 }
                                             }
                                         } else Modifier
@@ -738,7 +800,7 @@ fun EditorTimeline(
                                                 mediaEngine.getThumbnail(layer.mediaUri, 300L, maxWidth = 96)
                                             }
                                         }
-                                        if (layerThumb != null) {
+                                        if (layerThumb != null && !layerThumb!!.isRecycled) {
                                             Image(
                                                 bitmap = layerThumb!!.asImageBitmap(),
                                                 contentDescription = null,
@@ -749,6 +811,22 @@ fun EditorTimeline(
                                             )
                                         } else {
                                             Icon(layerIcon, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                                        }
+                                    } else if (layer.type == LayerType.EFFECT) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(3.dp))
+                                                .background(Color.White.copy(alpha = 0.24f))
+                                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "FX",
+                                                fontSize = 8.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color.White,
+                                                maxLines = 1
+                                            )
                                         }
                                     } else {
                                         Icon(layerIcon, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
@@ -762,7 +840,7 @@ fun EditorTimeline(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
-                                    if (layer.locked) {
+                                    if (layer.locked || layer.isPinned) {
                                         Icon(VmIcons.Lock, contentDescription = null, tint = Color.White, modifier = Modifier.size(10.dp))
                                     }
                                     if (!layer.visible) {
@@ -843,14 +921,14 @@ fun EditorTimeline(
                                                         onDragCancel = { latestOnSnapChanged(false) }
                                                     ) { change, dragAmount ->
                                                         change.consume()
-                                                        val pps = latestPxPerSec.coerceAtLeast(1f)
-                                                        val maxStart = (latestLayerEnd - 350L).coerceAtLeast(0L).toFloat()
-                                                        accumStartMs = (accumStartMs + (dragAmount / pps) * 1000f)
-                                                            .coerceIn(0f, maxStart)
+                                                        if (!dragAmount.isFinite()) return@detectHorizontalDragGestures
+                                                        val pps = latestPxPerSec.takeIf { it.isFinite() && it > 0f } ?: 1f
+                                                        val maxStartLong = (latestLayerEnd - 350L).coerceAtLeast(0L)
+                                                        accumStartMs = safeCoerceFloat(accumStartMs + (dragAmount / pps) * 1000f, 0f, maxStartLong.toFloat())
                                                         val (snapped, didSnap) = snapMsToPlayhead(accumStartMs.roundToLong(), latestPlayheadMs)
-                                                        val finalStart = snapped.coerceIn(0L, maxStart.roundToLong())
+                                                        val finalStart = safeCoerceLong(snapped, 0L, maxStartLong)
                                                         latestOnSnapChanged(didSnap)
-                                                        latestOnMoveLayerWindow(layer.id, finalStart, latestLayerEnd)
+                                                        latestOnMoveLayerWindow(layer.id, finalStart, latestLayerEnd.coerceAtLeast(finalStart + 1L))
                                                     }
                                                 }
                                                 .testTag("timeline_layer_trim_left_${layer.id}")
@@ -873,12 +951,13 @@ fun EditorTimeline(
                                                         onDragCancel = { latestOnSnapChanged(false) }
                                                     ) { change, dragAmount ->
                                                         change.consume()
-                                                        val pps = latestPxPerSec.coerceAtLeast(1f)
-                                                        val minEnd = (latestLayerStart + 350L).coerceAtMost(latestTotalMs).toFloat()
-                                                        accumEndMs = (accumEndMs + (dragAmount / pps) * 1000f)
-                                                            .coerceIn(minEnd, latestTotalMs.toFloat())
+                                                        if (!dragAmount.isFinite()) return@detectHorizontalDragGestures
+                                                        val pps = latestPxPerSec.takeIf { it.isFinite() && it > 0f } ?: 1f
+                                                        val safeTotal = latestTotalMs.coerceAtLeast(1L)
+                                                        val minEndLong = (latestLayerStart + 350L).coerceAtMost(safeTotal)
+                                                        accumEndMs = safeCoerceFloat(accumEndMs + (dragAmount / pps) * 1000f, minEndLong.toFloat(), safeTotal.toFloat())
                                                         val (snapped, didSnap) = snapMsToPlayhead(accumEndMs.roundToLong(), latestPlayheadMs)
-                                                        val finalEnd = snapped.coerceIn(minEnd.roundToLong(), latestTotalMs)
+                                                        val finalEnd = safeCoerceLong(snapped, minEndLong, safeTotal)
                                                         latestOnSnapChanged(didSnap)
                                                         latestOnMoveLayerWindow(layer.id, latestLayerStart, finalEnd)
                                                     }
@@ -898,11 +977,15 @@ fun EditorTimeline(
                                 pixelsPerSecDp = pixelsPerSecDp,
                                 pixelsPerSecPx = pixelsPerSecPx,
                                 accent = if (track.isVoiceover) MaterialTheme.colorScheme.secondary else vmColors.accentTeal,
+                                selected = track.id == selectedAudioTrackId,
                                 kineMasterMode = kineMasterMode,
+                                onSelect = { onSelectAudioTrack(track.id) },
                                 onOffsetChange = { nextOffset -> onAudioTrackOffsetChange(track.id, nextOffset) },
-                                onToggleMute = { onToggleAudioTrackMute(track.id) }
+                                onToggleMute = { onToggleAudioTrackMute(track.id) },
+                                onDelete = { onDeleteAudioTrack(track.id) }
                             )
                         }
+                    }
                     }
                 }
 
@@ -932,7 +1015,7 @@ fun EditorTimeline(
                             }
                             Box(
                                 modifier = Modifier
-                                    .width(if (snapGuideActive) 3.dp else 2.dp)
+                                    .width(3.dp)
                                     .weight(1f),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1176,9 +1259,12 @@ private fun DraggableAudioTrackBar(
     pixelsPerSecDp: Dp,
     pixelsPerSecPx: Float,
     accent: Color,
+    selected: Boolean = false,
     kineMasterMode: Boolean = false,
+    onSelect: () -> Unit = {},
     onOffsetChange: (Long) -> Unit,
-    onToggleMute: () -> Unit
+    onToggleMute: () -> Unit,
+    onDelete: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var peaks by remember(track.uriString) { mutableStateOf<List<Float>>(emptyList()) }
@@ -1188,15 +1274,16 @@ private fun DraggableAudioTrackBar(
 
     val durMs = if (track.durationMs > 0L) track.durationMs.coerceAtMost(totalMs) else totalMs
     val offsetDp = ((track.offsetMs.coerceIn(0L, totalMs) / 1000f) * pixelsPerSecDp.value).dp
-    val barWidthDp = ((durMs / 1000f) * pixelsPerSecDp.value).coerceAtLeast(88f).dp
+    val barWidthDp = ((durMs / 1000f) * pixelsPerSecDp.value).coerceAtLeast(108f).dp
     val kmTeal = Color(0xFF14B8A6)
+    val selectedAccent = Color(0xFFFACC15)
     val baseAccent = if (kineMasterMode && !track.isVoiceover) kmTeal else accent
-    val barColor = if (track.muted) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f) else baseAccent
+    val barColor = if (track.muted) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f) else baseAccent
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(if (kineMasterMode) 30.dp else 34.dp)
+            .height(if (kineMasterMode) 32.dp else 36.dp)
             .clip(RoundedCornerShape(6.dp))
             .background(if (kineMasterMode) Color.Transparent else baseAccent.copy(alpha = 0.08f))
     ) {
@@ -1210,25 +1297,36 @@ private fun DraggableAudioTrackBar(
                 .width(barWidthDp)
                 .fillMaxHeight()
                 .padding(vertical = 1.dp)
-                .clip(RoundedCornerShape(if (kineMasterMode) 4.dp else 5.dp))
-                .background(if (kineMasterMode) barColor.copy(alpha = 0.85f) else barColor.copy(alpha = 0.22f))
+                .clip(RoundedCornerShape(if (kineMasterMode) 5.dp else 6.dp))
+                .background(if (kineMasterMode) barColor.copy(alpha = 0.88f) else barColor.copy(alpha = 0.28f))
                 .border(
-                    width = if (kineMasterMode) 0.5.dp else 1.dp,
-                    color = if (kineMasterMode) Color.White.copy(alpha = 0.25f) else barColor.copy(alpha = 0.7f),
-                    shape = RoundedCornerShape(if (kineMasterMode) 4.dp else 5.dp)
+                    width = when {
+                        selected -> 2.dp
+                        kineMasterMode -> 0.5.dp
+                        else -> 1.dp
+                    },
+                    color = when {
+                        selected -> selectedAccent
+                        kineMasterMode -> Color.White.copy(alpha = 0.25f)
+                        else -> barColor.copy(alpha = 0.7f)
+                    },
+                    shape = RoundedCornerShape(if (kineMasterMode) 5.dp else 6.dp)
                 )
+                .clickable(onClick = onSelect)
                 .pointerInput(track.id) {
                     var accumMs = 0f
                     detectHorizontalDragGestures(
                         onDragStart = { accumMs = latestTrackOffsetMs.toFloat() }
                     ) { change, dragAmount ->
                         change.consume()
-                        val pps = latestPxPerSecAudio.coerceAtLeast(1f)
+                        if (!dragAmount.isFinite()) return@detectHorizontalDragGestures
+                        val pps = latestPxPerSecAudio.takeIf { it.isFinite() && it > 0f } ?: 1f
                         val maxOff = (latestTotalMsAudio - 500L).coerceAtLeast(0L).toFloat()
-                        accumMs = (accumMs + (dragAmount / pps) * 1000f).coerceIn(0f, maxOff)
+                        accumMs = safeCoerceFloat(accumMs + (dragAmount / pps) * 1000f, 0f, maxOff)
                         latestOnOffsetChange(accumMs.roundToLong())
                     }
                 }
+                .testTag("timeline_audio_track_${track.id}")
         ) {
             if (peaks.isNotEmpty()) {
                 Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 2.dp)) {
@@ -1253,10 +1351,10 @@ private fun DraggableAudioTrackBar(
             ) {
                 Icon(
                     imageVector = if (track.muted) VmIcons.VolumeOff else if (track.isVoiceover) VmIcons.Mic else VmIcons.MusicNote,
-                    contentDescription = null,
+                    contentDescription = if (track.muted) "Unmute" else "Mute",
                     tint = Color.White,
                     modifier = Modifier
-                        .size(14.dp)
+                        .size(16.dp)
                         .clickable { onToggleMute() }
                 )
                 Spacer(modifier = Modifier.width(4.dp))
@@ -1266,8 +1364,28 @@ private fun DraggableAudioTrackBar(
                     color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
                 )
+                if (selected) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color(0xFFEF4444))
+                            .clickable { onDelete() }
+                            .testTag("timeline_audio_delete_${track.id}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = VmIcons.Delete,
+                            contentDescription = "Delete audio track",
+                            tint = Color.White,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
             }
         }
     }
@@ -1291,10 +1409,15 @@ private fun TimelineClipTile(
 ) {
     val context = LocalContext.current
     val frameCount = if (kineMasterMode) (width.value / 56f).toInt().coerceIn(1, 6) else 1
-    var thumbs by remember(clip.uriString, clip.isStillImage, clip.safeTrimStartMs, clip.safeTrimEndMs, frameCount) {
+    var thumbs by remember(clip.uriString, clip.isStillImage, frameCount) {
         mutableStateOf<List<Bitmap?>>(emptyList())
     }
-    LaunchedEffect(clip.uriString, clip.isStillImage, clip.safeTrimStartMs, clip.safeTrimEndMs, frameCount) {
+    val trimStartBucket = clip.safeTrimStartMs / 500L
+    val trimEndBucket = clip.safeTrimEndMs / 500L
+    LaunchedEffect(clip.uriString, clip.isStillImage, frameCount, trimStartBucket, trimEndBucket) {
+        if (thumbs.isNotEmpty()) {
+            delay(220L)
+        }
         thumbs = if (clip.isStillImage) {
             val single = withContext(Dispatchers.IO) {
                 OverlayRenderer.decodeScaledBitmap(context, Uri.parse(clip.uriString), 220)
@@ -1305,7 +1428,7 @@ private fun TimelineClipTile(
             val span = (clip.safeTrimEndMs - start).coerceAtLeast(100L)
             (0 until frameCount).map { i ->
                 val ratio = if (frameCount == 1) 0.2f else (i + 0.5f) / frameCount
-                val tMs = (start + (span * ratio).toLong()).coerceIn(0L, (clip.safeDurationMs - 80L).coerceAtLeast(0L))
+                val tMs = safeCoerceLong(start + (span * ratio).toLong(), 0L, (clip.safeDurationMs - 80L).coerceAtLeast(0L))
                 mediaEngine.getThumbnail(clip.uriString, tMs, maxWidth = 180)
             }
         }
@@ -1340,7 +1463,7 @@ private fun TimelineClipTile(
                             .weight(1f)
                             .fillMaxHeight()
                     ) {
-                        if (bmp != null) {
+                        if (bmp != null && !bmp.isRecycled) {
                             Image(
                                 bitmap = bmp.asImageBitmap(),
                                 contentDescription = null,
@@ -1458,15 +1581,15 @@ private fun TimelineClipTile(
                                 onDragCancel = { latestOnSnapClip(false) }
                             ) { change, dragAmount ->
                                 change.consume()
-                                val pps = latestPxPerSecClip.coerceAtLeast(1f)
-                                val speed = latestClipTrim.safeSpeed.toFloat().coerceAtLeast(0.1f)
-                                val maxStart = (latestClipTrim.safeTrimEndMs - minGapMs).coerceAtLeast(0L).toFloat()
-                                accumStartMs = (accumStartMs + (dragAmount / pps) * 1000f * speed)
-                                    .coerceIn(0f, maxStart)
+                                if (!dragAmount.isFinite()) return@detectHorizontalDragGestures
+                                val pps = latestPxPerSecClip.takeIf { it.isFinite() && it > 0f } ?: 1f
+                                val speed = latestClipTrim.safeSpeed.toFloat().takeIf { it.isFinite() && it >= 0.1f } ?: 1f
+                                val maxStartLong = (latestClipTrim.safeTrimEndMs - minGapMs).coerceAtLeast(0L)
+                                accumStartMs = safeCoerceFloat(accumStartMs + (dragAmount / pps) * 1000f * speed, 0f, maxStartLong.toFloat())
                                 val (snapped, didSnap) = snapMsToPlayhead(accumStartMs.roundToLong(), latestPlayheadClip)
                                 latestOnSnapClip(didSnap)
                                 latestOnTrimClip(
-                                    snapped.coerceIn(0L, maxStart.roundToLong()),
+                                    safeCoerceLong(snapped, 0L, maxStartLong),
                                     latestClipTrim.safeTrimEndMs
                                 )
                             }
@@ -1490,16 +1613,17 @@ private fun TimelineClipTile(
                                 onDragCancel = { latestOnSnapClip(false) }
                             ) { change, dragAmount ->
                                 change.consume()
-                                val pps = latestPxPerSecClip.coerceAtLeast(1f)
-                                val speed = latestClipTrim.safeSpeed.toFloat().coerceAtLeast(0.1f)
-                                val minEnd = (latestClipTrim.safeTrimStartMs + minGapMs).coerceAtMost(latestClipTrim.safeDurationMs).toFloat()
-                                accumEndMs = (accumEndMs + (dragAmount / pps) * 1000f * speed)
-                                    .coerceIn(minEnd, latestClipTrim.safeDurationMs.toFloat())
+                                if (!dragAmount.isFinite()) return@detectHorizontalDragGestures
+                                val pps = latestPxPerSecClip.takeIf { it.isFinite() && it > 0f } ?: 1f
+                                val speed = latestClipTrim.safeSpeed.toFloat().takeIf { it.isFinite() && it >= 0.1f } ?: 1f
+                                val safeDur = latestClipTrim.safeDurationMs.coerceAtLeast(1L)
+                                val minEndLong = (latestClipTrim.safeTrimStartMs + minGapMs).coerceAtMost(safeDur)
+                                accumEndMs = safeCoerceFloat(accumEndMs + (dragAmount / pps) * 1000f * speed, minEndLong.toFloat(), safeDur.toFloat())
                                 val (snapped, didSnap) = snapMsToPlayhead(accumEndMs.roundToLong(), latestPlayheadClip)
                                 latestOnSnapClip(didSnap)
                                 latestOnTrimClip(
                                     latestClipTrim.safeTrimStartMs,
-                                    snapped.coerceIn(minEnd.roundToLong(), latestClipTrim.safeDurationMs)
+                                    safeCoerceLong(snapped, minEndLong, safeDur)
                                 )
                             }
                         }
@@ -1647,7 +1771,7 @@ private fun TrimFilmstrip(
                         .padding(horizontal = 0.5.dp)
                         .background(vmColors.studioFramePlaceholder)
                 ) {
-                    if (bmp != null) {
+                    if (bmp != null && !bmp.isRecycled) {
                         Image(
                             bitmap = bmp.asImageBitmap(),
                             contentDescription = null,
@@ -1685,10 +1809,12 @@ private fun TrimFilmstrip(
                         onDragStart = { dragPx = latestStartX }
                     ) { change, dragAmount ->
                         change.consume()
-                        val uw = latestUsableW.coerceAtLeast(1f)
-                        dragPx = (dragPx + dragAmount).coerceIn(0f, uw)
-                        val nextStart = ((dragPx / uw) * latestDurationMs).roundToLong()
-                            .coerceIn(0L, (latestClip.safeTrimEndMs - minGapMs).coerceAtLeast(0L))
+                        if (!dragAmount.isFinite()) return@detectHorizontalDragGestures
+                        val uw = latestUsableW.takeIf { it.isFinite() && it > 0f } ?: 1f
+                        dragPx = safeCoerceFloat(dragPx + dragAmount, 0f, uw)
+                        val rawMs = (dragPx / uw) * latestDurationMs
+                        if (!rawMs.isFinite()) return@detectHorizontalDragGestures
+                        val nextStart = safeCoerceLong(rawMs.roundToLong(), 0L, (latestClip.safeTrimEndMs - minGapMs).coerceAtLeast(0L))
                         latestOnTrimChanged(nextStart, latestClip.safeTrimEndMs)
                     }
                 },
@@ -1716,10 +1842,14 @@ private fun TrimFilmstrip(
                         onDragStart = { dragPx = latestEndX }
                     ) { change, dragAmount ->
                         change.consume()
-                        val uw = latestUsableW.coerceAtLeast(1f)
-                        dragPx = (dragPx + dragAmount).coerceIn(0f, uw)
-                        val nextEnd = ((dragPx / uw) * latestDurationMs).roundToLong()
-                            .coerceIn((latestClip.safeTrimStartMs + minGapMs).coerceAtMost(latestClip.safeDurationMs), latestClip.safeDurationMs)
+                        if (!dragAmount.isFinite()) return@detectHorizontalDragGestures
+                        val uw = latestUsableW.takeIf { it.isFinite() && it > 0f } ?: 1f
+                        dragPx = safeCoerceFloat(dragPx + dragAmount, 0f, uw)
+                        val rawMs = (dragPx / uw) * latestDurationMs
+                        if (!rawMs.isFinite()) return@detectHorizontalDragGestures
+                        val safeDur = latestClip.safeDurationMs.coerceAtLeast(1L)
+                        val minEndLong = (latestClip.safeTrimStartMs + minGapMs).coerceAtMost(safeDur)
+                        val nextEnd = safeCoerceLong(rawMs.roundToLong(), minEndLong, safeDur)
                         latestOnTrimChanged(latestClip.safeTrimStartMs, nextEnd)
                     }
                 },

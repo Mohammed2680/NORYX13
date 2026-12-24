@@ -60,7 +60,7 @@ class VideoFrameSampler(
             val bucketMs = (targetMs / 40L) * 40L
             cache.get(bucketMs)?.let { if (!it.isRecycled) return it }
 
-            val raw = runCatching {
+            val raw = try {
                 val mode = if (exactScrub) {
                     MediaMetadataRetriever.OPTION_CLOSEST
                 } else {
@@ -68,19 +68,33 @@ class VideoFrameSampler(
                 }
                 r.getFrameAtTime(bucketMs * 1000L, mode)
                     ?: r.getFrameAtTime(bucketMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST)
-            }.getOrNull() ?: return null
+            } catch (_: OutOfMemoryError) {
+                cache.evictAll()
+                return null
+            } catch (_: Exception) {
+                return null
+            } ?: return null
 
-            val maxSide = maxOf(raw.width, raw.height)
-            val scaled = if (maxSide > maxDimension && maxSide > 0) {
-                val factor = maxDimension.toFloat() / maxSide.toFloat()
-                val nw = (raw.width * factor).roundToInt().coerceAtLeast(2)
-                val nh = (raw.height * factor).roundToInt().coerceAtLeast(2)
-                Bitmap.createScaledBitmap(raw, nw, nh, true).also {
-                    if (it !== raw) raw.recycle()
+            val scaled = try {
+                val maxSide = maxOf(raw.width, raw.height)
+                if (maxSide > maxDimension && maxSide > 0) {
+                    val factor = maxDimension.toFloat() / maxSide.toFloat()
+                    val nw = (raw.width * factor).roundToInt().coerceAtLeast(2)
+                    val nh = (raw.height * factor).roundToInt().coerceAtLeast(2)
+                    Bitmap.createScaledBitmap(raw, nw, nh, true).also {
+                        if (it !== raw && !raw.isRecycled) raw.recycle()
+                    }
+                } else {
+                    raw
                 }
-            } else {
-                raw
+            } catch (_: OutOfMemoryError) {
+                cache.evictAll()
+                if (!raw.isRecycled) raw.recycle()
+                return null
+            } catch (_: Exception) {
+                return null
             }
+            if (scaled.isRecycled) return null
             cache.put(bucketMs, scaled)
             return scaled
         }

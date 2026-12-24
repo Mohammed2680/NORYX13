@@ -204,6 +204,51 @@ object VideoMixTheme {
     val sizes: VmSizes = VmSizes
 }
 
+private val EditorDarkColorScheme = darkColorScheme(
+    primary = Color(0xFFEF4444),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFF3A1A1D),
+    onPrimaryContainer = Color(0xFFFDE8E8),
+    secondary = Color(0xFF14B8A6),
+    onSecondary = Color(0xFF042F2E),
+    secondaryContainer = Color(0xFF113533),
+    onSecondaryContainer = Color(0xFFCCFBF1),
+    tertiary = Color(0xFFFACC15),
+    onTertiary = Color(0xFF2B2200),
+    tertiaryContainer = Color(0xFF3C3008),
+    onTertiaryContainer = Color(0xFFFEF08A),
+    background = Color(0xFF0D0E12),
+    onBackground = Color(0xFFF5F6FA),
+    surface = Color(0xFF131418),
+    onSurface = Color(0xFFF5F6FA),
+    surfaceVariant = Color(0xFF1C1E24),
+    onSurfaceVariant = Color(0xFFA2A7B3),
+    surfaceContainerLowest = Color(0xFF090A0D),
+    surfaceContainerLow = Color(0xFF131418),
+    surfaceContainer = Color(0xFF1C1E24),
+    surfaceContainerHigh = Color(0xFF252831),
+    surfaceContainerHighest = Color(0xFF2C303B),
+    outline = Color(0xFF3A3F4D),
+    outlineVariant = Color(0x1CFFFFFF),
+    error = Color(0xFFEF4444),
+    onError = Color.White,
+    errorContainer = Color(0xFF3D171A),
+    onErrorContainer = Color(0xFFFECACA)
+)
+
+private val EditorDarkVmColors = DarkVmColors.copy(
+    studioCanvas = Color(0xFF07080B),
+    studioCanvasBorder = Color(0xFF252831),
+    studioFramePlaceholder = Color(0xFF131418),
+    accentPrimary = Color(0xFFEF4444),
+    accentTeal = Color(0xFF14B8A6),
+    accentAmber = Color(0xFFFACC15),
+    accentRose = Color(0xFFEF4444),
+    cardBorderSubtle = Color(0x1CFFFFFF),
+    surfaceSunken = Color(0xFF0D0E12),
+    surfaceElevated = Color(0xFF1C1E24)
+)
+
 @Composable
 fun VideoMixTheme(
     darkTheme: Boolean,
@@ -215,6 +260,24 @@ fun VideoMixTheme(
     CompositionLocalProvider(LocalVmColors provides extendedColors) {
         MaterialTheme(
             colorScheme = colorScheme,
+            typography = VideoMixTypography,
+            shapes = VideoMixShapes,
+            content = content
+        )
+    }
+}
+
+/**
+ * Dedicated obsidian dark theme scoping the entire VideoMix editor studio
+ * (preview, timeline, top/bottom bars, clip panels, layer inspectors, dialogs, and overlays).
+ */
+@Composable
+fun VideoMixEditorDarkTheme(
+    content: @Composable () -> Unit
+) {
+    CompositionLocalProvider(LocalVmColors provides EditorDarkVmColors) {
+        MaterialTheme(
+            colorScheme = EditorDarkColorScheme,
             typography = VideoMixTypography,
             shapes = VideoMixShapes,
             content = content

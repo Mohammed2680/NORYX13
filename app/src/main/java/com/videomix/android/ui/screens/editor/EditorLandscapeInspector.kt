@@ -1,6 +1,7 @@
 package com.videomix.android.ui.screens.editor
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -76,13 +78,19 @@ fun EditorLandscapeInspector(
     val vmColors = VideoMixTheme.colors
     val activeIndicator = vmColors.accentRose
 
+    val panelBg = Color(0xFF131418)
+    val textPrimary = Color(0xFFF5F6FA)
+    val textSecondary = Color(0xFFA2A7B3)
+    val hairline = Color.White.copy(alpha = 0.12f)
+
     Surface(
         modifier = modifier
             .fillMaxSize()
             .testTag("landscape_side_inspector"),
         shape = RoundedCornerShape(VmRadius.lg),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        tonalElevation = 2.dp
+        color = panelBg,
+        contentColor = textPrimary,
+        tonalElevation = 0.dp
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Clean header: Back arrow at start, optional detail title, Delete icon at end
@@ -100,7 +108,7 @@ fun EditorLandscapeInspector(
                     Icon(
                         imageVector = VmIcons.Back,
                         contentDescription = tr("رجوع", "Back"),
-                        tint = MaterialTheme.colorScheme.onSurface,
+                        tint = textPrimary,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -108,7 +116,7 @@ fun EditorLandscapeInspector(
                     text = if (showToolGrid) "" else title,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -118,12 +126,25 @@ fun EditorLandscapeInspector(
                         onClick = onDelete,
                         modifier = Modifier.testTag("landscape_inspector_delete")
                     ) {
-                        Icon(
-                            imageVector = VmIcons.Delete,
-                            contentDescription = tr("حذف", "Delete"),
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(DarkInspectorPalette.AccentSoft)
+                                .border(
+                                    width = 1.dp,
+                                    color = DarkInspectorPalette.Accent.copy(alpha = 0.55f),
+                                    shape = RoundedCornerShape(10.dp)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = VmIcons.Delete,
+                                contentDescription = tr("حذف", "Delete"),
+                                tint = DarkInspectorPalette.Accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 } else if (onToggleGrid != null && !showToolGrid) {
                     IconButton(
@@ -139,7 +160,7 @@ fun EditorLandscapeInspector(
                     }
                 }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            HorizontalDivider(color = hairline)
 
             if (showToolGrid) {
                 // Top 3 quick action buttons (Replace / Trim-Split / Fine Trim)
@@ -152,14 +173,14 @@ fun EditorLandscapeInspector(
                     ) {
                         quickActions.forEach { action ->
                             val tint = when {
-                                !action.enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+                                !action.enabled -> textSecondary.copy(alpha = 0.4f)
                                 action.active -> activeIndicator
-                                else -> MaterialTheme.colorScheme.onSurface
+                                else -> textPrimary
                             }
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = 50.dp)
+                                    .heightIn(min = 52.dp)
                                     .alpha(if (action.enabled) 1f else 0.5f)
                                     .clickable(enabled = action.enabled, onClick = action.onClick)
                                     .padding(horizontal = 4.dp, vertical = 4.dp)
@@ -186,7 +207,7 @@ fun EditorLandscapeInspector(
                             }
                         }
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    HorizontalDivider(color = hairline)
                 }
 
                 // Scrollable single-column icon + label + chevron list
@@ -197,9 +218,8 @@ fun EditorLandscapeInspector(
                 ) {
                     items(tools, key = { it.id }) { tool ->
                         val tint = when {
-                            !tool.enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
-                            tool.active -> MaterialTheme.colorScheme.onSurface
-                            else -> MaterialTheme.colorScheme.onSurface
+                            !tool.enabled -> textSecondary.copy(alpha = 0.4f)
+                            else -> textPrimary
                         }
                         Row(
                             modifier = Modifier
@@ -221,7 +241,7 @@ fun EditorLandscapeInspector(
                             Icon(
                                 imageVector = tool.icon,
                                 contentDescription = tool.label,
-                                tint = if (tool.active) activeIndicator else tint,
+                                tint = if (tool.active) activeIndicator else textSecondary,
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(modifier = Modifier.width(VmSpacing.sm))
@@ -249,13 +269,13 @@ fun EditorLandscapeInspector(
                                 Icon(
                                     imageVector = VmIcons.ChevronEnd,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                    tint = textSecondary.copy(alpha = 0.7f),
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
                         HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                            color = Color.White.copy(alpha = 0.08f),
                             modifier = Modifier.padding(start = VmSpacing.md)
                         )
                     }

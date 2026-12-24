@@ -20,9 +20,12 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -33,8 +36,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -43,16 +48,13 @@ import com.videomix.android.data.FontLibraryFilter
 import com.videomix.android.data.FontManager
 import com.videomix.android.data.FontScript
 import com.videomix.android.data.ImportedFontRecord
-import com.videomix.android.ui.designsystem.VmBadge
 import com.videomix.android.ui.designsystem.VmBottomSheet
 import com.videomix.android.ui.designsystem.VmButton
-import com.videomix.android.ui.designsystem.VmChip
 import com.videomix.android.ui.designsystem.VmIcons
 import com.videomix.android.ui.designsystem.VmRadius
 import com.videomix.android.ui.designsystem.VmSpacing
 import com.videomix.android.ui.designsystem.VmStatusBanner
 import com.videomix.android.ui.designsystem.VmStatusTone
-import com.videomix.android.ui.designsystem.VmTextField
 import com.videomix.android.ui.l10n.tr
 
 @Composable
@@ -85,7 +87,11 @@ fun EditorFontLibrarySheet(
     }
     val showLocal = activeFilter == FontLibraryFilter.ALL || activeFilter == FontLibraryFilter.LOCAL
 
-    VmBottomSheet(onDismiss = onDismiss) {
+    VmBottomSheet(
+        onDismiss = onDismiss,
+        containerColor = DarkInspectorPalette.Bg,
+        contentColor = DarkInspectorPalette.TextPrimary
+    ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -94,8 +100,9 @@ fun EditorFontLibrarySheet(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = tr("مكتبة الخطوط", "Font Library"),
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = DarkInspectorPalette.TextPrimary
                     )
                     Text(
                         text = tr(
@@ -103,16 +110,37 @@ fun EditorFontLibrarySheet(
                             "${FontManager.builtinFonts.size} built-in + ${importedFonts.size} local"
                         ),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = DarkInspectorPalette.TextSecondary
                     )
                 }
-                VmButton(
-                    label = tr("استيراد خط", "Import"),
-                    icon = VmIcons.Upload,
-                    compact = true,
-                    onClick = onImportFontClick,
-                    modifier = Modifier.testTag("import_font_button")
-                )
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(DarkInspectorPalette.Accent)
+                        .clickable(onClick = onImportFontClick)
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                        .testTag("import_font_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = VmIcons.Upload,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = tr("استيراد خط", "Import"),
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             }
 
             if (missingCurrent) {
@@ -127,34 +155,36 @@ fun EditorFontLibrarySheet(
             }
 
             Spacer(modifier = Modifier.height(VmSpacing.sm))
+            HorizontalDivider(color = DarkInspectorPalette.Divider)
+            Spacer(modifier = Modifier.height(VmSpacing.sm))
 
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
                 contentPadding = PaddingValues(horizontal = 2.dp)
             ) {
                 item {
-                    VmChip(
+                    DarkPillChip(
                         label = tr("الكل", "All"),
                         selected = activeFilter == FontLibraryFilter.ALL,
                         onClick = { activeFilter = FontLibraryFilter.ALL }
                     )
                 }
                 item {
-                    VmChip(
+                    DarkPillChip(
                         label = tr("خطوط عربية", "Arabic"),
                         selected = activeFilter == FontLibraryFilter.ARABIC,
                         onClick = { activeFilter = FontLibraryFilter.ARABIC }
                     )
                 }
                 item {
-                    VmChip(
+                    DarkPillChip(
                         label = tr("خطوط إنجليزية", "English"),
                         selected = activeFilter == FontLibraryFilter.ENGLISH,
                         onClick = { activeFilter = FontLibraryFilter.ENGLISH }
                     )
                 }
                 item {
-                    VmChip(
+                    DarkPillChip(
                         label = tr("محلية (${importedFonts.size})", "Local (${importedFonts.size})"),
                         selected = activeFilter == FontLibraryFilter.LOCAL,
                         onClick = { activeFilter = FontLibraryFilter.LOCAL }
@@ -168,15 +198,16 @@ fun EditorFontLibrarySheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 380.dp),
-                verticalArrangement = Arrangement.spacedBy(VmSpacing.xs),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(bottom = VmSpacing.md)
             ) {
                 if (showLocal && importedFonts.isNotEmpty()) {
                     item {
                         Text(
                             text = tr("الخطوط المستوردة (.ttf / .otf)", "Imported local fonts (.ttf / .otf)"),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = DarkInspectorPalette.Accent,
                             modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
                         )
                     }
@@ -185,7 +216,7 @@ fun EditorFontLibrarySheet(
                             FontManager.resolve(context, rec.ref, importedFonts)
                         }
                         val selected = selectedFontRef == rec.ref
-                        FontPreviewRow(
+                        DarkFontPreviewRow(
                             displayName = rec.displayName,
                             category = rec.format,
                             badge = if (resolved.isMissingFallback) tr("مفقود", "Missing") else tr("محلي", "Local"),
@@ -207,18 +238,28 @@ fun EditorFontLibrarySheet(
                                     Icon(
                                         imageVector = VmIcons.Edit,
                                         contentDescription = tr("إعادة تسمية", "Rename"),
+                                        tint = DarkInspectorPalette.TextSecondary,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
                                 IconButton(
                                     onClick = { onDeleteImportedFont(rec) }
                                 ) {
-                                    Icon(
-                                        imageVector = VmIcons.Delete,
-                                        contentDescription = tr("حذف الخط", "Delete font"),
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(DarkInspectorPalette.AccentSoft)
+                                            .border(1.dp, DarkInspectorPalette.Accent.copy(alpha = 0.5f), RoundedCornerShape(8.dp)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = VmIcons.Delete,
+                                            contentDescription = tr("حذف الخط", "Delete font"),
+                                            tint = DarkInspectorPalette.Accent,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
                                 }
                             }
                         )
@@ -229,7 +270,8 @@ fun EditorFontLibrarySheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(VmRadius.md))
-                                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                .background(DarkInspectorPalette.Surface)
+                                .border(1.dp, DarkInspectorPalette.Divider, RoundedCornerShape(VmRadius.md))
                                 .padding(VmSpacing.lg),
                             contentAlignment = Alignment.Center
                         ) {
@@ -237,13 +279,14 @@ fun EditorFontLibrarySheet(
                                 Icon(
                                     imageVector = VmIcons.Font,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = DarkInspectorPalette.Accent,
                                     modifier = Modifier.size(32.dp)
                                 )
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(
                                     text = tr("لا توجد خطوط محلية مستوردة بعد", "No imported local fonts yet"),
-                                    style = MaterialTheme.typography.titleSmall
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = DarkInspectorPalette.TextPrimary
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
@@ -252,7 +295,7 @@ fun EditorFontLibrarySheet(
                                         "Tap Import to add .ttf or .otf fonts from your device."
                                     ),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = DarkInspectorPalette.TextSecondary
                                 )
                             }
                         }
@@ -267,8 +310,9 @@ fun EditorFontLibrarySheet(
                                 FontLibraryFilter.ENGLISH -> tr("خطوط إنجليزية احترافية", "English Typefaces")
                                 else -> tr("الخطوط المدمجة", "Built-in Typefaces")
                             },
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = DarkInspectorPalette.TextSecondary,
                             modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
                         )
                     }
@@ -283,7 +327,7 @@ fun EditorFontLibrarySheet(
                         } else {
                             def.sampleEnglish
                         }
-                        FontPreviewRow(
+                        DarkFontPreviewRow(
                             displayName = def.displayName,
                             category = def.category,
                             badge = if (def.script == FontScript.ARABIC) "AR" else "EN",
@@ -306,13 +350,25 @@ fun EditorFontLibrarySheet(
     if (target != null) {
         AlertDialog(
             onDismissRequest = { renameTarget = null },
+            containerColor = DarkInspectorPalette.Surface,
+            titleContentColor = DarkInspectorPalette.TextPrimary,
+            textContentColor = DarkInspectorPalette.TextPrimary,
             title = { Text(tr("إعادة تسمية الخط", "Rename Font")) },
             text = {
-                VmTextField(
+                OutlinedTextField(
                     value = renameInput,
                     onValueChange = { renameInput = it },
-                    label = tr("اسم الخط", "Font name"),
-                    leadingIcon = VmIcons.Font
+                    label = { Text(tr("اسم الخط", "Font name")) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = DarkInspectorPalette.TextPrimary,
+                        unfocusedTextColor = DarkInspectorPalette.TextPrimary,
+                        focusedBorderColor = DarkInspectorPalette.Accent,
+                        unfocusedBorderColor = DarkInspectorPalette.Divider,
+                        focusedLabelColor = DarkInspectorPalette.Accent,
+                        unfocusedLabelColor = DarkInspectorPalette.TextSecondary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
                 )
             },
             confirmButton = {
@@ -328,7 +384,7 @@ fun EditorFontLibrarySheet(
             },
             dismissButton = {
                 TextButton(onClick = { renameTarget = null }) {
-                    Text(tr("إلغاء", "Cancel"))
+                    Text(tr("إلغاء", "Cancel"), color = DarkInspectorPalette.TextSecondary)
                 }
             }
         )
@@ -336,31 +392,29 @@ fun EditorFontLibrarySheet(
 }
 
 @Composable
-private fun FontPreviewRow(
+private fun DarkFontPreviewRow(
     displayName: String,
     category: String,
     badge: String,
     previewText: String,
-    fontFamily: androidx.compose.ui.text.font.FontFamily,
+    fontFamily: FontFamily,
     fontWeight: FontWeight,
     selected: Boolean,
     onSelect: () -> Unit,
     trailingActions: (@Composable () -> Unit)? = null
 ) {
-    val bg = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-    else MaterialTheme.colorScheme.surfaceContainerLow
-    val border = if (selected) MaterialTheme.colorScheme.primary
-    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+    val bg = if (selected) DarkInspectorPalette.AccentSoft else DarkInspectorPalette.Surface
+    val border = if (selected) DarkInspectorPalette.Accent else DarkInspectorPalette.Divider
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 64.dp)
+            .heightIn(min = 66.dp)
             .clip(RoundedCornerShape(VmRadius.md))
             .background(bg)
             .border(if (selected) 1.5.dp else 1.dp, border, RoundedCornerShape(VmRadius.md))
             .clickable(onClick = onSelect)
-            .padding(horizontal = VmSpacing.sm, vertical = VmSpacing.xs),
+            .padding(horizontal = VmSpacing.sm, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -370,30 +424,38 @@ private fun FontPreviewRow(
             ) {
                 Text(
                     text = displayName,
-                    style = MaterialTheme.typography.labelMedium,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = DarkInspectorPalette.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                VmBadge(
-                    text = badge,
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(DarkInspectorPalette.SurfaceRaised)
+                        .padding(horizontal = 6.dp, vertical = 1.dp)
+                ) {
+                    Text(
+                        text = badge,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = DarkInspectorPalette.TextPrimary
+                    )
+                }
                 Text(
                     text = category,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                    fontSize = 10.sp,
+                    color = DarkInspectorPalette.TextSecondary.copy(alpha = 0.75f)
                 )
             }
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(3.dp))
             Text(
                 text = previewText,
                 fontFamily = fontFamily,
                 fontWeight = fontWeight,
-                fontSize = 18.sp,
-                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 19.sp,
+                color = DarkInspectorPalette.TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -403,7 +465,7 @@ private fun FontPreviewRow(
             Icon(
                 imageVector = VmIcons.Check,
                 contentDescription = tr("محدد", "Selected"),
-                tint = MaterialTheme.colorScheme.primary,
+                tint = DarkInspectorPalette.Accent,
                 modifier = Modifier.size(20.dp)
             )
         }

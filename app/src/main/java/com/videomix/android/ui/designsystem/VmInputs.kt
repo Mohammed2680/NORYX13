@@ -95,7 +95,8 @@ fun VmValueSlider(
     onValueChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
     valueText: String = String.format(Locale.US, "%.2f", value),
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    steps: Int = 0
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
@@ -130,6 +131,7 @@ fun VmValueSlider(
             value = value.coerceIn(valueRange.start, valueRange.endInclusive),
             onValueChange = onValueChange,
             valueRange = valueRange,
+            steps = steps.coerceAtLeast(0),
             enabled = enabled
         )
     }

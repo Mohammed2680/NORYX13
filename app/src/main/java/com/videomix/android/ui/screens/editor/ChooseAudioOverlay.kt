@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -312,14 +313,15 @@ fun ChooseAudioOverlay(
         modifier = modifier
             .fillMaxSize()
             .testTag("choose_audio_overlay"),
-        color = MaterialTheme.colorScheme.background
+        color = DarkInspectorPalette.Bg,
+        contentColor = DarkInspectorPalette.TextPrimary
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Clean header: Back arrow, title, and compact context subtitle (no duplicate folder button)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.background)
+                    .background(DarkInspectorPalette.Bg)
                     .windowInsetsPadding(topInsets)
                     .padding(horizontal = VmSpacing.xs, vertical = VmSpacing.xs),
                 verticalAlignment = Alignment.CenterVertically
@@ -331,7 +333,7 @@ fun ChooseAudioOverlay(
                     Icon(
                         imageVector = VmIcons.Back,
                         contentDescription = tr("رجوع", "Back"),
-                        tint = MaterialTheme.colorScheme.onBackground
+                        tint = DarkInspectorPalette.TextPrimary
                     )
                 }
                 Column(
@@ -344,19 +346,20 @@ fun ChooseAudioOverlay(
                         text = tr("اختر الصوت", "Choose Audio"),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground,
+                        color = DarkInspectorPalette.TextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = if (!targetLabel.isNullOrBlank()) "$modeTitle · $targetLabel" else modeTitle,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = DarkInspectorPalette.TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
+            HorizontalDivider(color = DarkInspectorPalette.Divider)
 
             // Single control row: Search bar + one Folder button + one Record button
             Column(
@@ -396,7 +399,8 @@ fun ChooseAudioOverlay(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(VmRadius.md))
-                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                            .background(DarkInspectorPalette.Surface)
+                            .border(1.dp, DarkInspectorPalette.Divider, RoundedCornerShape(VmRadius.md))
                             .padding(horizontal = VmSpacing.sm, vertical = VmSpacing.xs),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
@@ -404,7 +408,7 @@ fun ChooseAudioOverlay(
                         Icon(
                             imageVector = VmIcons.Info,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = DarkInspectorPalette.Accent,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
@@ -413,7 +417,7 @@ fun ChooseAudioOverlay(
                                 "Allow audio access to list device tracks"
                             ),
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = DarkInspectorPalette.TextSecondary,
                             modifier = Modifier.weight(1f),
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
@@ -454,12 +458,13 @@ fun ChooseAudioOverlay(
                             ) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(28.dp),
+                                    color = DarkInspectorPalette.Accent,
                                     strokeWidth = 2.5.dp
                                 )
                                 Text(
                                     text = tr("جارٍ تحميل ملفات الصوت…", "Loading device audio…"),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = DarkInspectorPalette.TextSecondary
                                 )
                             }
                         }
@@ -527,10 +532,10 @@ internal fun AudioBrowserControlRow(
                 .weight(1f)
                 .height(48.dp)
                 .clip(RoundedCornerShape(VmRadius.md))
-                .background(MaterialTheme.colorScheme.surfaceContainer)
+                .background(DarkInspectorPalette.Surface)
                 .border(
                     width = 1.dp,
-                    color = vmColors.cardBorderSubtle,
+                    color = DarkInspectorPalette.Divider,
                     shape = RoundedCornerShape(VmRadius.md)
                 )
                 .padding(horizontal = VmSpacing.sm),
@@ -540,7 +545,7 @@ internal fun AudioBrowserControlRow(
             Icon(
                 imageVector = VmIcons.Search,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = DarkInspectorPalette.TextSecondary,
                 modifier = Modifier.size(20.dp)
             )
             Box(
@@ -551,7 +556,7 @@ internal fun AudioBrowserControlRow(
                     Text(
                         text = tr("بحث في المسارات...", "Search tracks..."),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = DarkInspectorPalette.TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -561,9 +566,9 @@ internal fun AudioBrowserControlRow(
                     onValueChange = onSearchQueryChange,
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyMedium.copy(
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = DarkInspectorPalette.TextPrimary
                     ),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    cursorBrush = SolidColor(DarkInspectorPalette.Accent),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("choose_audio_search_input")
@@ -577,7 +582,7 @@ internal fun AudioBrowserControlRow(
                     Icon(
                         imageVector = VmIcons.Close,
                         contentDescription = tr("مسح البحث", "Clear search"),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = DarkInspectorPalette.TextSecondary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -668,10 +673,15 @@ internal fun AudioTrackRow(
             .clip(RoundedCornerShape(VmRadius.md))
             .background(
                 when {
-                    isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.34f)
-                    isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
-                    else -> Color.Transparent
+                    isSelected -> DarkInspectorPalette.AccentSoft
+                    isActive -> DarkInspectorPalette.SurfaceRaised
+                    else -> DarkInspectorPalette.Surface
                 }
+            )
+            .border(
+                width = if (highlighted) 1.2.dp else 0.6.dp,
+                color = if (highlighted) DarkInspectorPalette.Accent.copy(alpha = 0.7f) else DarkInspectorPalette.DividerSubtle,
+                shape = RoundedCornerShape(VmRadius.md)
             )
             .clickable(onClick = onSelect)
             .padding(horizontal = VmSpacing.xs, vertical = VmSpacing.xs)
@@ -679,23 +689,23 @@ internal fun AudioTrackRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(VmSpacing.sm)
     ) {
-        // Audio badge icon (rounded square, matching reference screenshot)
+        // Audio badge icon (rounded square, matching dark studio)
         Box(
             modifier = Modifier
-                .size(48.dp)
+                .size(46.dp)
                 .clip(RoundedCornerShape(VmRadius.md))
                 .background(
-                    if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
-                    else MaterialTheme.colorScheme.surfaceContainerHigh
+                    if (highlighted) DarkInspectorPalette.AccentSoft
+                    else DarkInspectorPalette.SurfaceRaised
                 ),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = if (isSelected) VmIcons.Check else if (entry.isVoiceover) VmIcons.Mic else VmIcons.MusicNote,
                 contentDescription = null,
-                tint = if (highlighted) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(22.dp)
+                tint = if (highlighted) DarkInspectorPalette.Accent
+                else DarkInspectorPalette.TextPrimary,
+                modifier = Modifier.size(21.dp)
             )
         }
 
@@ -708,14 +718,14 @@ internal fun AudioTrackRow(
                 text = entry.name,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = DarkInspectorPalette.TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = metaText,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = DarkInspectorPalette.TextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -731,13 +741,13 @@ internal fun AudioTrackRow(
                     .size(34.dp)
                     .clip(CircleShape)
                     .background(
-                        if (isPlaying) MaterialTheme.colorScheme.primary
+                        if (isPlaying) DarkInspectorPalette.Accent
                         else Color.Transparent
                     )
                     .border(
-                        width = 1.6.dp,
-                        color = if (isActive) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        width = 1.5.dp,
+                        color = if (isActive) DarkInspectorPalette.Accent
+                        else DarkInspectorPalette.TextSecondary.copy(alpha = 0.7f),
                         shape = CircleShape
                     ),
                 contentAlignment = Alignment.Center
@@ -749,8 +759,7 @@ internal fun AudioTrackRow(
                     } else {
                         tr("معاينة الصوت", "Preview audio")
                     },
-                    tint = if (isPlaying) MaterialTheme.colorScheme.onPrimary
-                    else MaterialTheme.colorScheme.onSurface,
+                    tint = Color.White,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -773,7 +782,8 @@ internal fun EmptyAudioLibraryCard(
             .fillMaxWidth()
             .padding(horizontal = VmSpacing.xs, vertical = VmSpacing.md)
             .clip(RoundedCornerShape(VmRadius.lg))
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .background(DarkInspectorPalette.Surface)
+            .border(1.dp, DarkInspectorPalette.Divider, RoundedCornerShape(VmRadius.lg))
             .padding(horizontal = VmSpacing.lg, vertical = VmSpacing.xl),
         contentAlignment = Alignment.Center
     ) {
@@ -784,7 +794,7 @@ internal fun EmptyAudioLibraryCard(
             Icon(
                 imageVector = if (isSearching) VmIcons.Search else VmIcons.MusicNote,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = DarkInspectorPalette.Accent,
                 modifier = Modifier.size(36.dp)
             )
             Text(
@@ -795,6 +805,7 @@ internal fun EmptyAudioLibraryCard(
                 },
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
+                color = DarkInspectorPalette.TextPrimary,
                 textAlign = TextAlign.Center
             )
             Text(
@@ -813,7 +824,7 @@ internal fun EmptyAudioLibraryCard(
                     )
                 },
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = DarkInspectorPalette.TextSecondary,
                 textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(VmSpacing.xs))

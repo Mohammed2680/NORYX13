@@ -51,11 +51,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
 import com.videomix.android.domain.LayerBlendMode
 import com.videomix.android.ui.screens.editor.applyComposeBlendMode
 import androidx.compose.ui.input.pointer.pointerInput
@@ -253,6 +255,8 @@ fun EditorPreviewCard(
                     .height(stageHeight)
             })
                 .clip(RoundedCornerShape(if (isExpandedPreview) 0.dp else VmRadius.md))
+                .clipToBounds()
+                .zIndex(0f)
                 .background(Color(0xFF0A0C12)),
             contentAlignment = Alignment.Center
         ) {
@@ -343,6 +347,7 @@ fun EditorPreviewCard(
                         .size(width = canvasW, height = canvasH)
                         .align(Alignment.Center)
                         .clip(RoundedCornerShape(VmRadius.xs))
+                        .clipToBounds()
                         .background(canvasBg)
                         .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(VmRadius.xs))
                         .then(
@@ -451,23 +456,30 @@ fun EditorPreviewCard(
                     draft.imageDisplayMode != ImageDisplayMode.FILL &&
                     selectedClip != null
 
-                // Lightweight frame-synced video frame sampler solely for live blurred same-video background
-                var bgVideoFrame by remember(selectedClip?.uriString, showBlurredSameVideoBg) { mutableStateOf<Bitmap?>(null) }
-                if (showBlurredSameVideoBg && selectedClip?.isStillImage == false) {
+                val hasActiveFxLayer = !enginePreviewActive &&
+                    selectedClip != null &&
+                    draft.layers.any { it.type == com.videomix.android.domain.LayerType.EFFECT && it.visible && currentTimelineMs in it.startMs..it.endMs }
+                val needFrameSample = (showBlurredSameVideoBg || hasActiveFxLayer) && selectedClip?.isStillImage == false
+
+                // Lightweight frame-synced video frame sampler shared by blurred same-video bg & localized FX layers
+                var bgVideoFrame by remember(selectedClip?.uriString, needFrameSample) { mutableStateOf<Bitmap?>(null) }
+                if (needFrameSample && selectedClip != null) {
                     val bgSampler = remember(selectedClip.uriString) {
-                        VideoFrameSampler(context.applicationContext, selectedClip.uriString, maxDimension = 220, cacheCapacity = 4)
+                        VideoFrameSampler(context.applicationContext, selectedClip.uriString, maxDimension = 320, cacheCapacity = 4)
                     }
                     DisposableEffect(bgSampler) {
                         onDispose { bgSampler.release() }
                     }
-                    val frameBucketMs = (positionMs / 120L) * 120L
+                    val frameBucketMs = (positionMs / 180L) * 180L
                     LaunchedEffect(bgSampler, frameBucketMs) {
+                        if (bgVideoFrame != null) kotlinx.coroutines.delay(60L)
                         val sampled = withContext(Dispatchers.IO) {
                             bgSampler.frameAt(frameBucketMs, loop = false, exactScrub = false)
                         }
-                        if (sampled != null) bgVideoFrame = sampled
+                        if (sampled != null && !sampled.isRecycled) bgVideoFrame = sampled
                     }
                 }
+                val fxPreviewFrame = if (selectedClip?.isStillImage == true) stillBitmap else bgVideoFrame
 
                 if (showBlurredSameVideoBg) {
                     val bgBmp = if (selectedClip?.isStillImage == true) stillBitmap else bgVideoFrame
@@ -1111,7 +1123,8 @@ fun EditorPreviewCard(
                         onMoveLayer = onMoveLayer,
                         onCommitStroke = onCommitStroke,
                         onTransformLayer = onTransformLayer,
-                        onToggleFlipLayer = onToggleFlipLayer
+                        onToggleFlipLayer = onToggleFlipLayer,
+                        previewFrameBitmap = fxPreviewFrame
                     )
                 }
 

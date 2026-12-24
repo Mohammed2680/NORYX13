@@ -17,11 +17,13 @@ enum class EditorPanel {
  * - [GlobalHub]: Nothing selected (Add mode / KineMaster-style Radial Wheel)
  * - [MainClip]: Primary video/image clip selected on the main timeline track
  * - [Layer]: Independent overlay layer selected (video, image, text, sticker, drawing, line, effect)
+ * - [AudioTrack]: Independent timeline audio track selected (music, voiceover, extracted audio)
  */
 sealed interface EditorSelectionMode {
     data object GlobalHub : EditorSelectionMode
     data class MainClip(val clipIndex: Int) : EditorSelectionMode
     data class Layer(val layerId: String) : EditorSelectionMode
+    data class AudioTrack(val trackId: String) : EditorSelectionMode
 }
 
 @Serializable
@@ -800,3 +802,138 @@ data class ArchivedDraft(
     val savedAtIso: String,
     val draft: EditorDraft
 )
+
+/**
+ * Computes the timeline start offset (ms) of [clipIndex], accounting for transition overlaps.
+ */
+fun clipTimelineOffsetMs(draft: EditorDraft, clipIndex: Int): Long {
+    if (draft.clips.isEmpty() || clipIndex <= 0) return 0L
+    val targetIdx = clipIndex.coerceIn(0, draft.clips.lastIndex)
+    var acc = 0L
+    for (i in 0 until targetIdx) {
+        acc += draft.clips[i].outputDurationMs
+        val trans = draft.transitionForBoundary(i)
+        if (trans.isEnabled) {
+            val maxAllowed = (minOf(draft.clips[i].outputDurationMs, draft.clips[i + 1].outputDurationMs) - 50L)
+                .coerceAtLeast(0L)
+            acc -= trans.durationMs.coerceAtMost(maxAllowed)
+        }
+    }
+    return acc.coerceAtLeast(0L)
+}
+
+/**
+ * Extracts a main video clip's audio into an independent [AudioTrackItem] positioned directly
+ * below the clip on the timeline and mutes the source clip so audio does not double up.
+ */
+fun extractClipAudioAsLayer(
+    draft: EditorDraft,
+    clipIndex: Int,
+    extractedUri: String,
+    displayName: String,
+    durationMs: Long
+): Pair<EditorDraft, AudioTrackItem> {
+    require(draft.clips.isNotEmpty()) { "No clip available to extract audio from." }
+    val safeIndex = clipIndex.coerceIn(0, draft.clips.lastIndex)
+    val clip = draft.clips[safeIndex]
+    val offsetMs = clipTimelineOffsetMs(draft, safeIndex)
+    val trackDurationMs = if (durationMs > 0L) durationMs else clip.outputDurationMs
+    val newTrack = AudioTrackItem(
+        uriString = extractedUri,
+        name = displayName,
+        isVoiceover = false,
+        volume = clip.audioSettings.volume.coerceIn(0.1f, 2.0f),
+        speed = 1.0f,
+        offsetMs = offsetMs,
+        durationMs = trackDurationMs,
+        muted = false,
+        fadeInSec = clip.audioSettings.fadeInSec,
+        fadeOutSec = clip.audioSettings.fadeOutSec,
+        voiceEffect = clip.audioSettings.voiceEffect
+    )
+    val nextClips = draft.clips.toMutableList()
+    nextClips[safeIndex] = clip.copy(audioSettings = clip.audioSettings.copy(muted = true))
+    val nextTracks = draft.effectiveAudioTracks + newTrack
+    val updatedDraft = draft.copy(
+        clips = nextClips,
+        audioTracks = nextTracks,
+        musicUri = null,
+        musicName = null,
+        voiceoverUri = null,
+        voiceoverName = null
+    )
+    return updatedDraft to newTrack
+}
+
+/**
+ * Extracts a video overlay layer's audio into an independent [AudioTrackItem] positioned at
+ * [EditorLayer.startMs] and mutes the source video layer (`muteVideoAudio = true`).
+ */
+fun extractVideoLayerAudioAsLayer(
+    draft: EditorDraft,
+    layerId: String,
+    extractedUri: String,
+    displayName: String,
+    durationMs: Long
+): Pair<EditorDraft, AudioTrackItem>? {
+    val layer = draft.layers.firstOrNull { it.id == layerId } ?: return null
+    val windowMs = (layer.endMs - layer.startMs).coerceAtLeast(350L)
+    val newTrack = AudioTrackItem(
+        uriString = extractedUri,
+        name = displayName,
+        isVoiceover = false,
+        volume = 1.0f,
+        speed = 1.0f,
+        offsetMs = layer.startMs.coerceAtLeast(0L),
+        durationMs = if (durationMs > 0L) minOf(durationMs, windowMs) else windowMs,
+        muted = false
+    )
+    val nextLayers = draft.layers.map {
+        if (it.id == layer.id) it.copy(muteVideoAudio = true) else it
+    }
+    val nextTracks = draft.effectiveAudioTracks + newTrack
+    val updatedDraft = draft.copy(
+        layers = nextLayers,
+        audioTracks = nextTracks,
+        musicUri = null,
+        musicName = null,
+        voiceoverUri = null,
+        voiceoverName = null
+    )
+    return updatedDraft to newTrack
+}
+
+/**
+ * Removes an independent audio track cleanly while migrating legacy audio fields.
+ */
+fun removeAudioTrackFromDraft(draft: EditorDraft, trackId: String): EditorDraft {
+    val nextTracks = draft.effectiveAudioTracks.filterNot { it.id == trackId }
+    return draft.copy(
+        audioTracks = nextTracks,
+        musicUri = null,
+        musicName = null,
+        voiceoverUri = null,
+        voiceoverName = null
+    )
+}
+
+/**
+ * Duplicates an existing audio track directly after its source entry.
+ */
+fun duplicateAudioTrackInDraft(draft: EditorDraft, trackId: String): Pair<EditorDraft, AudioTrackItem>? {
+    val current = draft.effectiveAudioTracks
+    val source = current.firstOrNull { it.id == trackId } ?: return null
+    val copy = source.copy(
+        id = "atrk-${UUID.randomUUID().toString().take(8)}",
+        name = "${source.name} (2)",
+        offsetMs = (source.offsetMs + 400L).coerceAtLeast(0L)
+    )
+    val updatedDraft = draft.copy(
+        audioTracks = current + copy,
+        musicUri = null,
+        musicName = null,
+        voiceoverUri = null,
+        voiceoverName = null
+    )
+    return updatedDraft to copy
+}

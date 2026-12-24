@@ -120,7 +120,8 @@ fun EditorPreviewLayersOverlay(
     onMoveLayer: (id: String, nextX: Float, nextY: Float) -> Unit,
     onCommitStroke: (LayerDrawingStroke) -> Unit,
     onTransformLayer: (id: String, nextScale: Float, nextRotation: Float) -> Unit = { _, _, _ -> },
-    onToggleFlipLayer: (id: String) -> Unit = {}
+    onToggleFlipLayer: (id: String) -> Unit = {},
+    previewFrameBitmap: Bitmap? = null
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -138,7 +139,19 @@ fun EditorPreviewLayersOverlay(
             if (sample.alpha <= 0.01f) continue
 
             if (layer.type == LayerType.EFFECT) {
-                EffectLayerPreview(layer, sample.alpha)
+                val box = com.videomix.android.domain.EffectLayerSpecs.computeBox(layer, sample, containerW, containerH)
+                LocalizedEffectLayerOverlay(
+                    layer = layer,
+                    box = box,
+                    alphaFactor = sample.alpha,
+                    isSelected = layer.id == selectedLayerId && !drawingModeActive,
+                    previewFrameBitmap = previewFrameBitmap,
+                    containerW = containerW,
+                    containerH = containerH,
+                    onSelectLayer = onSelectLayer,
+                    onMoveLayer = onMoveLayer,
+                    onTransformLayer = onTransformLayer
+                )
                 continue
             }
 

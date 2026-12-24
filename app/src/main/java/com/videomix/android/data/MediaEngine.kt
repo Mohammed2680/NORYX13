@@ -29,12 +29,15 @@ import com.videomix.android.domain.CanvasRatio
 import com.videomix.android.domain.CompressionLevel
 import com.videomix.android.domain.EditorClip
 import com.videomix.android.domain.EditorDraft
+import com.videomix.android.domain.EditorLayer
 import com.videomix.android.domain.ExportCodec
 import com.videomix.android.domain.LayerType
 import com.videomix.android.domain.ToolKind
 import com.videomix.android.domain.VoiceEffect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -65,6 +68,7 @@ class MediaEngine(private val context: Context) {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val thumbCache = object : LruCache<String, Bitmap>(48) {}
+    private val thumbDecodeSemaphore = Semaphore(2)
 
     @Volatile
     private var activeTransformer: Transformer? = null
@@ -151,36 +155,44 @@ class MediaEngine(private val context: Context) {
             val safeMs = timeMs.coerceAtLeast(0L)
             val bucketMs = (safeMs / 150L) * 150L
             val cacheKey = "$uriString@$bucketMs"
-            thumbCache.get(cacheKey)?.let { return@withContext it }
+            thumbCache.get(cacheKey)?.takeUnless { it.isRecycled }?.let { return@withContext it }
 
-            val retriever = MediaMetadataRetriever()
-            try {
-                retriever.setDataSource(context, Uri.parse(uriString))
-                val targetUs = safeMs * 1000L
-                val frame: Bitmap = retriever.getFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                    ?: retriever.getFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST)
-                    ?: (if (safeMs > 0L) {
-                        retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                            ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST)
-                    } else null)
-                    ?: return@withContext null
-                val scale = if (frame.width > maxWidth) maxWidth.toFloat() / frame.width else 1f
-                val scaled = if (scale < 1f) {
-                    Bitmap.createScaledBitmap(
-                        frame,
-                        (frame.width * scale).roundToInt().coerceAtLeast(1),
-                        (frame.height * scale).roundToInt().coerceAtLeast(1),
-                        true
-                    ).also { if (it != frame) frame.recycle() }
-                } else {
-                    frame
+            thumbDecodeSemaphore.withPermit {
+                thumbCache.get(cacheKey)?.takeUnless { it.isRecycled }?.let { return@withPermit it }
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(context, Uri.parse(uriString))
+                    val targetUs = safeMs * 1000L
+                    val frame: Bitmap = retriever.getFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        ?: retriever.getFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                        ?: (if (safeMs > 0L) {
+                            retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST)
+                        } else null)
+                        ?: return@withPermit null
+                    val scale = if (frame.width > maxWidth) maxWidth.toFloat() / frame.width else 1f
+                    val scaled = if (scale < 1f) {
+                        Bitmap.createScaledBitmap(
+                            frame,
+                            (frame.width * scale).roundToInt().coerceAtLeast(1),
+                            (frame.height * scale).roundToInt().coerceAtLeast(1),
+                            true
+                        ).also { if (it != frame && !frame.isRecycled) frame.recycle() }
+                    } else {
+                        frame
+                    }
+                    if (!scaled.isRecycled) {
+                        thumbCache.put(cacheKey, scaled)
+                        scaled
+                    } else null
+                } catch (_: OutOfMemoryError) {
+                    thumbCache.evictAll()
+                    null
+                } catch (_: Exception) {
+                    null
+                } finally {
+                    runCatching { retriever.release() }
                 }
-                thumbCache.put(cacheKey, scaled)
-                scaled
-            } catch (_: Exception) {
-                null
-            } finally {
-                runCatching { retriever.release() }
             }
         }
 
@@ -628,6 +640,82 @@ class MediaEngine(private val context: Context) {
             throw error
         } finally {
             LayersOverlayRenderer.releaseVideoSamplers()
+        }
+    }
+
+    suspend fun extractClipAudioAsTrackFile(
+        clip: EditorClip,
+        onProgress: (Float) -> Unit
+    ): File {
+        require(!clip.isStillImage) { "Freeze frames do not contain audio." }
+        return extractAudioRangeToFile(
+            uriString = clip.uriString,
+            baseName = clip.name,
+            trimStartMs = clip.safeTrimStartMs,
+            trimEndMs = clip.safeTrimEndMs,
+            speed = clip.safeSpeed,
+            onProgress = onProgress
+        )
+    }
+
+    suspend fun extractLayerAudioAsTrackFile(
+        layer: EditorLayer,
+        onProgress: (Float) -> Unit
+    ): File {
+        val uri = layer.mediaUri
+        require(!uri.isNullOrBlank()) { "Video layer has no media source." }
+        val speed = layer.clipSpeed.coerceIn(0.25f, 4.0f).toDouble()
+        val windowSourceMs = ((layer.endMs - layer.startMs).coerceAtLeast(350L) * speed).roundToLong()
+        val startMs = layer.sourceStartMs.coerceAtLeast(0L)
+        val endMs = if (layer.sourceDurationMs > 0L) {
+            (startMs + windowSourceMs).coerceAtMost(layer.sourceDurationMs)
+        } else {
+            startMs + windowSourceMs
+        }.coerceAtLeast(startMs + 250L)
+        return extractAudioRangeToFile(
+            uriString = uri,
+            baseName = layer.name,
+            trimStartMs = startMs,
+            trimEndMs = endMs,
+            speed = speed,
+            onProgress = onProgress
+        )
+    }
+
+    private suspend fun extractAudioRangeToFile(
+        uriString: String,
+        baseName: String,
+        trimStartMs: Long,
+        trimEndMs: Long,
+        speed: Double,
+        onProgress: (Float) -> Unit
+    ): File {
+        val extractedDir = File(context.filesDir, "extracted_audio").apply { mkdirs() }
+        val safeName = safeFileName(baseName).ifEmpty { "extracted_audio" }
+        val out = File(extractedDir, "${safeName}_${System.currentTimeMillis()}.m4a")
+        try {
+            val item = EditedMediaItem.Builder(
+                clippedMediaItem(Uri.parse(uriString), trimStartMs, trimEndMs)
+            )
+                .setRemoveVideo(true)
+                .setEffects(
+                    Effects(
+                        MediaEffectsFactory.buildAudioProcessors(speed.coerceIn(0.25, 4.0), 1.0),
+                        emptyList()
+                    )
+                )
+                .build()
+            runTransformer(
+                composition = Composition.Builder(EditedMediaItemSequence.Builder(item).build()).build(),
+                outputFile = out,
+                audioOnly = true,
+                onProgress = onProgress
+            )
+            onProgress(1f)
+            return out
+        } catch (error: Exception) {
+            runCatching { if (out.exists()) out.delete() }
+            throw error
         }
     }
 

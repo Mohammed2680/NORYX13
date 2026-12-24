@@ -195,7 +195,7 @@ fun AudioMixerPanelContent(
             )
 
             VmButton(
-                label = tr("استخراج الصوت كمسار مستقل", "Extract Audio"),
+                label = tr("استخراج الصوت كطبقة مستقلة", "Extract Audio as Layer"),
                 icon = VmIcons.AudioWave,
                 variant = VmButtonVariant.Tonal,
                 compact = true,

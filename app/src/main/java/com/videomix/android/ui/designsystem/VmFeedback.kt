@@ -297,13 +297,16 @@ fun VmConfirmDialog(
 @Composable
 fun VmBottomSheet(
     onDismiss: () -> Unit,
+    containerColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.surface,
+    contentColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = containerColor,
+        contentColor = contentColor,
         shape = RoundedCornerShape(topStart = VmRadius.xl, topEnd = VmRadius.xl)
     ) {
         Column(

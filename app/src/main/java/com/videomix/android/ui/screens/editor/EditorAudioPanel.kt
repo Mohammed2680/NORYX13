@@ -1,7 +1,9 @@
 package com.videomix.android.ui.screens.editor
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -120,7 +122,7 @@ fun AudioPanelContent(
             onClick = onToggleVoiceoverRecording
         )
         VmButton(
-            label = tr("استخراج الصوت", "Extract audio"),
+            label = tr("استخراج كطبقة صوت", "Extract to layer"),
             icon = VmIcons.AudioWave,
             variant = VmButtonVariant.Secondary,
             enabled = draft.selectedClip != null && !draft.selectedClip!!.isStillImage,
@@ -153,11 +155,9 @@ fun AudioPanelContent(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(VmRadius.sm))
-                        .background(
-                            if (track.isVoiceover) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.28f)
-                            else MaterialTheme.colorScheme.surfaceContainerLow
-                        )
+                        .clip(RoundedCornerShape(VmRadius.md))
+                        .background(DarkInspectorPalette.Surface)
+                        .border(1.dp, DarkInspectorPalette.Divider, RoundedCornerShape(VmRadius.md))
                         .padding(VmSpacing.sm),
                     verticalArrangement = Arrangement.spacedBy(VmSpacing.xxs)
                 ) {
@@ -174,12 +174,13 @@ fun AudioPanelContent(
                                 text = track.name,
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
+                                color = DarkInspectorPalette.TextPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = buildString {
-                                    append(if (track.isVoiceover) tr("تعليق صوتي", "Voiceover") else tr("موسيقى", "Music"))
+                                    append(if (track.isVoiceover) tr("تعليق صوتي", "Voiceover") else tr("طبقة صوت", "Audio layer"))
                                     append(" · ")
                                     append(tr("إزاحة ", "Offset "))
                                     append(formatDuration(track.offsetMs))
@@ -189,7 +190,7 @@ fun AudioPanelContent(
                                     }
                                 },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = DarkInspectorPalette.TextSecondary
                             )
                         }
                         IconButton(onClick = {
@@ -198,13 +199,27 @@ fun AudioPanelContent(
                             Icon(
                                 imageVector = if (track.muted) VmIcons.VolumeOff else VmIcons.VolumeOn,
                                 contentDescription = if (track.muted) tr("إلغاء الكتم", "Unmute") else tr("كتم المسار", "Mute track"),
-                                tint = if (track.muted) MaterialTheme.colorScheme.error else accentColor
+                                tint = if (track.muted) DarkInspectorPalette.Accent else accentColor
                             )
                         }
                         IconButton(onClick = {
                             updateTracks(tracks.filterNot { it.id == track.id })
                         }) {
-                            Icon(VmIcons.Delete, contentDescription = tr("حذف المسار", "Remove track"))
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(DarkInspectorPalette.AccentSoft)
+                                    .border(1.dp, DarkInspectorPalette.Accent.copy(alpha = 0.55f), RoundedCornerShape(8.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = VmIcons.Delete,
+                                    contentDescription = tr("حذف المسار", "Remove track"),
+                                    tint = DarkInspectorPalette.Accent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
                     }
 

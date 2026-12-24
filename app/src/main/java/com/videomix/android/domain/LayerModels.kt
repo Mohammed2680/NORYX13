@@ -242,7 +242,14 @@ data class EditorLayer(
     val blendMode: LayerBlendMode = LayerBlendMode.NORMAL,
     val keyframes: List<Keyframe> = emptyList(),
     // Independent per-layer Crop & Shape Mask
-    val crop: LayerCropSettings = LayerCropSettings()
+    val crop: LayerCropSettings = LayerCropSettings(),
+    // Independent FX Layer properties (spatial box, per-effect params, shape mask, pin lock)
+    val effectCategoryId: String = "basic",
+    val effectParams: Map<String, Float> = emptyMap(),
+    val effectWidthFraction: Float = 0.44f,
+    val effectHeightFraction: Float = 0.40f,
+    val effectShape: LayerMaskShape = LayerMaskShape.RECTANGLE,
+    val isPinned: Boolean = false
 ) {
     /**
      * Maps global timeline timestamp into the video layer's source media timestamp,
