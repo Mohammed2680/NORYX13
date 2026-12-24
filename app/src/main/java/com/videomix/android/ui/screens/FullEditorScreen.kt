@@ -63,6 +63,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -84,8 +85,11 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.LayoutDirection
+import com.videomix.android.ui.screens.editor.VmWorkspaceResizeHandle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -257,6 +261,8 @@ fun FullEditorScreen(
     var landscapeInlineTrimOpen by remember { mutableStateOf(false) }
     var isTimelineExpanded by remember { mutableStateOf(false) }
     var portraitShowPanelDetail by remember { mutableStateOf(false) }
+    var portraitPreviewFractionOverride by rememberSaveable { mutableStateOf<Float?>(null) }
+    var landscapeTimelineFractionOverride by rememberSaveable { mutableStateOf<Float?>(null) }
 
     // Layers, Drawing & Font Library state
     var importedFonts by remember { mutableStateOf(prefs.loadImportedFonts()) }
@@ -467,15 +473,19 @@ fun FullEditorScreen(
         enginePreviewFile = null
     }
 
+    val applyDraftImmediate: (EditorDraft, Boolean) -> Unit = { next, recordHistory ->
+        if (recordHistory) {
+            undoStack.add(draft)
+            if (undoStack.size > 40) undoStack.removeAt(0)
+            redoStack.clear()
+        }
+        draft = next
+        invalidatePreview()
+    }
+
     val commitDraft: (EditorDraft, Boolean) -> Unit = { next, recordHistory ->
         if (!exporting && !previewBusy) {
-            if (recordHistory) {
-                undoStack.add(draft)
-                if (undoStack.size > 40) undoStack.removeAt(0)
-                redoStack.clear()
-            }
-            draft = next
-            invalidatePreview()
+            applyDraftImmediate(next, recordHistory)
         }
     }
 
@@ -1257,7 +1267,7 @@ fun FullEditorScreen(
                             durationMs = if (probedDur > 0L) probedDur else clip.outputDurationMs,
                             autoMuteSource = shouldAutoMute
                         )
-                        commitDraft(nextDraft, true)
+                        applyDraftImmediate(nextDraft, true)
                         selectionMode = EditorSelectionMode.AudioTrack(newTrack.id)
                         notify(
                             if (shouldAutoMute) {
@@ -1309,7 +1319,7 @@ fun FullEditorScreen(
                         autoMuteSource = shouldAutoMute
                     )
                     if (extracted != null) {
-                        commitDraft(extracted.first, true)
+                        applyDraftImmediate(extracted.first, true)
                         selectionMode = EditorSelectionMode.AudioTrack(extracted.second.id)
                         notify(
                             if (shouldAutoMute) {
@@ -3875,42 +3885,64 @@ fun FullEditorScreen(
                                 }
                             }
                         } else {
-                            // NORMAL LANDSCAPE:
-                            // Preview (z0, clipped) + Side Inspector (z2, clipped) + Export/Play rail (z3); bounded scrollable timeline along bottom (z3)
-                            val normalTimelineMaxH = (landscapeAvailableHeight * if (isTimelineExpanded) 0.48f else 0.34f).coerceIn(112.dp, 250.dp)
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth()
-                                    .padding(horizontal = VmSpacing.xs, vertical = VmSpacing.xxs),
-                                horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
+                            // NORMAL LANDSCAPE (explicit spatial order regardless of RTL/LTR language):
+                            // Tools/Inspector on the LEFT, Video Preview on the RIGHT, Resizable Timeline at the BOTTOM.
+                            val appLayoutDirection = LocalLayoutDirection.current
+                            val defaultTimelineFraction = if (isTimelineExpanded) 0.48f else 0.34f
+                            val effectiveTimelineFraction = (landscapeTimelineFractionOverride ?: defaultTimelineFraction)
+                                .coerceIn(0.22f, 0.54f)
+                            val normalTimelineMaxH = (landscapeAvailableHeight * effectiveTimelineFraction).coerceIn(112.dp, 300.dp)
+                            val landscapeDensity = LocalDensity.current
+                            val landscapeHeightPx = with(landscapeDensity) { landscapeAvailableHeight.toPx() }.coerceAtLeast(1f)
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Row(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .fillMaxHeight()
-                                        .clipToBounds()
-                                        .zIndex(0f),
-                                    contentAlignment = Alignment.Center
+                                        .fillMaxWidth()
+                                        .padding(horizontal = VmSpacing.xs, vertical = VmSpacing.xxs),
+                                    horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    previewCardBlock(landscapeStageHeight, false, false, true)
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .width(sidePaneWidth)
-                                        .fillMaxHeight()
-                                        .padding(end = 2.dp)
-                                        .clipToBounds()
-                                        .zIndex(2f),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    sidePaneContent()
-                                }
-                                Box(modifier = Modifier.zIndex(3f)) {
-                                    exportAndPlayRail(false)
+                                    Box(modifier = Modifier.zIndex(3f)) {
+                                        CompositionLocalProvider(LocalLayoutDirection provides appLayoutDirection) {
+                                            exportAndPlayRail(false)
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .width(sidePaneWidth)
+                                            .fillMaxHeight()
+                                            .padding(end = 2.dp)
+                                            .clipToBounds()
+                                            .zIndex(2f),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        CompositionLocalProvider(LocalLayoutDirection provides appLayoutDirection) {
+                                            sidePaneContent()
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .clipToBounds()
+                                            .zIndex(0f),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        CompositionLocalProvider(LocalLayoutDirection provides appLayoutDirection) {
+                                            previewCardBlock(landscapeStageHeight, false, false, true)
+                                        }
+                                    }
                                 }
                             }
+                            VmWorkspaceResizeHandle(
+                                onDragDeltaPx = { deltaPx ->
+                                    val deltaFrac = -deltaPx / landscapeHeightPx
+                                    landscapeTimelineFractionOverride = (effectiveTimelineFraction + deltaFrac).coerceIn(0.22f, 0.54f)
+                                },
+                                onReset = { landscapeTimelineFractionOverride = null },
+                                tag = "landscape_timeline_resize_handle"
+                            )
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -3934,16 +3966,21 @@ fun FullEditorScreen(
                     draft.canvasRatio == CanvasRatio.PORTRAIT_FOUR_FIVE ||
                     (draft.canvasRatio == CanvasRatio.ORIGINAL && (draft.selectedClip?.let { it.height > it.width } == true))
                 val portraitTimelineMaxH = when {
-                    shouldShowPortraitDetail -> (portraitAvailableHeight * 0.22f).coerceIn(104.dp, 168.dp)
+                    shouldShowPortraitDetail -> (portraitAvailableHeight * 0.26f).coerceIn(144.dp, 200.dp)
                     isTimelineExpanded -> (portraitAvailableHeight * 0.50f).coerceIn(220.dp, 420.dp)
                     else -> (portraitAvailableHeight * 0.36f).coerceIn(148.dp, 280.dp)
                 }
-                val previewWeight = when {
+                val defaultPreviewWeight = when {
                     shouldShowPortraitDetail -> 0.34f
                     isTimelineExpanded -> 0.38f
                     isTallCanvas -> 0.56f
                     else -> 0.46f
                 }
+                val maxPreviewWeight = if (shouldShowPortraitDetail) 0.48f else 0.68f
+                val previewWeight = (portraitPreviewFractionOverride ?: defaultPreviewWeight)
+                    .coerceIn(0.24f, maxPreviewWeight)
+                val portraitDensity = LocalDensity.current
+                val portraitHeightPx = with(portraitDensity) { portraitAvailableHeight.toPx() }.coerceAtLeast(1f)
 
                 VmCenteredContainer(modifier = Modifier.fillMaxSize()) {
                     Column(
@@ -3976,6 +4013,15 @@ fun FullEditorScreen(
                         ) {
                             previewCardBlock(portraitAvailableHeight * previewWeight, false, false, true)
                         }
+                        // Tactile drag handle to resize preview area and timeline freely (double-tap resets)
+                        VmWorkspaceResizeHandle(
+                            onDragDeltaPx = { deltaPx ->
+                                val deltaFrac = deltaPx / portraitHeightPx
+                                portraitPreviewFractionOverride = (previewWeight + deltaFrac).coerceIn(0.24f, maxPreviewWeight)
+                            },
+                            onReset = { portraitPreviewFractionOverride = null },
+                            tag = "portrait_workspace_resize_handle"
+                        )
                         // Slim Portrait transport bar directly above timeline
                         Row(
                             modifier = Modifier
@@ -4046,7 +4092,7 @@ fun FullEditorScreen(
                                 .fillMaxWidth()
                                 .then(
                                     if (shouldShowPortraitDetail) {
-                                        Modifier.heightIn(min = 96.dp, max = portraitTimelineMaxH)
+                                        Modifier.heightIn(min = 136.dp, max = portraitTimelineMaxH)
                                     } else {
                                         Modifier.weight(1f - previewWeight).clipToBounds()
                                     }
@@ -4063,7 +4109,7 @@ fun FullEditorScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .weight(0.46f)
+                                    .weight((1f - previewWeight).coerceAtLeast(0.32f))
                                     .heightIn(min = 160.dp)
                                     .clipToBounds()
                                     .zIndex(2f)

@@ -3,6 +3,8 @@ package com.videomix.android.ui.screens.editor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +28,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -290,11 +293,11 @@ private fun StateChipButton(
     }
     Column(
         modifier = modifier
-            .heightIn(min = 44.dp)
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(VmRadius.xs))
             .background(if (active && enabled) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f) else Color.Transparent)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 2.dp, vertical = 3.dp)
+            .padding(horizontal = 2.dp, vertical = 4.dp)
             .testTag(tag),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -324,7 +327,10 @@ private fun StateChipButton(
 fun VmInspectorTabBar(
     selectedTab: EditorInspectorTab,
     onSelectTab: (EditorInspectorTab) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    visibleTabs: List<EditorInspectorTab> = EditorInspectorTab.entries,
+    labelOverride: (@Composable (EditorInspectorTab) -> String)? = null,
+    iconOverride: ((EditorInspectorTab) -> ImageVector)? = null
 ) {
     Row(
         modifier = modifier
@@ -336,9 +342,11 @@ fun VmInspectorTabBar(
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        EditorInspectorTab.entries.forEach { tab ->
+        visibleTabs.forEach { tab ->
             val selected = tab == selectedTab
             val fg = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            val tabText = labelOverride?.invoke(tab) ?: tab.label()
+            val tabIcon = iconOverride?.invoke(tab) ?: tab.icon()
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -362,14 +370,14 @@ fun VmInspectorTabBar(
                 verticalArrangement = Arrangement.Center
             ) {
                 Icon(
-                    imageVector = tab.icon(),
-                    contentDescription = tab.fullLabel(),
+                    imageVector = tabIcon,
+                    contentDescription = tabText,
                     tint = fg,
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = tab.label(),
+                    text = tabText,
                     fontSize = 9.5.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     color = fg,
@@ -380,6 +388,44 @@ fun VmInspectorTabBar(
                 )
             }
         }
+    }
+}
+
+/**
+ * Tactile horizontal drag handle allowing users to resize the video preview stage
+ * and timeline freely in both Portrait and Landscape editing modes.
+ * Reserves a slim visual pill inside a full accessible touch target; double-tap resets.
+ */
+@Composable
+fun VmWorkspaceResizeHandle(
+    onDragDeltaPx: (Float) -> Unit,
+    onReset: () -> Unit,
+    tag: String,
+    modifier: Modifier = Modifier
+) {
+    val vmColors = VideoMixTheme.colors
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 24.dp)
+            .pointerInput(tag) {
+                detectVerticalDragGestures { change, dragAmount ->
+                    change.consume()
+                    if (dragAmount.isFinite()) onDragDeltaPx(dragAmount)
+                }
+            }
+            .pointerInput(tag, "reset") {
+                detectTapGestures(onDoubleTap = { onReset() })
+            }
+            .testTag(tag),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 48.dp, height = 4.dp)
+                .clip(RoundedCornerShape(VmRadius.pill))
+                .background(vmColors.accentTeal.copy(alpha = 0.55f))
+        )
     }
 }
 

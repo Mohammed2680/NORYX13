@@ -255,7 +255,25 @@ data class SampledTransform(
     val opacity: Float = 1.0f
 )
 
-fun sampleKeyframes(keyframes: List<Keyframe>, timeMs: Long): SampledTransform {
+fun applyEasing(p: Float, easing: AnimationEasing): Float {
+    val t = p.coerceIn(0f, 1f)
+    return when (easing) {
+        AnimationEasing.LINEAR -> t
+        AnimationEasing.EASE_IN_OUT -> t * t * (3f - 2f * t)
+        AnimationEasing.EASE_OUT_BACK -> {
+            val c1 = 1.70158f
+            val c3 = c1 + 1f
+            val u = t - 1f
+            1f + c3 * u * u * u + c1 * u * u
+        }
+    }
+}
+
+fun sampleKeyframes(
+    keyframes: List<Keyframe>,
+    timeMs: Long,
+    easing: AnimationEasing = AnimationEasing.EASE_IN_OUT
+): SampledTransform {
     if (keyframes.isEmpty()) return SampledTransform()
     val sorted = keyframes.sortedBy { it.timeMs }
     if (timeMs <= sorted.first().timeMs) {
@@ -272,8 +290,7 @@ fun sampleKeyframes(keyframes: List<Keyframe>, timeMs: Long): SampledTransform {
         if (timeMs in a.timeMs..b.timeMs) {
             val span = (b.timeMs - a.timeMs).coerceAtLeast(1L).toFloat()
             val t = ((timeMs - a.timeMs).toFloat() / span).coerceIn(0f, 1f)
-            // Smoothstep easing for cinematic motion
-            val e = t * t * (3f - 2f * t)
+            val e = applyEasing(t, easing)
             return SampledTransform(
                 offsetX = a.offsetX + (b.offsetX - a.offsetX) * e,
                 offsetY = a.offsetY + (b.offsetY - a.offsetY) * e,

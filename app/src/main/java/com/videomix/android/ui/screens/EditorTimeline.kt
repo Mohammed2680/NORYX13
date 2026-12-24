@@ -40,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -57,6 +58,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -243,6 +245,16 @@ fun EditorTimeline(
         .coerceIn(0L, totalMs)
 
     val audioTracks = draft.effectiveAudioTracks
+    var previousAudioTrackCount by remember { mutableIntStateOf(audioTracks.size) }
+    LaunchedEffect(audioTracks.size) {
+        if (audioTracks.size > previousAudioTrackCount) {
+            delay(60L)
+            if (verticalTracksScroll.maxValue > 0) {
+                verticalTracksScroll.animateScrollTo(verticalTracksScroll.maxValue)
+            }
+        }
+        previousAudioTrackCount = audioTracks.size
+    }
     val currentOnSeek by rememberUpdatedState(onSeekTimeline)
     val currentTotalMs by rememberUpdatedState(totalMs)
     val currentPxPerSec by rememberUpdatedState(pixelsPerSecPx)
@@ -873,7 +885,65 @@ fun EditorTimeline(
                                     }
                                 }
 
-                                // Selected Layer: Yellow grip trim handles (left & right) + white start chevron
+                                // Live tappable keyframe diamond markers rendered directly along animated layer bars (LTR)
+                                if (layer.keyframes.isNotEmpty()) {
+                                    val layerDurMs = (lEnd - lStart).coerceAtLeast(1L).toFloat()
+                                    val horizontalPad = if (isSelected) layerHandleWidth + 4.dp else 4.dp
+                                    val usableWidthDp = (wDp - horizontalPad * 2).coerceAtLeast(1.dp)
+                                    Canvas(
+                                        modifier = Modifier
+                                            .offset(x = startDp)
+                                            .width(wDp)
+                                            .fillMaxHeight()
+                                            .padding(horizontal = horizontalPad)
+                                    ) {
+                                        val cy = size.height - 7.dp.toPx()
+                                        val r = 4.5.dp.toPx()
+                                        layer.keyframes.forEach { kf ->
+                                            val frac = (kf.timeMs.toFloat() / layerDurMs).coerceIn(0f, 1f)
+                                            val cx = frac * size.width
+                                            val isKfActive = abs((lStart + kf.timeMs) - globalPlayheadMs) <= 150L
+                                            val p = Path().apply {
+                                                moveTo(cx, cy - r)
+                                                lineTo(cx + r, cy)
+                                                lineTo(cx, cy + r)
+                                                lineTo(cx - r, cy)
+                                                close()
+                                            }
+                                            drawPath(
+                                                p,
+                                                color = if (isKfActive) vmColors.accentTeal else vmColors.warning
+                                            )
+                                            if (isKfActive) {
+                                                drawPath(
+                                                    p,
+                                                    color = Color.White,
+                                                    style = Stroke(width = 1.2.dp.toPx())
+                                                )
+                                            }
+                                        }
+                                    }
+                                    layer.keyframes.forEach { kf ->
+                                        val frac = (kf.timeMs.toFloat() / layerDurMs).coerceIn(0f, 1f)
+                                        val hitWidth = 22.dp
+                                        val kfOffsetX = (startDp + horizontalPad + usableWidthDp * frac - hitWidth / 2)
+                                            .coerceAtLeast(0.dp)
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomStart)
+                                                .offset(x = kfOffsetX)
+                                                .size(width = hitWidth, height = 18.dp)
+                                                .zIndex(2f)
+                                                .clickable {
+                                                    onSelectLayer(layer.id)
+                                                    onSeekTimeline(lStart + kf.timeMs)
+                                                }
+                                                .testTag("timeline_layer_kf_${layer.id}_${kf.id}")
+                                        )
+                                    }
+                                }
+
+                                // Selected Layer: Teal grip trim handles (left & right) + white start chevron
                                 if (isSelected) {
                                     Row(
                                         modifier = Modifier
@@ -1118,6 +1188,33 @@ fun EditorTimeline(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+
+                // Multi-track count summary pill pinned at top-start (strictly non-cluttered)
+                if (kineMasterMode && (draft.layers.isNotEmpty() || audioTracks.isNotEmpty())) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(top = 2.dp, start = 6.dp)
+                            .clip(RoundedCornerShape(VmRadius.pill))
+                            .background(Color(0xFF141827).copy(alpha = 0.88f))
+                            .border(0.5.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(VmRadius.pill))
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                            .testTag("timeline_track_summary_pill"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(vmColors.accentPrimary))
+                        Text("${draft.clips.size}", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        if (draft.layers.isNotEmpty()) {
+                            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(vmColors.warning))
+                            Text("${draft.layers.size}", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        }
+                        if (audioTracks.isNotEmpty()) {
+                            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(vmColors.accentTeal))
+                            Text("${audioTracks.size}", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.White)
                         }
                     }
                 }

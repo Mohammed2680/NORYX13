@@ -278,20 +278,6 @@ data class LayerAnimSample(
     val typewriterProgress: Float = 1f
 )
 
-private fun applyEasing(p: Float, easing: AnimationEasing): Float {
-    val t = p.coerceIn(0f, 1f)
-    return when (easing) {
-        AnimationEasing.LINEAR -> t
-        AnimationEasing.EASE_IN_OUT -> t * t * (3f - 2f * t)
-        AnimationEasing.EASE_OUT_BACK -> {
-            val c1 = 1.70158f
-            val c3 = c1 + 1f
-            val u = t - 1f
-            1f + c3 * u * u * u + c1 * u * u
-        }
-    }
-}
-
 /**
  * Deterministic animation evaluator shared identically between live Jetpack Compose preview
  * and Media3 BitmapOverlay export so rendered output matches what the user sees on screen.
@@ -324,7 +310,7 @@ fun sampleLayerAnimation(layer: EditorLayer, timelineMs: Long): LayerAnimSample 
 
     // 0. Per-layer keyframes (timeMs relative to layer.startMs so slipping keeps them attached)
     if (layer.keyframes.isNotEmpty()) {
-        val kf = sampleKeyframes(layer.keyframes, localMs)
+        val kf = sampleKeyframes(layer.keyframes, localMs, layer.easing)
         tx += kf.offsetX
         ty += kf.offsetY
         sc *= kf.scale.coerceIn(0.1f, 4.0f)

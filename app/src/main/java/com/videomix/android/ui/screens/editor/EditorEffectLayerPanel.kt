@@ -119,8 +119,28 @@ fun EditorEffectLayerPanel(
 ) {
     val isArabic = LocalIsArabic.current
     val vmColors = VideoMixTheme.colors
+    val fxVisibleTabs = remember {
+        listOf(
+            EditorInspectorTab.COLOR_FX,
+            EditorInspectorTab.TRANSFORM_MOTION,
+            EditorInspectorTab.MANAGE_FILE
+        )
+    }
     var page by remember(layer.id) { mutableStateOf(FxPanelPage.TABS) }
     var activeTab by remember(layer.id) { mutableStateOf(EditorInspectorTab.COLOR_FX) }
+    val safeActiveTab = if (activeTab in fxVisibleTabs) activeTab else EditorInspectorTab.COLOR_FX
+    val commitLayer: (EditorLayer) -> Unit = { nextLayer ->
+        if (onDraftChange != null) {
+            onDraftChange(
+                draft.copy(
+                    layers = draft.layers.map { if (it.id == nextLayer.id) nextLayer else it },
+                    selectedLayerId = nextLayer.id
+                )
+            )
+        } else {
+            onUpdateLayer(nextLayer)
+        }
+    }
     val fx = layer.style.visualEffect ?: EditorEffect.BLUR
     val category = EffectLayerSpecs.categoryForEffect(fx)
     val fxTitle = EffectLayerSpecs.formatTimelineLabel(layer, fx.localizedLabel(isArabic), isArabic)
@@ -171,12 +191,13 @@ fun EditorEffectLayerPanel(
 
         if (page == FxPanelPage.TABS) {
             VmInspectorTabBar(
-                selectedTab = activeTab,
-                onSelectTab = { activeTab = it }
+                selectedTab = safeActiveTab,
+                onSelectTab = { activeTab = it },
+                visibleTabs = fxVisibleTabs
             )
 
             AnimatedContent(
-                targetState = activeTab,
+                targetState = safeActiveTab,
                 transitionSpec = { fadeIn() togetherWith fadeOut() },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 label = "fx_inspector_tab_content"
@@ -286,23 +307,7 @@ fun EditorEffectLayerPanel(
                             }
                         }
 
-                        EditorInspectorTab.AUDIO_AI -> {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = VmSpacing.md, vertical = VmSpacing.sm),
-                                verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
-                            ) {
-                                Text(
-                                    text = tr(
-                                        "طبقة التأثير البصري (FX) لا تحتوي على مسار صوتي مستقل. اختر طبقة فيديو أو مقطعًا رئيسيًا لتعديل الصوت والذكاء الاصطناعي الصوتي.",
-                                        "Visual FX layers do not carry an audio track. Select a video layer or main clip to edit audio and voice tools."
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
+                        EditorInspectorTab.AUDIO_AI -> Unit
 
                         EditorInspectorTab.MANAGE_FILE -> {
                             VmInspectorGridRow {
@@ -443,7 +448,7 @@ fun EditorEffectLayerPanel(
                                     nextFx.localizedLabel(isArabic),
                                     isArabic
                                 )
-                                onUpdateLayer(
+                                commitLayer(
                                     layer.copy(
                                         name = nextLabel,
                                         effectCategoryId = nextCat.id,
@@ -539,7 +544,7 @@ fun EditorEffectLayerPanel(
                             DarkRadioOptionRow(
                                 label = lbl,
                                 selected = layer.easing == ease,
-                                onClick = { onUpdateLayer(layer.copy(easing = ease)) }
+                                onClick = { commitLayer(layer.copy(easing = ease)) }
                             )
                         }
                     }
@@ -620,7 +625,7 @@ fun EditorEffectLayerPanel(
                             variant = VmButtonVariant.Primary,
                             compact = true,
                             onClick = {
-                                onUpdateLayer(
+                                commitLayer(
                                     upsertLayerKeyframe(
                                         layer = layer,
                                         timelineMs = currentTimelineMs,
@@ -652,7 +657,7 @@ fun EditorEffectLayerPanel(
                                     color = DarkInspectorPalette.TextPrimary,
                                     modifier = Modifier.weight(1f)
                                 )
-                                IconButton(onClick = { onUpdateLayer(removeLayerKeyframeById(layer, kf.id)) }) {
+                                IconButton(onClick = { commitLayer(removeLayerKeyframeById(layer, kf.id)) }) {
                                     Icon(
                                         VmIcons.Delete,
                                         contentDescription = tr("حذف النقطة", "Remove point"),

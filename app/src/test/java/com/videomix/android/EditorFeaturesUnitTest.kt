@@ -615,4 +615,260 @@ class EditorFeaturesUnitTest {
         assertEquals(4000L, expandedLeft.durationMs)
         assertEquals(0L, expandedLeft.trimStartMs)
     }
+
+    @Test
+    fun layerMotionTemplate_generatesValidSortedKeyframesAndEasing() {
+        val baseLayer = com.videomix.android.domain.EditorLayer(
+            id = "l_motion_1",
+            type = com.videomix.android.domain.LayerType.TEXT,
+            name = "Title",
+            startMs = 1000L,
+            endMs = 5000L
+        )
+        com.videomix.android.ui.screens.editor.LayerMotionTemplate.entries.forEach { template ->
+            val animated = com.videomix.android.ui.screens.editor.applyLayerMotionTemplate(baseLayer, template)
+            assertEquals("Title", animated.name)
+            assertEquals(1000L, animated.startMs)
+            assertEquals(5000L, animated.endMs)
+            assertTrue("Template $template must emit at least 2 keyframes", animated.keyframes.size >= 2)
+            assertEquals(0L, animated.keyframes.first().timeMs)
+            assertEquals(
+                animated.keyframes.map { it.timeMs },
+                animated.keyframes.map { it.timeMs }.sorted()
+            )
+            assertTrue(
+                "Template $template keyframes must stay within layer duration",
+                animated.keyframes.all { it.timeMs in 0L..4000L }
+            )
+        }
+    }
+
+    @Test
+    fun sampleKeyframesAndLayerAnimation_obeyDistinctEasingCurvesAndOvershoot() {
+        val kfs = listOf(
+            com.videomix.android.domain.Keyframe(id = "k1", timeMs = 0L, offsetX = 0f, scale = 1.0f, rotation = 0f, opacity = 0.0f),
+            com.videomix.android.domain.Keyframe(id = "k2", timeMs = 1000L, offsetX = 0.4f, scale = 2.0f, rotation = 90f, opacity = 1.0f)
+        )
+
+        // At t = 0.25 (250ms): LINEAR = 0.25, EASE_IN_OUT (smoothstep) = 0.15625, EASE_OUT_BACK > 0.25
+        val lin25 = com.videomix.android.domain.sampleKeyframes(kfs, 250L, com.videomix.android.domain.AnimationEasing.LINEAR)
+        val ease25 = com.videomix.android.domain.sampleKeyframes(kfs, 250L, com.videomix.android.domain.AnimationEasing.EASE_IN_OUT)
+        val bounce25 = com.videomix.android.domain.sampleKeyframes(kfs, 250L, com.videomix.android.domain.AnimationEasing.EASE_OUT_BACK)
+
+        assertEquals(0.1f, lin25.offsetX, 0.001f)
+        assertEquals(1.25f, lin25.scale, 0.001f)
+        assertEquals(22.5f, lin25.rotation, 0.01f)
+        assertTrue("EASE_IN_OUT must start slower than LINEAR at 25%", ease25.scale < lin25.scale)
+        assertTrue("EASE_OUT_BACK must accelerate faster than LINEAR at 25%", bounce25.scale > lin25.scale)
+
+        // At t = 0.65 (650ms): EASE_OUT_BACK must genuinely overshoot past target (scale > 2.0)
+        val bounce65 = com.videomix.android.domain.sampleKeyframes(kfs, 650L, com.videomix.android.domain.AnimationEasing.EASE_OUT_BACK)
+        val lin65 = com.videomix.android.domain.sampleKeyframes(kfs, 650L, com.videomix.android.domain.AnimationEasing.LINEAR)
+        assertTrue("EASE_OUT_BACK must overshoot above 2.0x scale at 65% (was ${bounce65.scale})", bounce65.scale > 2.0f)
+        assertTrue("EASE_OUT_BACK overshoot must exceed LINEAR (${lin65.scale})", bounce65.scale > lin65.scale)
+
+        // Verify sampleLayerAnimation propagates layer.easing into keyframe evaluation
+        val layerLin = EditorLayer(
+            id = "l_lin", name = "Linear", type = LayerType.TEXT,
+            startMs = 1000L, endMs = 2000L,
+            keyframes = kfs, easing = com.videomix.android.domain.AnimationEasing.LINEAR
+        )
+        val layerEase = layerLin.copy(id = "l_ease", easing = com.videomix.android.domain.AnimationEasing.EASE_IN_OUT)
+        val layerBounce = layerLin.copy(id = "l_bounce", easing = com.videomix.android.domain.AnimationEasing.EASE_OUT_BACK)
+
+        val sLin = com.videomix.android.domain.sampleLayerAnimation(layerLin, 1250L)
+        val sEase = com.videomix.android.domain.sampleLayerAnimation(layerEase, 1250L)
+        val sBounce = com.videomix.android.domain.sampleLayerAnimation(layerBounce, 1250L)
+        assertTrue("sampleLayerAnimation must respect EASE_IN_OUT vs LINEAR", sEase.scale < sLin.scale)
+        assertTrue("sampleLayerAnimation must respect EASE_OUT_BACK vs LINEAR", sBounce.scale > sLin.scale)
+    }
+
+    @Test
+    fun keyframePlaybackSweep_changesContinuouslyAndClampsOutsideBounds() {
+        val layer = com.videomix.android.ui.screens.editor.applyLayerMotionTemplate(
+            EditorLayer(id = "l_sweep", name = "Logo", type = LayerType.IMAGE, startMs = 2000L, endMs = 6000L),
+            com.videomix.android.ui.screens.editor.LayerMotionTemplate.ZOOM_IN
+        )
+
+        val before = com.videomix.android.domain.sampleLayerAnimation(layer, 500L)
+        val at0 = com.videomix.android.domain.sampleLayerAnimation(layer, 2000L)
+        val at25 = com.videomix.android.domain.sampleLayerAnimation(layer, 3000L)
+        val at50 = com.videomix.android.domain.sampleLayerAnimation(layer, 4000L)
+        val at75 = com.videomix.android.domain.sampleLayerAnimation(layer, 5000L)
+        val at100 = com.videomix.android.domain.sampleLayerAnimation(layer, 6000L)
+        val after = com.videomix.android.domain.sampleLayerAnimation(layer, 9000L)
+
+        // Clamped before start & after end
+        assertEquals(at0.scale, before.scale, 0.0001f)
+        assertEquals(at100.scale, after.scale, 0.0001f)
+        // Strictly monotonic progression for ZOOM_IN
+        assertTrue(at0.scale < at25.scale)
+        assertTrue(at25.scale < at50.scale)
+        assertTrue(at50.scale < at75.scale)
+        assertTrue(at75.scale < at100.scale)
+        assertEquals(0.72f, at0.scale, 0.001f)
+        assertEquals(1.24f, at100.scale, 0.001f)
+    }
+
+    @Test
+    fun multiLayerOperations_keepVideoAudioTextImageEffectFullyIndependent() {
+        val videoLayer = EditorLayer(id = "v1", name = "Video PIP", type = LayerType.VIDEO, startMs = 0L, endMs = 6000L, mediaUri = "file://pip.mp4", zIndex = 0)
+        val imageLayer = EditorLayer(id = "i1", name = "Logo", type = LayerType.IMAGE, startMs = 500L, endMs = 4500L, mediaUri = "file://logo.png", zIndex = 1)
+        val textLayer = EditorLayer(id = "t1", name = "Title", type = LayerType.TEXT, startMs = 1000L, endMs = 5000L, text = "مرحبا", zIndex = 2)
+        val fxLayer = EditorLayer(id = "f1", name = "Mosaic", type = LayerType.EFFECT, startMs = 1500L, endMs = 3500L, zIndex = 3)
+        val audioTrack = com.videomix.android.domain.AudioTrackItem(id = "a1", uriString = "file://music.m4a", name = "Music", offsetMs = 0L, durationMs = 6000L, sourceDurationMs = 8000L)
+
+        var draft = EditorDraft(
+            clips = listOf(EditorClip(id = "c1", uriString = "file://main.mp4", name = "Main", durationMs = 8000L)),
+            layers = listOf(videoLayer, imageLayer, textLayer, fxLayer),
+            audioTracks = listOf(audioTrack)
+        )
+
+        // Mutate text layer with keyframes + lock image layer + mute video layer
+        val animatedText = com.videomix.android.domain.upsertLayerKeyframe(
+            layer = textLayer, timelineMs = 2000L, offsetX = 0.2f, offsetY = -0.1f, scale = 1.4f, rotation = 15f, opacity = 0.8f
+        )
+        draft = draft.copy(
+            layers = draft.layers.map {
+                when (it.id) {
+                    "t1" -> animatedText
+                    "i1" -> it.copy(locked = true, visible = false)
+                    "v1" -> it.copy(muteVideoAudio = true)
+                    else -> it
+                }
+            }
+        )
+
+        // Split text layer at 3000ms and verify siblings untouched
+        val split = com.videomix.android.domain.splitLayerAtTime(animatedText, 3000L, newRightId = "t1_right")
+        assertNotNull(split)
+        val (tLeft, tRight) = split!!
+        assertEquals(1000L, tLeft.startMs)
+        assertEquals(3000L, tLeft.endMs)
+        assertEquals(3000L, tRight.startMs)
+        assertEquals(5000L, tRight.endMs)
+        assertEquals(1, tLeft.keyframes.size)
+        assertEquals(1000L, tLeft.keyframes.first().timeMs)
+
+        // Sibling assertions
+        assertEquals(videoLayer.startMs, draft.layers.first { it.id == "v1" }.startMs)
+        assertTrue(draft.layers.first { it.id == "v1" }.muteVideoAudio)
+        assertFalse(draft.layers.first { it.id == "i1" }.visible)
+        assertTrue(draft.layers.first { it.id == "i1" }.locked)
+        assertTrue(draft.layers.first { it.id == "f1" }.keyframes.isEmpty())
+        assertEquals(1, draft.audioTracks.size)
+
+        // Delete FX layer & confirm all other layers + audio survive intact
+        draft = draft.copy(layers = draft.layers.filterNot { it.id == "f1" })
+        assertEquals(3, draft.layers.size)
+        assertEquals(1, draft.audioTracks.size)
+    }
+
+    @Test
+    fun editorDraftJsonRoundTrip_preservesAllLayersKeyframesEasingBlendAndAudioTracks() {
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val clip = EditorClip(
+            id = "c_save_1",
+            uriString = "file://main.mp4",
+            name = "Main.mp4",
+            durationMs = 9000L,
+            audioSettings = ClipAudioSettings(muted = true, volume = 1.0f)
+        )
+        val textLayer = com.videomix.android.ui.screens.editor.applyLayerMotionTemplate(
+            EditorLayer(
+                id = "l_save_txt",
+                name = "Headline",
+                type = LayerType.TEXT,
+                text = "تجربة حفظ المشروع",
+                startMs = 500L,
+                endMs = 4500L,
+                blendMode = com.videomix.android.domain.LayerBlendMode.SCREEN
+            ),
+            com.videomix.android.ui.screens.editor.LayerMotionTemplate.SPIN_REVEAL
+        )
+        val imgLayer = EditorLayer(
+            id = "l_save_img",
+            name = "StickerImg",
+            type = LayerType.IMAGE,
+            mediaUri = "file://sticker.png",
+            startMs = 1000L,
+            endMs = 3000L,
+            locked = true,
+            visible = false
+        )
+        val extractedAudio = com.videomix.android.domain.AudioTrackItem(
+            id = "a_save_1",
+            uriString = "file://extracted.m4a",
+            name = "Extracted Audio",
+            offsetMs = 0L,
+            durationMs = 9000L,
+            trimStartMs = 0L,
+            sourceDurationMs = 9000L,
+            volume = 1.15f
+        )
+        val original = EditorDraft(
+            clips = listOf(clip),
+            layers = listOf(textLayer, imgLayer),
+            audioTracks = listOf(extractedAudio),
+            selectedLayerId = textLayer.id
+        )
+
+        val encoded = json.encodeToString(EditorDraft.serializer(), original)
+        val decoded = json.decodeFromString(EditorDraft.serializer(), encoded)
+
+        assertEquals(1, decoded.clips.size)
+        assertTrue(decoded.clips.first().audioSettings.muted)
+        assertEquals(1, decoded.audioTracks.size)
+        assertEquals(1.15f, decoded.audioTracks.first().volume, 0.001f)
+        assertEquals(2, decoded.layers.size)
+        val restoredTxt = decoded.layers.first { it.id == "l_save_txt" }
+        assertEquals("تجربة حفظ المشروع", restoredTxt.text)
+        assertEquals(com.videomix.android.domain.AnimationEasing.EASE_OUT_BACK, restoredTxt.easing)
+        assertEquals(com.videomix.android.domain.LayerBlendMode.SCREEN, restoredTxt.blendMode)
+        assertEquals(textLayer.keyframes.size, restoredTxt.keyframes.size)
+        assertEquals(textLayer.keyframes.last().scale, restoredTxt.keyframes.last().scale, 0.001f)
+        val restoredImg = decoded.layers.first { it.id == "l_save_img" }
+        assertTrue(restoredImg.locked)
+        assertFalse(restoredImg.visible)
+    }
+
+    @Test
+    fun undoRedoAndKeyframeUpsertRemove_restoreExactDraftStates() {
+        val baseLayer = EditorLayer(id = "l_ur", name = "Caption", type = LayerType.TEXT, startMs = 0L, endMs = 4000L)
+        val state0 = EditorDraft(layers = listOf(baseLayer))
+        val kfAdded = com.videomix.android.domain.upsertLayerKeyframe(
+            baseLayer, timelineMs = 1000L, offsetX = 0.25f, offsetY = 0f, scale = 1.5f, rotation = 20f, opacity = 0.9f, newId = "kf_a"
+        )
+        val state1 = state0.copy(layers = listOf(kfAdded))
+        // Updating within snap window (1000ms ± 150ms) must replace in place, not duplicate
+        val kfUpdated = com.videomix.android.domain.upsertLayerKeyframe(
+            kfAdded, timelineMs = 1080L, offsetX = -0.2f, offsetY = 0.1f, scale = 1.8f, rotation = -10f, opacity = 0.7f
+        )
+        assertEquals(1, kfUpdated.keyframes.size)
+        assertEquals("kf_a", kfUpdated.keyframes.first().id)
+        assertEquals(1.8f, kfUpdated.keyframes.first().scale, 0.001f)
+
+        val state2 = state1.copy(layers = listOf(com.videomix.android.domain.removeLayerKeyframeById(kfUpdated, "kf_a")))
+        assertTrue(state2.layers.first().keyframes.isEmpty())
+
+        // Undo stack simulation matching FullEditorScreen
+        val undoStack = mutableListOf(state0, state1)
+        val redoStack = mutableListOf<EditorDraft>()
+        var current = state2
+
+        redoStack.add(current)
+        current = undoStack.removeAt(undoStack.lastIndex)
+        assertEquals(1, current.layers.first().keyframes.size)
+
+        redoStack.add(current)
+        current = undoStack.removeAt(undoStack.lastIndex)
+        assertTrue(current.layers.first().keyframes.isEmpty())
+
+        undoStack.add(current)
+        current = redoStack.removeAt(redoStack.lastIndex)
+        assertEquals(1, current.layers.first().keyframes.size)
+        assertEquals(1.5f, current.layers.first().keyframes.first().scale, 0.001f)
+    }
 }
+
+
