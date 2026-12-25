@@ -17,13 +17,20 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -31,15 +38,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.videomix.android.ui.designsystem.VmIcons
 import com.videomix.android.ui.designsystem.VmRadius
 import com.videomix.android.ui.designsystem.VmSpacing
+import com.videomix.android.ui.l10n.LocalIsArabic
 import com.videomix.android.ui.l10n.tr
 import com.videomix.android.ui.theme.VideoMixTheme
 
@@ -860,3 +871,335 @@ fun VmInspectorToolCard(
         }
     }
 }
+
+/**
+ * KineMaster-style fixed top header bar for the right-side vertical tool inspector:
+ * - Physical LEFT: `<` back button (48.dp touch target)
+ * - Optional concise centered title (shown on subpages or when desired)
+ * - Physical RIGHT: Delete trash button (48.dp touch target) or balanced spacer
+ */
+@Composable
+fun KmInspectorHeader(
+    onBack: () -> Unit,
+    onDelete: (() -> Unit)? = null,
+    title: String? = null,
+    backTag: String = "km_inspector_back",
+    deleteTag: String = "km_inspector_delete",
+    modifier: Modifier = Modifier
+) {
+    val isArabic = LocalIsArabic.current
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(DarkInspectorPalette.Bg)
+    ) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 50.dp)
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onBack)
+                        .testTag(backTag),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronLeft,
+                        contentDescription = tr("رجوع", "Back"),
+                        tint = DarkInspectorPalette.TextPrimary,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+
+                if (!title.isNullOrBlank()) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontSize = 14.sp,
+                            textDirection = if (isArabic) TextDirection.Rtl else TextDirection.Ltr
+                        ),
+                        fontWeight = FontWeight.SemiBold,
+                        color = DarkInspectorPalette.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 6.dp)
+                    )
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+
+                if (onDelete != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onDelete)
+                            .testTag(deleteTag),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = VmIcons.Delete,
+                            contentDescription = tr("حذف", "Delete"),
+                            tint = DarkInspectorPalette.TextPrimary.copy(alpha = 0.92f),
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                } else {
+                    Spacer(modifier = Modifier.size(48.dp))
+                }
+            }
+        }
+        HorizontalDivider(
+            thickness = 0.8.dp,
+            color = DarkInspectorPalette.Divider
+        )
+    }
+}
+
+/**
+ * Specification for an action button inside [KmQuickActionBar].
+ */
+data class KmQuickActionSpec(
+    val id: String,
+    val label: String,
+    val icon: ImageVector,
+    val enabled: Boolean = true,
+    val active: Boolean = false,
+    val badgeDot: Boolean = false,
+    val tag: String = "",
+    val onClick: () -> Unit
+)
+
+/**
+ * Slim horizontal 2–3 action bar directly under [KmInspectorHeader] (e.g. Replace | Trim/Split | Slip),
+ * matching the reference vertical inspector anatomy.
+ */
+@Composable
+fun KmQuickActionBar(
+    actions: List<KmQuickActionSpec>,
+    modifier: Modifier = Modifier
+) {
+    if (actions.isEmpty()) return
+    val vmColors = VideoMixTheme.colors
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(DarkInspectorPalette.Bg)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            actions.forEach { action ->
+                val tint = when {
+                    !action.enabled -> DarkInspectorPalette.TextSecondary.copy(alpha = 0.36f)
+                    action.active -> vmColors.accentPrimary
+                    else -> DarkInspectorPalette.TextPrimary
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 56.dp)
+                        .clip(RoundedCornerShape(VmRadius.sm))
+                        .alpha(if (action.enabled) 1f else 0.5f)
+                        .clickable(enabled = action.enabled, onClick = action.onClick)
+                        .padding(horizontal = 4.dp, vertical = 6.dp)
+                        .then(if (action.tag.isNotBlank()) Modifier.testTag(action.tag) else Modifier),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Box(contentAlignment = Alignment.TopEnd) {
+                        Icon(
+                            imageVector = action.icon,
+                            contentDescription = action.label,
+                            tint = tint,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        if (action.badgeDot && action.enabled) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(DarkInspectorPalette.Danger)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(5.dp))
+                    Text(
+                        text = action.label,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                        fontWeight = if (action.active) FontWeight.Bold else FontWeight.Medium,
+                        color = tint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+        HorizontalDivider(
+            thickness = 0.8.dp,
+            color = DarkInspectorPalette.Divider
+        )
+    }
+}
+
+/**
+ * Single vertical tool list row matching the reference KineMaster anatomy:
+ * - Physical LEFT: optional active vertical indicator bar + uniform 22.dp icon
+ * - Label: single-line tool title right-aligned in Arabic (left-aligned in English)
+ * - Optional concise value text beside the label when relevant (e.g. `1.5×`, `80%`)
+ * - Physical RIGHT: inline Toggle [Switch], OR `>` chevron (for subpages), OR nothing (for direct actions)
+ * - Subtle full-width hairline divider below each row
+ */
+@Composable
+fun KmToolListRow(
+    label: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    active: Boolean = false,
+    danger: Boolean = false,
+    valueText: String? = null,
+    showChevron: Boolean = true,
+    checked: Boolean? = null,
+    onCheckedChange: ((Boolean) -> Unit)? = null,
+    tag: String = "",
+    onClick: () -> Unit
+) {
+    val isArabic = LocalIsArabic.current
+    val vmColors = VideoMixTheme.colors
+    val iconTint = when {
+        !enabled -> DarkInspectorPalette.TextSecondary.copy(alpha = 0.34f)
+        danger -> DarkInspectorPalette.Danger
+        active -> vmColors.accentPrimary
+        else -> DarkInspectorPalette.TextPrimary.copy(alpha = 0.90f)
+    }
+    val labelTint = when {
+        !enabled -> DarkInspectorPalette.TextSecondary.copy(alpha = 0.38f)
+        danger -> DarkInspectorPalette.Danger
+        else -> DarkInspectorPalette.TextPrimary
+    }
+    val barColor = when {
+        !enabled -> Color.Transparent
+        danger -> Color.Transparent
+        active -> vmColors.accentRose
+        else -> Color.Transparent
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(DarkInspectorPalette.Bg)
+    ) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .alpha(if (enabled) 1f else 0.50f)
+                    .clickable(enabled = enabled, onClick = onClick)
+                    .padding(end = 10.dp)
+                    .then(if (tag.isNotBlank()) Modifier.testTag(tag) else Modifier),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(30.dp)
+                        .background(barColor)
+                )
+                Spacer(modifier = Modifier.width(11.dp))
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = iconTint,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = if (isArabic) {
+                        Arrangement.spacedBy(8.dp, Alignment.End)
+                    } else {
+                        Arrangement.spacedBy(8.dp, Alignment.Start)
+                    }
+                ) {
+                    if (isArabic && !valueText.isNullOrBlank()) {
+                        Text(
+                            text = valueText,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            color = if (active) vmColors.accentTeal else DarkInspectorPalette.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 14.sp,
+                            textDirection = if (isArabic) TextDirection.Rtl else TextDirection.Ltr
+                        ),
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                        color = labelTint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = if (isArabic) TextAlign.End else TextAlign.Start
+                    )
+                    if (!isArabic && !valueText.isNullOrBlank()) {
+                        Text(
+                            text = valueText,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            color = if (active) vmColors.accentTeal else DarkInspectorPalette.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                when {
+                    checked != null && onCheckedChange != null -> {
+                        Switch(
+                            checked = checked,
+                            onCheckedChange = onCheckedChange,
+                            enabled = enabled,
+                            colors = SwitchDefaults.colors(
+                                checkedTrackColor = vmColors.accentPrimary.copy(alpha = 0.85f),
+                                checkedThumbColor = Color.White,
+                                uncheckedTrackColor = Color(0xFF2B2E3D),
+                                uncheckedThumbColor = Color(0xFF9EA4B8),
+                                uncheckedBorderColor = Color(0xFF454A60)
+                            )
+                        )
+                    }
+                    showChevron -> {
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = DarkInspectorPalette.TextSecondary.copy(alpha = 0.72f),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
+        HorizontalDivider(
+            thickness = 0.6.dp,
+            color = DarkInspectorPalette.DividerSubtle
+        )
+    }
+}
+
