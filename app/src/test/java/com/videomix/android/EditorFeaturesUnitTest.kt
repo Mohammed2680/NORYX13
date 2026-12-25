@@ -869,6 +869,225 @@ class EditorFeaturesUnitTest {
         assertEquals(1, current.layers.first().keyframes.size)
         assertEquals(1.5f, current.layers.first().keyframes.first().scale, 0.001f)
     }
+
+    @Test
+    fun extractedAudio_remainsAudibleWhenOriginalVideoClipIsMuted() {
+        val baseClip = EditorClip(
+            id = "clip_src",
+            uriString = "file://video.mp4",
+            name = "630010.mp4",
+            durationMs = 12_000L,
+            hasAudio = true,
+            audioSettings = ClipAudioSettings(muted = false, volume = 0.9f)
+        )
+        val initialDraft = EditorDraft(clips = listOf(baseClip))
+
+        // Extract audio with auto-mute on source clip
+        val (draftAfterExtract, extractedTrack) = com.videomix.android.domain.extractClipAudioAsLayer(
+            draft = initialDraft,
+            clipIndex = 0,
+            extractedUri = "file:///data/user/0/com.videomix.android/files/extracted_audio/630010_1.m4a",
+            displayName = "صوت مستخرج · 630010",
+            durationMs = 12_000L,
+            autoMuteSource = true
+        )
+
+        // Original clip IS muted (only original video audio silenced)
+        val mutedClip = draftAfterExtract.clips.first()
+        assertTrue(mutedClip.audioSettings.muted)
+        assertEquals(
+            0f,
+            com.videomix.android.domain.computeVideoClipPlayerVolume(mutedClip, enginePreviewActive = false),
+            0.0001f
+        )
+
+        // Extracted audio track IS NOT muted and plays audibly during preview
+        assertFalse(extractedTrack.muted)
+        assertTrue(com.videomix.android.domain.isExtractedAudioTrack(extractedTrack))
+        val playback = com.videomix.android.domain.computeAudioTrackPlaybackState(
+            track = extractedTrack,
+            timelineMs = 2_500L,
+            hostIsPlaying = true,
+            enginePreviewActive = false
+        )
+        assertTrue(playback.shouldPlay)
+        assertEquals(0.9f, playback.effectiveVolume, 0.001f)
+        assertEquals(2_500L, playback.targetSourceMs)
+    }
+
+    @Test
+    fun extractedAudio_remainsAudibleWhenVideoLayerIsMuted_andSiblingMuteIsIsolated() {
+        val videoLayer = EditorLayer(
+            id = "vid_layer",
+            name = "OverlayClip.mp4",
+            type = LayerType.VIDEO,
+            mediaUri = "file://overlay.mp4",
+            startMs = 1_000L,
+            endMs = 9_000L,
+            muteVideoAudio = false
+        )
+        val baseDraft = EditorDraft(
+            clips = listOf(EditorClip(id = "c1", uriString = "file://bg.mp4", name = "BG", durationMs = 10_000L)),
+            layers = listOf(videoLayer)
+        )
+
+        val pair = com.videomix.android.domain.extractVideoLayerAudioAsLayer(
+            draft = baseDraft,
+            layerId = videoLayer.id,
+            extractedUri = "file:///extracted_audio/overlay.m4a",
+            displayName = "Extracted · Overlay",
+            durationMs = 8_000L,
+            autoMuteSource = true
+        )
+        assertNotNull(pair)
+        val (draftWithLayerAudio, extractedTrack) = pair!!
+        assertTrue(draftWithLayerAudio.layers.first().muteVideoAudio)
+        assertFalse(extractedTrack.muted)
+
+        // Add a second independent track and mute ONLY the second track
+        val mutedSibling = com.videomix.android.domain.AudioTrackItem(
+            id = "music_muted",
+            uriString = "file://music.mp3",
+            name = "Background Music",
+            offsetMs = 0L,
+            durationMs = 10_000L,
+            volume = 0.8f,
+            muted = true
+        )
+
+        val extractedState = com.videomix.android.domain.computeAudioTrackPlaybackState(
+            track = extractedTrack,
+            timelineMs = 3_000L,
+            hostIsPlaying = true,
+            enginePreviewActive = false
+        )
+        val siblingState = com.videomix.android.domain.computeAudioTrackPlaybackState(
+            track = mutedSibling,
+            timelineMs = 3_000L,
+            hostIsPlaying = true,
+            enginePreviewActive = false
+        )
+
+        // Extracted track plays at offset 1000ms -> source 2000ms; muted sibling is silent
+        assertTrue(extractedState.shouldPlay)
+        assertEquals(1.0f, extractedState.effectiveVolume, 0.001f)
+        assertEquals(2_000L, extractedState.targetSourceMs)
+        assertFalse(siblingState.shouldPlay)
+        assertEquals(0f, siblingState.effectiveVolume, 0.001f)
+    }
+
+    @Test
+    fun audioTrackPlaybackState_respectsWindowTrimSpeedFadesAndEnginePreviewBypass() {
+        val track = com.videomix.android.domain.AudioTrackItem(
+            id = "trk_fx",
+            uriString = "file:///extracted_audio/fx.m4a",
+            name = "Extracted · Clip",
+            offsetMs = 2_000L,
+            durationMs = 6_000L,
+            trimStartMs = 1_000L,
+            sourceDurationMs = 12_000L,
+            volume = 1.0f,
+            speed = 1.5f,
+            fadeInSec = 1.0f,
+            fadeOutSec = 2.0f,
+            muted = false
+        )
+
+        // Before track start -> silent
+        val before = com.videomix.android.domain.computeAudioTrackPlaybackState(track, 1_500L, true, false)
+        assertFalse(before.shouldPlay)
+        assertEquals(0f, before.effectiveVolume, 0.001f)
+
+        // Halfway through 1.0s fade-in (localMs = 500ms) -> 0.5 volume & exact speed-scaled source position
+        val fadeIn = com.videomix.android.domain.computeAudioTrackPlaybackState(track, 2_500L, true, false)
+        assertTrue(fadeIn.shouldPlay)
+        assertEquals(0.5f, fadeIn.effectiveVolume, 0.001f)
+        assertEquals(1_750L, fadeIn.targetSourceMs)
+
+        // Halfway through 2.0s fade-out (localMs = 5000ms, remaining = 1000ms) -> 0.5 volume
+        val fadeOut = com.videomix.android.domain.computeAudioTrackPlaybackState(track, 7_000L, true, false)
+        assertTrue(fadeOut.shouldPlay)
+        assertEquals(0.5f, fadeOut.effectiveVolume, 0.001f)
+
+        // After track end -> silent
+        val after = com.videomix.android.domain.computeAudioTrackPlaybackState(track, 8_500L, true, false)
+        assertFalse(after.shouldPlay)
+        assertEquals(0f, after.effectiveVolume, 0.001f)
+
+        // Paused host -> shouldPlay = false while preserving effectiveVolume and exact seek target
+        val paused = com.videomix.android.domain.computeAudioTrackPlaybackState(track, 4_000L, false, false)
+        assertFalse(paused.shouldPlay)
+        assertEquals(1.0f, paused.effectiveVolume, 0.001f)
+        assertEquals(4_000L, paused.targetSourceMs)
+
+        // Pre-rendered Transformer preview active -> track player silenced (no double audio)
+        val bypassed = com.videomix.android.domain.computeAudioTrackPlaybackState(track, 4_000L, true, true)
+        assertFalse(bypassed.shouldPlay)
+        assertEquals(0f, bypassed.effectiveVolume, 0.001f)
+        assertEquals(
+            1f,
+            com.videomix.android.domain.computeVideoClipPlayerVolume(
+                EditorClip(id = "c", uriString = "file://v.mp4", name = "V", durationMs = 5_000L, audioSettings = ClipAudioSettings(muted = true)),
+                enginePreviewActive = true
+            ),
+            0.001f
+        )
+    }
+
+    @Test
+    fun extractedAudio_persistsVolumeMuteTrimAndOffsetAcrossSaveAndReopen() {
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val clip = EditorClip(
+            id = "c_persist",
+            uriString = "file://src.mp4",
+            name = "Src.mp4",
+            durationMs = 15_000L,
+            hasAudio = true,
+            audioSettings = ClipAudioSettings(muted = true, volume = 0.8f)
+        )
+        val extracted = com.videomix.android.domain.AudioTrackItem(
+            id = "a_persist",
+            uriString = "file:///data/user/0/com.videomix.android/files/extracted_audio/src.m4a",
+            name = "صوت مستخرج · Src",
+            volume = 0.72f,
+            speed = 1.25f,
+            offsetMs = 1_200L,
+            durationMs = 9_500L,
+            trimStartMs = 450L,
+            sourceDurationMs = 14_000L,
+            muted = false,
+            fadeInSec = 0.5f,
+            fadeOutSec = 1.0f
+        )
+        val draft = EditorDraft(clips = listOf(clip), audioTracks = listOf(extracted))
+
+        val restored = json.decodeFromString(
+            EditorDraft.serializer(),
+            json.encodeToString(EditorDraft.serializer(), draft)
+        )
+
+        val restoredClip = restored.clips.first()
+        val restoredTrack = restored.effectiveAudioTracks.first()
+        assertTrue(restoredClip.audioSettings.muted)
+        assertFalse(restoredTrack.muted)
+        assertEquals(0.72f, restoredTrack.volume, 0.001f)
+        assertEquals(1.25f, restoredTrack.speed, 0.001f)
+        assertEquals(1_200L, restoredTrack.offsetMs)
+        assertEquals(9_500L, restoredTrack.durationMs)
+        assertEquals(450L, restoredTrack.trimStartMs)
+        assertEquals(0.5f, restoredTrack.fadeInSec, 0.001f)
+        assertEquals(1.0f, restoredTrack.fadeOutSec, 0.001f)
+
+        // Immediately after reopening, extracted track is audible while video clip stays muted
+        val reopenedState = com.videomix.android.domain.computeAudioTrackPlaybackState(
+            track = restoredTrack,
+            timelineMs = 4_000L,
+            hostIsPlaying = true,
+            enginePreviewActive = false
+        )
+        assertTrue(reopenedState.shouldPlay)
+        assertEquals(0.72f, reopenedState.effectiveVolume, 0.001f)
+    }
 }
 
 

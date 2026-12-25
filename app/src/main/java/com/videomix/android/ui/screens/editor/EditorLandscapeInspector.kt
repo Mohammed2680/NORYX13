@@ -4,25 +4,17 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -31,19 +23,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.videomix.android.ui.designsystem.VmIcons
 import com.videomix.android.ui.designsystem.VmRadius
 import com.videomix.android.ui.designsystem.VmSpacing
+import com.videomix.android.ui.l10n.LocalIsArabic
 import com.videomix.android.ui.l10n.tr
+import com.videomix.android.ui.l10n.trSync
 import com.videomix.android.ui.theme.VideoMixTheme
 
 data class LandscapeToolItem(
@@ -58,12 +48,21 @@ data class LandscapeToolItem(
     val onClick: () -> Unit
 )
 
+private enum class ClipInspectorCategory {
+    TIMING,
+    TRANSFORM,
+    COLOR_FX,
+    AUDIO,
+    PROJECT
+}
+
+private val TIMING_TOOL_IDS = setOf("speed", "curve", "reverse", "freeze", "transitions")
+private val TRANSFORM_TOOL_IDS = setOf("pan_zoom", "rotate_mirror", "motion")
+
 /**
- * 100% original VideoMix 4-Tab Clip Inspector matching the unified app Design System.
- * Replaces the legacy single vertical scrolling list with:
- * - Fixed Quick Action Bar (Done, Replace, Trim/Split, Slip/Fine Trim, Delete)
- * - 4 Segmented Tabs (Transform & Motion, Color & FX, Audio & AI, Manage & File)
- * - Crisp 2-column Bento tool cards inside each tab with independent vertical scrolling.
+ * Redesigned single-header studio clip inspector for VideoMix.
+ * Eliminates the old stacked Header + QuickBar + giant TabBox chrome, reclaiming ~95dp
+ * vertically in Landscape so full Bento tool cards remain completely legible and tappable.
  */
 @Composable
 fun EditorLandscapeInspector(
@@ -77,12 +76,132 @@ fun EditorLandscapeInspector(
     modifier: Modifier = Modifier,
     detailContent: @Composable () -> Unit
 ) {
+    val isArabic = LocalIsArabic.current
     val vmColors = VideoMixTheme.colors
-    var activeTab by remember { mutableStateOf(EditorInspectorTab.TRANSFORM_MOTION) }
+    val hasAudioTools = remember(tools) { tools.any { it.tab == EditorInspectorTab.AUDIO_AI } }
+    var activeCategory by remember { mutableStateOf(ClipInspectorCategory.TIMING) }
+    val safeCategory = if (activeCategory == ClipInspectorCategory.AUDIO && !hasAudioTools) {
+        ClipInspectorCategory.TIMING
+    } else {
+        activeCategory
+    }
 
     val replaceAction = quickActions.firstOrNull { it.id == "replace" }
     val splitAction = quickActions.firstOrNull { it.id == "split" }
     val trimAction = quickActions.firstOrNull { it.id == "trim" }
+
+    val headerActions = remember(showToolGrid, replaceAction, splitAction, trimAction, onToggleGrid, onBack, isArabic) {
+        if (showToolGrid) {
+            buildList {
+                replaceAction?.let {
+                    add(
+                        VmHeaderAction(
+                            id = "replace",
+                            icon = VmIcons.Swap,
+                            label = it.label,
+                            enabled = it.enabled,
+                            tag = "inspector_quick_replace",
+                            onClick = it.onClick
+                        )
+                    )
+                }
+                splitAction?.let {
+                    add(
+                        VmHeaderAction(
+                            id = "split",
+                            icon = VmIcons.Cut,
+                            label = it.label,
+                            enabled = it.enabled,
+                            active = it.active,
+                            accent = vmColors.accentTeal,
+                            tag = "inspector_quick_trim",
+                            onClick = it.onClick
+                        )
+                    )
+                }
+                trimAction?.let {
+                    add(
+                        VmHeaderAction(
+                            id = "trim",
+                            icon = VmIcons.Crop,
+                            label = it.label,
+                            enabled = it.enabled,
+                            active = it.active,
+                            accent = vmColors.accentPrimary,
+                            tag = "inspector_quick_slip",
+                            onClick = it.onClick
+                        )
+                    )
+                }
+            }
+        } else if (onToggleGrid != null) {
+            listOf(
+                VmHeaderAction(
+                    id = "done",
+                    icon = VmIcons.Check,
+                    label = trSync(isArabic, "تم", "Done"),
+                    active = true,
+                    accent = vmColors.accentTeal,
+                    tag = "landscape_inspector_done",
+                    onClick = onBack
+                )
+            )
+        } else {
+            emptyList()
+        }
+    }
+
+    val categories = remember(hasAudioTools, isArabic, vmColors) {
+        buildList {
+            add(
+                VmCategoryPillItem(
+                    key = ClipInspectorCategory.TIMING,
+                    label = trSync(isArabic, "قص وتوقيت", "Timing"),
+                    icon = VmIcons.Cut,
+                    accent = vmColors.accentTeal,
+                    tag = "inspector_tab_timing"
+                )
+            )
+            add(
+                VmCategoryPillItem(
+                    key = ClipInspectorCategory.TRANSFORM,
+                    label = trSync(isArabic, "تحويل وحركة", "Motion"),
+                    icon = VmIcons.Crop,
+                    accent = vmColors.accentPrimary,
+                    tag = "inspector_tab_transform_motion"
+                )
+            )
+            add(
+                VmCategoryPillItem(
+                    key = ClipInspectorCategory.COLOR_FX,
+                    label = trSync(isArabic, "لون وتأثيرات", "Color & FX"),
+                    icon = VmIcons.MagicFx,
+                    accent = vmColors.accentAmber,
+                    tag = "inspector_tab_color_fx"
+                )
+            )
+            if (hasAudioTools) {
+                add(
+                    VmCategoryPillItem(
+                        key = ClipInspectorCategory.AUDIO,
+                        label = trSync(isArabic, "الصوت", "Audio"),
+                        icon = VmIcons.AudioWave,
+                        accent = vmColors.accentTeal,
+                        tag = "inspector_tab_audio_ai"
+                    )
+                )
+            }
+            add(
+                VmCategoryPillItem(
+                    key = ClipInspectorCategory.PROJECT,
+                    label = trSync(isArabic, "المقطع", "Clip"),
+                    icon = VmIcons.Folder,
+                    accent = vmColors.accentPrimary,
+                    tag = "inspector_tab_manage_file"
+                )
+            )
+        }
+    }
 
     Surface(
         modifier = modifier
@@ -95,100 +214,51 @@ fun EditorLandscapeInspector(
         tonalElevation = 0.dp
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Clean header: Back arrow at start, clip/detail title, Delete or Done pill at end
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .padding(horizontal = VmSpacing.xxs),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = if (!showToolGrid && onToggleGrid != null) onToggleGrid else onBack,
-                    modifier = Modifier.testTag("landscape_inspector_back")
-                ) {
-                    Icon(
-                        imageVector = VmIcons.Back,
-                        contentDescription = tr("رجوع", "Back"),
-                        tint = DarkInspectorPalette.TextPrimary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = DarkInspectorPalette.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                if (showToolGrid && onDelete != null) {
-                    IconButton(
-                        onClick = onDelete,
-                        modifier = Modifier.testTag("landscape_inspector_delete")
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(DarkInspectorPalette.DangerSoft)
-                                .border(
-                                    width = 1.dp,
-                                    color = DarkInspectorPalette.Danger.copy(alpha = 0.6f),
-                                    shape = RoundedCornerShape(10.dp)
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = VmIcons.Delete,
-                                contentDescription = tr("حذف", "Delete"),
-                                tint = DarkInspectorPalette.Danger,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                } else if (onToggleGrid != null && !showToolGrid) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("landscape_inspector_done")
-                    ) {
-                        Icon(
-                            imageVector = VmIcons.Check,
-                            contentDescription = tr("تم", "Done"),
-                            tint = vmColors.accentTeal,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-            }
-            HorizontalDivider(color = DarkInspectorPalette.Divider)
-
-            // Fixed Quick Action Bar pinned at top of inspector
-            if (showToolGrid && (quickActions.isNotEmpty() || onDelete != null)) {
-                VmInspectorFixedQuickBar(
-                    onDone = onBack,
-                    onReplace = replaceAction?.takeIf { it.enabled }?.onClick,
-                    onTrimSplit = splitAction?.takeIf { it.enabled }?.onClick,
-                    onSlip = trimAction?.takeIf { it.enabled }?.onClick,
-                    onDelete = onDelete,
-                    showStateRow = false
-                )
-            }
+            VmUnifiedPanelHeader(
+                title = title,
+                onBack = if (!showToolGrid && onToggleGrid != null) onToggleGrid else onBack,
+                backTag = "landscape_inspector_back",
+                accentDot = if (showToolGrid) vmColors.accentTeal else vmColors.accentPrimary,
+                actions = headerActions,
+                onDelete = if (showToolGrid) onDelete else null,
+                deleteTag = "landscape_inspector_delete"
+            )
 
             if (showToolGrid) {
-                VmInspectorTabBar(
-                    selectedTab = activeTab,
-                    onSelectTab = { activeTab = it }
+                VmCategoryPillStrip(
+                    items = categories,
+                    selectedKey = safeCategory,
+                    onSelect = { activeCategory = it }
                 )
 
                 AnimatedContent(
-                    targetState = activeTab,
+                    targetState = safeCategory,
                     transitionSpec = { fadeIn() togetherWith fadeOut() },
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    label = "clip_inspector_tab_content"
-                ) { tab ->
-                    val tabTools = remember(tools, tab) { tools.filter { it.tab == tab } }
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    label = "clip_inspector_category_content"
+                ) { cat ->
+                    val catTools = remember(tools, cat) {
+                        when (cat) {
+                            ClipInspectorCategory.TIMING -> tools.filter { it.id in TIMING_TOOL_IDS }
+                            ClipInspectorCategory.TRANSFORM -> tools.filter {
+                                it.id in TRANSFORM_TOOL_IDS ||
+                                    (it.tab == EditorInspectorTab.TRANSFORM_MOTION && it.id !in TIMING_TOOL_IDS)
+                            }
+                            ClipInspectorCategory.COLOR_FX -> tools.filter { it.tab == EditorInspectorTab.COLOR_FX }
+                            ClipInspectorCategory.AUDIO -> tools.filter { it.tab == EditorInspectorTab.AUDIO_AI }
+                            ClipInspectorCategory.PROJECT -> tools.filter { it.tab == EditorInspectorTab.MANAGE_FILE }
+                        }
+                    }
+                    val sectionMeta = when (cat) {
+                        ClipInspectorCategory.TIMING -> Triple(tr("القص والسرعة والتوقيت", "Trim, Speed & Timing"), VmIcons.Speed, vmColors.accentTeal)
+                        ClipInspectorCategory.TRANSFORM -> Triple(tr("الإطار والتحريك", "Framing & Motion"), VmIcons.Crop, vmColors.accentPrimary)
+                        ClipInspectorCategory.COLOR_FX -> Triple(tr("الألوان والتأثيرات البصرية", "Color & Visual FX"), VmIcons.MagicFx, vmColors.accentAmber)
+                        ClipInspectorCategory.AUDIO -> Triple(tr("الصوت الأصلي للمقطع", "Original Clip Audio"), VmIcons.AudioWave, vmColors.accentTeal)
+                        ClipInspectorCategory.PROJECT -> Triple(tr("إدارة المقطع والملف", "Clip & File Actions"), VmIcons.Folder, vmColors.accentPrimary)
+                    }
+
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -196,50 +266,57 @@ fun EditorLandscapeInspector(
                             .padding(vertical = VmSpacing.xs),
                         verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
                     ) {
-                        if (tabTools.isEmpty()) {
+                        if (catTools.isEmpty()) {
                             Text(
-                                text = tr("لا توجد أدوات إضافية في هذا القسم لهذا المقطع.", "No additional tools in this tab for this clip."),
+                                text = tr(
+                                    "لا توجد أدوات إضافية في هذا القسم لهذا المقطع.",
+                                    "No additional tools in this section for this clip."
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = DarkInspectorPalette.TextSecondary,
                                 modifier = Modifier.padding(horizontal = VmSpacing.md, vertical = VmSpacing.sm)
                             )
                         } else {
-                            tabTools.chunked(2).forEach { pair ->
-                                VmInspectorGridRow {
-                                    pair.forEach { tool ->
-                                        VmInspectorToolCard(
-                                            label = tool.label,
-                                            icon = tool.icon,
-                                            active = tool.active || tool.toggleChecked == true,
-                                            enabled = tool.enabled,
-                                            accent = if (tool.tab == EditorInspectorTab.COLOR_FX || tool.tab == EditorInspectorTab.AUDIO_AI) {
-                                                vmColors.accentTeal
-                                            } else {
-                                                MaterialTheme.colorScheme.primary
-                                            },
-                                            tag = "landscape_tool_${tool.id}",
-                                            modifier = Modifier.weight(1f),
-                                            onClick = {
-                                                val toggleFn = tool.onToggleChange
-                                                val curToggle = tool.toggleChecked
-                                                if (toggleFn != null && curToggle != null && !tool.active) {
-                                                    toggleFn(!curToggle)
+                            VmSectionCard(
+                                title = sectionMeta.first,
+                                icon = sectionMeta.second,
+                                accent = sectionMeta.third
+                            ) {
+                                catTools.chunked(2).forEach { pair ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                    ) {
+                                        pair.forEach { tool ->
+                                            VmInspectorToolCard(
+                                                label = tool.label,
+                                                icon = tool.icon,
+                                                active = tool.active || tool.toggleChecked == true,
+                                                enabled = tool.enabled,
+                                                accent = sectionMeta.third,
+                                                tag = "landscape_tool_${tool.id}",
+                                                modifier = Modifier.weight(1f),
+                                                onClick = {
+                                                    val toggleFn = tool.onToggleChange
+                                                    val curToggle = tool.toggleChecked
+                                                    if (toggleFn != null && curToggle != null && !tool.active) {
+                                                        toggleFn(!curToggle)
+                                                    }
+                                                    tool.onClick()
                                                 }
-                                                tool.onClick()
-                                            }
-                                        )
-                                    }
-                                    if (pair.size == 1) {
-                                        Spacer(modifier = Modifier.weight(1f))
+                                            )
+                                        }
+                                        if (pair.size == 1) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
                                     }
                                 }
                             }
                         }
-                        Spacer(modifier = Modifier.height(VmSpacing.sm))
+                        Spacer(modifier = Modifier.height(6.dp))
                     }
                 }
             } else {
-                // Scrollable contextual detail panel
                 Column(
                     modifier = Modifier
                         .weight(1f)

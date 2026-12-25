@@ -79,12 +79,13 @@ fun EditorStudioHubPanel(
         tonalElevation = 0.dp
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Header row: Brand studio title + Project Aspect Ratio pill
+            // Compact studio header row: Brand title + Project Aspect Ratio pill
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
-                    .padding(horizontal = VmSpacing.sm, vertical = 4.dp),
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    .padding(horizontal = VmSpacing.sm, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -94,13 +95,13 @@ fun EditorStudioHubPanel(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(8.dp)
+                            .size(7.dp)
                             .clip(RoundedCornerShape(VmRadius.pill))
                             .background(vmColors.accentTeal)
                     )
                     Text(
                         text = tr("أدوات الاستوديو", "Studio Hub"),
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -108,33 +109,39 @@ fun EditorStudioHubPanel(
                     )
                 }
 
-                Row(
+                Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(VmRadius.pill))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(VmRadius.pill))
+                        .heightIn(min = 48.dp)
                         .clickable(onClick = onOpenProjectSettings)
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
                         .testTag("hub_project_settings_button"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = VmIcons.AspectRatio,
-                        contentDescription = tr("إعدادات المشروع", "Project Settings"),
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = aspectRatioLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(VmRadius.pill))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(VmRadius.pill))
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = VmIcons.AspectRatio,
+                            contentDescription = tr("إعدادات المشروع", "Project Settings"),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = aspectRatioLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f))
 
             // Independently scrollable Bento quick-add grid
             Column(

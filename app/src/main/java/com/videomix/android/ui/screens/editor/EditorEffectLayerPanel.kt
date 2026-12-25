@@ -30,6 +30,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
@@ -40,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -71,6 +73,7 @@ import com.videomix.android.ui.designsystem.VmSpacing
 import com.videomix.android.ui.l10n.LocalIsArabic
 import com.videomix.android.ui.l10n.localizedLabel
 import com.videomix.android.ui.l10n.tr
+import com.videomix.android.ui.l10n.trSync
 import com.videomix.android.ui.screens.trimLayerLeftOfPlayhead
 import com.videomix.android.ui.screens.trimLayerRightOfPlayhead
 import com.videomix.android.ui.theme.VideoMixTheme
@@ -164,201 +167,383 @@ fun EditorEffectLayerPanel(
         FxPanelPage.INFO -> tr("معلومات", "Info")
     }
 
-    DarkInspectorShell(
-        title = title,
-        onBack = { if (page == FxPanelPage.TABS) onDone() else page = FxPanelPage.TABS },
-        onDelete = if (page == FxPanelPage.TABS) ({ onDeleteLayer(layer.id) }) else null,
-        backTag = "fx_panel_back",
-        deleteTag = "fx_panel_delete",
-        modifier = modifier.testTag("fx_layer_context_panel")
-    ) {
-        VmInspectorFixedQuickBar(
-            onDone = onDone,
-            onReplace = { page = FxPanelPage.REPLACE },
-            onTrimSplit = if (!layer.locked) ({ page = FxPanelPage.TRIM_SPLIT }) else null,
-            onSlip = if (!layer.locked) ({ page = FxPanelPage.SLIP }) else null,
-            onDelete = { onDeleteLayer(layer.id) },
-            isMuted = false,
-            onToggleMute = null,
-            isLocked = layer.locked,
-            onToggleLock = { onUpdateLayer(layer.copy(locked = !layer.locked)) },
-            isVisible = layer.visible,
-            onToggleVisible = { onUpdateLayer(layer.copy(visible = !layer.visible)) },
-            onMoveUp = onMoveLayerZOrder?.let { fn -> { fn(layer.id, +1) } },
-            onMoveDown = onMoveLayerZOrder?.let { fn -> { fn(layer.id, -1) } },
-            trimSplitBadge = canSplit
-        )
-
+    val fxHeaderActions = remember(page, layer.locked, layer.visible, canSplit, isArabic, vmColors) {
         if (page == FxPanelPage.TABS) {
-            VmInspectorTabBar(
-                selectedTab = safeActiveTab,
-                onSelectTab = { activeTab = it },
-                visibleTabs = fxVisibleTabs
+            listOf(
+                VmHeaderAction(
+                    id = "replace",
+                    icon = VmIcons.Swap,
+                    label = trSync(isArabic, "استبدال", "Replace"),
+                    tag = "inspector_quick_replace",
+                    onClick = { page = FxPanelPage.REPLACE }
+                ),
+                VmHeaderAction(
+                    id = "trim",
+                    icon = VmIcons.Cut,
+                    label = trSync(isArabic, "قص", "Trim"),
+                    enabled = !layer.locked,
+                    badge = canSplit,
+                    tag = "inspector_quick_trim",
+                    onClick = { page = FxPanelPage.TRIM_SPLIT }
+                ),
+                VmHeaderAction(
+                    id = "lock",
+                    icon = if (layer.locked) VmIcons.Lock else VmIcons.Unlock,
+                    label = if (layer.locked) trSync(isArabic, "مقفل", "Locked") else trSync(isArabic, "قفل", "Lock"),
+                    active = layer.locked,
+                    accent = vmColors.accentAmber,
+                    tag = "inspector_state_lock",
+                    onClick = { onUpdateLayer(layer.copy(locked = !layer.locked)) }
+                ),
+                VmHeaderAction(
+                    id = "visible",
+                    icon = if (layer.visible) VmIcons.Visible else VmIcons.Hidden,
+                    label = if (layer.visible) trSync(isArabic, "إظهار", "Shown") else trSync(isArabic, "مخفي", "Hidden"),
+                    active = !layer.visible,
+                    accent = vmColors.accentPrimary,
+                    tag = "inspector_state_visibility",
+                    onClick = { onUpdateLayer(layer.copy(visible = !layer.visible)) }
+                )
+            )
+        } else {
+            emptyList()
+        }
+    }
+
+    val fxPillItems = remember(isArabic, vmColors) {
+        listOf(
+            VmCategoryPillItem(
+                key = EditorInspectorTab.COLOR_FX,
+                label = trSync(isArabic, "إعدادات FX", "FX Settings"),
+                icon = VmIcons.MagicFx,
+                accent = vmColors.accentTeal,
+                tag = "inspector_tab_color_fx"
+            ),
+            VmCategoryPillItem(
+                key = EditorInspectorTab.TRANSFORM_MOTION,
+                label = trSync(isArabic, "الحركة والتتبع", "Motion"),
+                icon = VmIcons.Crop,
+                accent = vmColors.accentPrimary,
+                tag = "inspector_tab_transform_motion"
+            ),
+            VmCategoryPillItem(
+                key = EditorInspectorTab.MANAGE_FILE,
+                label = trSync(isArabic, "الطبقة", "Layer"),
+                icon = VmIcons.Folder,
+                accent = vmColors.accentAmber,
+                tag = "inspector_tab_manage_file"
+            )
+        )
+    }
+
+    Surface(
+        modifier = modifier
+            .fillMaxSize()
+            .clipToBounds()
+            .testTag("fx_layer_context_panel"),
+        shape = RoundedCornerShape(VmRadius.lg),
+        color = DarkInspectorPalette.Bg,
+        contentColor = DarkInspectorPalette.TextPrimary,
+        tonalElevation = 0.dp
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            VmUnifiedPanelHeader(
+                title = title,
+                subtitle = if (page == FxPanelPage.TABS) {
+                    "${formatDuration(layer.startMs)} → ${formatDuration(layer.endMs)}"
+                } else null,
+                accentDot = vmColors.accentTeal,
+                onBack = { if (page == FxPanelPage.TABS) onDone() else page = FxPanelPage.TABS },
+                backTag = "fx_panel_back",
+                actions = fxHeaderActions,
+                onDelete = if (page == FxPanelPage.TABS) ({ onDeleteLayer(layer.id) }) else null,
+                deleteTag = "fx_panel_delete"
             )
 
-            AnimatedContent(
-                targetState = safeActiveTab,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                label = "fx_inspector_tab_content"
-            ) { tab ->
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(vertical = VmSpacing.xs),
-                    verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
-                ) {
-                    when (tab) {
-                        EditorInspectorTab.COLOR_FX -> {
-                            VmInspectorGridRow {
-                                VmInspectorToolCard(
-                                    label = tr("إعدادات FX", "FX Settings"),
-                                    subtitle = fx.localizedLabel(isArabic),
+            if (page == FxPanelPage.TABS) {
+                VmCategoryPillStrip(
+                    items = fxPillItems,
+                    selectedKey = safeActiveTab,
+                    onSelect = { activeTab = it }
+                )
+
+                AnimatedContent(
+                    targetState = safeActiveTab,
+                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    label = "fx_inspector_tab_content"
+                ) { tab ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(vertical = VmSpacing.xs),
+                        verticalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                    ) {
+                        when (tab) {
+                            EditorInspectorTab.COLOR_FX -> {
+                                val specs = remember(fx) { EffectLayerSpecs.paramSpecsFor(fx) }
+                                VmSectionCard(
+                                    title = fx.localizedLabel(isArabic),
                                     icon = VmIcons.Customize,
-                                    active = true,
-                                    accent = vmColors.accentTeal,
-                                    tag = "fx_card_settings",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = FxPanelPage.SETTINGS }
-                                )
-                                VmInspectorToolCard(
-                                    label = tr("استبدال التأثير", "Replace FX"),
-                                    icon = VmIcons.Swap,
-                                    tag = "fx_card_replace",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = FxPanelPage.REPLACE }
-                                )
-                            }
-                            VmInspectorGridRow {
-                                VmInspectorToolCard(
-                                    label = tr("ألفا (تعتيم)", "Alpha"),
-                                    subtitle = "${(layer.opacity * 100).toInt()}%",
-                                    icon = VmIcons.Blur,
-                                    tag = "fx_card_alpha",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = FxPanelPage.ALPHA }
-                                )
-                                VmInspectorToolCard(
-                                    label = tr("شكل القناع", "Shape"),
-                                    subtitle = shapeLabel(layer.effectShape, isArabic),
-                                    icon = VmIcons.Crop,
-                                    tag = "fx_row_shape",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = FxPanelPage.SHAPE }
-                                )
-                            }
-                        }
-
-                        EditorInspectorTab.TRANSFORM_MOTION -> {
-                            VmInspectorGridRow {
-                                VmInspectorToolCard(
-                                    label = tr("تحول", "Transform"),
-                                    subtitle = "${(layer.scale * 100).toInt()}% • ${layer.rotation.toInt()}°",
-                                    icon = VmIcons.Drag,
-                                    tag = "fx_row_transform",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = FxPanelPage.TRANSFORM }
-                                )
-                                VmInspectorToolCard(
-                                    label = tr("التتبع", "Tracking"),
-                                    subtitle = if (layer.keyframes.isNotEmpty()) "${layer.keyframes.size}" else null,
-                                    icon = VmIcons.FitScreen,
-                                    active = layer.keyframes.isNotEmpty(),
-                                    tag = "fx_row_tracking",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = FxPanelPage.TRACKING }
-                                )
-                            }
-                            VmInspectorGridRow {
-                                VmInspectorToolCard(
-                                    label = tr("حركة داخلية", "In Anim"),
-                                    active = layer.inAnimation != LayerInAnimation.NONE,
-                                    icon = VmIcons.ZoomIn,
-                                    tag = "fx_row_in_anim",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = FxPanelPage.IN_ANIM }
-                                )
-                                VmInspectorToolCard(
-                                    label = tr("حركة خارجية", "Out Anim"),
-                                    active = layer.outAnimation != LayerOutAnimation.NONE,
-                                    icon = VmIcons.ZoomOut,
-                                    tag = "fx_row_out_anim",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = FxPanelPage.OUT_ANIM }
-                                )
-                            }
-                            VmInspectorGridRow {
-                                VmInspectorToolCard(
-                                    label = tr("تعبير", "Expression"),
-                                    active = layer.overallAnimation != LayerOverallAnimation.NONE,
-                                    icon = VmIcons.Sparkle,
-                                    tag = "fx_row_expression",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = FxPanelPage.EXPRESSION }
-                                )
-                                VmInspectorToolCard(
-                                    label = tr("منحنى", "Curve"),
-                                    icon = VmIcons.Curve,
-                                    tag = "fx_row_curve",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = FxPanelPage.CURVE }
-                                )
-                            }
-                        }
-
-                        EditorInspectorTab.AUDIO_AI -> Unit
-
-                        EditorInspectorTab.MANAGE_FILE -> {
-                            VmInspectorGridRow {
-                                VmInspectorToolCard(
-                                    label = tr("تبديل الترميز", "Switch Codec"),
-                                    subtitle = draft.exportCodec.name,
-                                    icon = VmIcons.Settings,
-                                    enabled = onDraftChange != null,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = FxPanelPage.CODEC }
-                                )
-                                VmInspectorToolCard(
-                                    label = tr("حفظ الطبقة", "Save Layer"),
-                                    icon = VmIcons.Save,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = {
-                                        if (onSaveLayerFrame != null) onSaveLayerFrame()
-                                        else onDuplicateLayer(layer)
+                                    accent = vmColors.accentTeal
+                                ) {
+                                    specs.forEach { spec ->
+                                        val cur = EffectLayerSpecs.resolveParam(layer, spec.key, spec.defaultValue)
+                                        val steps = if (spec.step > 0f) {
+                                            (((spec.max - spec.min) / spec.step).toInt() - 1).coerceAtLeast(0)
+                                        } else 0
+                                        DarkSliderRow(
+                                            label = if (isArabic) spec.labelAr else spec.labelEn,
+                                            value = cur.coerceIn(spec.min, spec.max),
+                                            valueRange = spec.min..spec.max,
+                                            steps = steps,
+                                            valueText = EffectLayerSpecs.formatParamValue(spec, cur),
+                                            onValueChange = { nextVal ->
+                                                val cleanVal = if (spec.isInteger) kotlin.math.round(nextVal) else nextVal
+                                                val nextParams = layer.effectParams.toMutableMap().apply {
+                                                    put(spec.key, cleanVal)
+                                                }
+                                                val nextStyle = when (spec.key) {
+                                                    EffectLayerSpecs.PARAM_INTENSITY -> layer.style.copy(effectIntensity = cleanVal)
+                                                    EffectLayerSpecs.PARAM_SCALE -> layer.style.copy(effectScale = cleanVal)
+                                                    EffectLayerSpecs.PARAM_SPEED -> layer.style.copy(effectSpeed = cleanVal)
+                                                    EffectLayerSpecs.PARAM_BLOCK_SIZE -> layer.style.copy(
+                                                        effectScale = ((cleanVal - 5f) / 15f).coerceIn(0f, 1f)
+                                                    )
+                                                    EffectLayerSpecs.PARAM_BLUR_RADIUS -> layer.style.copy(
+                                                        effectIntensity = ((cleanVal - 2f) / 28f).coerceIn(0.05f, 1f)
+                                                    )
+                                                    else -> layer.style
+                                                }
+                                                onUpdateLayer(layer.copy(effectParams = nextParams, style = nextStyle))
+                                            }
+                                        )
                                     }
+                                    DarkSliderRow(
+                                        label = tr("الشفافية (Alpha)", "Opacity"),
+                                        value = layer.opacity.coerceIn(0.05f, 1f),
+                                        valueRange = 0.05f..1f,
+                                        valueText = "${(layer.opacity * 100).toInt()}%",
+                                        onValueChange = { onUpdateLayer(layer.copy(opacity = it)) }
+                                    )
+                                }
+                                VmSectionCard(
+                                    title = tr("القناع والاستبدال", "Mask & Replace"),
+                                    icon = VmIcons.Crop,
+                                    accent = vmColors.accentPrimary
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                    ) {
+                                        VmInspectorToolCard(
+                                            label = tr("استبدال التأثير", "Replace FX"),
+                                            icon = VmIcons.Swap,
+                                            tag = "fx_card_replace",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { page = FxPanelPage.REPLACE }
+                                        )
+                                        VmInspectorToolCard(
+                                            label = tr("شكل القناع", "Shape"),
+                                            subtitle = shapeLabel(layer.effectShape, isArabic),
+                                            icon = VmIcons.Crop,
+                                            tag = "fx_row_shape",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { page = FxPanelPage.SHAPE }
+                                        )
+                                    }
+                                }
+                            }
+
+                            EditorInspectorTab.TRANSFORM_MOTION -> {
+                                VmSectionCard(
+                                    title = tr("الإطار والتتبع", "Framing & Tracking"),
+                                    icon = VmIcons.Drag,
+                                    accent = vmColors.accentPrimary
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                    ) {
+                                        VmInspectorToolCard(
+                                            label = tr("تحول", "Transform"),
+                                            subtitle = "${(layer.scale * 100).toInt()}% • ${layer.rotation.toInt()}°",
+                                            icon = VmIcons.Drag,
+                                            tag = "fx_row_transform",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { page = FxPanelPage.TRANSFORM }
+                                        )
+                                        VmInspectorToolCard(
+                                            label = tr("التتبع", "Tracking"),
+                                            subtitle = if (layer.keyframes.isNotEmpty()) "${layer.keyframes.size}" else null,
+                                            icon = VmIcons.FitScreen,
+                                            active = layer.keyframes.isNotEmpty(),
+                                            accent = vmColors.accentTeal,
+                                            tag = "fx_row_tracking",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { page = FxPanelPage.TRACKING }
+                                        )
+                                    }
+                                }
+                                VmSectionCard(
+                                    title = tr("الحركات والمنحنى", "Animations & Curve"),
+                                    icon = VmIcons.Sparkle,
+                                    accent = vmColors.accentTeal
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                    ) {
+                                        VmInspectorToolCard(
+                                            label = tr("حركة داخلية", "In Anim"),
+                                            active = layer.inAnimation != LayerInAnimation.NONE,
+                                            icon = VmIcons.ZoomIn,
+                                            tag = "fx_row_in_anim",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { page = FxPanelPage.IN_ANIM }
+                                        )
+                                        VmInspectorToolCard(
+                                            label = tr("حركة خارجية", "Out Anim"),
+                                            active = layer.outAnimation != LayerOutAnimation.NONE,
+                                            icon = VmIcons.ZoomOut,
+                                            tag = "fx_row_out_anim",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { page = FxPanelPage.OUT_ANIM }
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                    ) {
+                                        VmInspectorToolCard(
+                                            label = tr("تعبير", "Expression"),
+                                            active = layer.overallAnimation != LayerOverallAnimation.NONE,
+                                            icon = VmIcons.Sparkle,
+                                            tag = "fx_row_expression",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { page = FxPanelPage.EXPRESSION }
+                                        )
+                                        VmInspectorToolCard(
+                                            label = tr("منحنى", "Curve"),
+                                            icon = VmIcons.Curve,
+                                            tag = "fx_row_curve",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { page = FxPanelPage.CURVE }
+                                        )
+                                    }
+                                }
+                            }
+
+                            EditorInspectorTab.AUDIO_AI -> Unit
+
+                            EditorInspectorTab.MANAGE_FILE -> {
+                                VmSectionCard(
+                                    title = tr("التوقيت والترتيب", "Timing & Order"),
+                                    icon = VmIcons.Cut,
+                                    accent = vmColors.accentAmber
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                    ) {
+                                        VmInspectorToolCard(
+                                            label = tr("قص / تقسيم", "Trim / Split"),
+                                            icon = VmIcons.Cut,
+                                            enabled = !layer.locked,
+                                            tag = "fx_card_trim",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { page = FxPanelPage.TRIM_SPLIT }
+                                        )
+                                        VmInspectorToolCard(
+                                            label = tr("انزلاق", "Slip"),
+                                            icon = VmIcons.Drag,
+                                            enabled = !layer.locked,
+                                            tag = "fx_card_slip",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { page = FxPanelPage.SLIP }
+                                        )
+                                    }
+                                    if (onMoveLayerZOrder != null) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                        ) {
+                                            VmInspectorToolCard(
+                                                label = tr("للأمام", "Bring Up"),
+                                                icon = VmIcons.MoveUp,
+                                                modifier = Modifier.weight(1f),
+                                                onClick = { onMoveLayerZOrder(layer.id, +1) }
+                                            )
+                                            VmInspectorToolCard(
+                                                label = tr("للخلف", "Send Down"),
+                                                icon = VmIcons.MoveDown,
+                                                modifier = Modifier.weight(1f),
+                                                onClick = { onMoveLayerZOrder(layer.id, -1) }
+                                            )
+                                        }
+                                    }
+                                }
+                                VmSectionCard(
+                                    title = tr("ملف وإدارة", "File & Info"),
+                                    icon = VmIcons.Folder,
+                                    accent = vmColors.accentPrimary
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                    ) {
+                                        VmInspectorToolCard(
+                                            label = tr("تبديل الترميز", "Switch Codec"),
+                                            subtitle = draft.exportCodec.name,
+                                            icon = VmIcons.Settings,
+                                            enabled = onDraftChange != null,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { page = FxPanelPage.CODEC }
+                                        )
+                                        VmInspectorToolCard(
+                                            label = tr("حفظ الطبقة", "Save Layer"),
+                                            icon = VmIcons.Save,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = {
+                                                if (onSaveLayerFrame != null) onSaveLayerFrame()
+                                                else onDuplicateLayer(layer)
+                                            }
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                    ) {
+                                        VmInspectorToolCard(
+                                            label = if (layer.isPinned) tr("مثبّت ✓", "Pinned ✓") else tr("تثبيت", "Pin"),
+                                            icon = if (layer.isPinned) VmIcons.Lock else VmIcons.Unlock,
+                                            active = layer.isPinned,
+                                            tag = "fx_pin_switch",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { onUpdateLayer(layer.copy(isPinned = !layer.isPinned)) }
+                                        )
+                                        VmInspectorToolCard(
+                                            label = tr("معلومات", "Info"),
+                                            icon = VmIcons.Info,
+                                            tag = "fx_row_info",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { page = FxPanelPage.INFO }
+                                        )
+                                    }
+                                }
+                                DarkInspectorRow(
+                                    label = tr("حذف طبقة التأثير", "Delete FX Layer"),
+                                    icon = VmIcons.Delete,
+                                    danger = true,
+                                    onClick = { onDeleteLayer(layer.id) }
                                 )
                             }
-                            VmInspectorGridRow {
-                                VmInspectorToolCard(
-                                    label = if (layer.isPinned) tr("مثبّت ✓", "Pinned ✓") else tr("تثبيت (Pin)", "Pin"),
-                                    icon = if (layer.isPinned) VmIcons.Lock else VmIcons.Unlock,
-                                    active = layer.isPinned,
-                                    tag = "fx_pin_switch",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { onUpdateLayer(layer.copy(isPinned = !layer.isPinned)) }
-                                )
-                                VmInspectorToolCard(
-                                    label = tr("معلومات", "Info"),
-                                    icon = VmIcons.Info,
-                                    tag = "fx_row_info",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = FxPanelPage.INFO }
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            DarkInspectorRow(
-                                label = tr("حذف طبقة التأثير", "Delete FX Layer"),
-                                icon = VmIcons.Delete,
-                                danger = true,
-                                onClick = { onDeleteLayer(layer.id) }
-                            )
                         }
+                        Spacer(modifier = Modifier.height(6.dp))
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
                 }
-            }
-        } else {
+            } else {
             when (page) {
                 FxPanelPage.TABS -> Unit
                 FxPanelPage.SETTINGS -> {
@@ -770,6 +955,7 @@ fun EditorEffectLayerPanel(
                 }
             }
         }
+    }
     }
 }
 

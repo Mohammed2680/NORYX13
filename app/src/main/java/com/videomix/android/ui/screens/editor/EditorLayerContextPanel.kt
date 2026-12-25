@@ -6,13 +6,17 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -20,6 +24,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -44,10 +49,12 @@ import com.videomix.android.domain.formatDuration
 import com.videomix.android.ui.designsystem.VmButton
 import com.videomix.android.ui.designsystem.VmButtonVariant
 import com.videomix.android.ui.designsystem.VmIcons
+import com.videomix.android.ui.designsystem.VmRadius
 import com.videomix.android.ui.designsystem.VmSpacing
 import com.videomix.android.ui.l10n.LocalIsArabic
 import com.videomix.android.ui.l10n.localizedLabel
 import com.videomix.android.ui.l10n.tr
+import com.videomix.android.ui.l10n.trSync
 import com.videomix.android.ui.screens.trimLayerLeftOfPlayhead
 import com.videomix.android.ui.screens.trimLayerRightOfPlayhead
 import com.videomix.android.ui.theme.VideoMixTheme
@@ -222,45 +229,158 @@ fun EditorLayerContextPanel(
         LayerPanelPage.INFO -> tr("معلومات الطبقة", "Layer Info")
     }
 
-    DarkInspectorShell(
-        title = headerTitle,
-        onBack = { if (page == LayerPanelPage.TABS) onDone() else page = LayerPanelPage.TABS },
-        onDelete = if (page == LayerPanelPage.TABS) ({ onDeleteLayer(layer.id) }) else null,
-        backTag = "layer_context_done_button",
-        deleteTag = "layer_action_delete",
-        modifier = modifier.testTag("layer_context_panel")
-    ) {
-        // Fixed Quick Action Bar + State Strip at top of inspector
-        VmInspectorFixedQuickBar(
-            onDone = onDone,
-            onReplace = if (canReplace && !layer.locked) ({ onReplaceLayer(layer) }) else null,
-            onTrimSplit = if (!layer.locked) ({ page = LayerPanelPage.TRIM_SPLIT }) else null,
-            onSlip = if (!layer.locked) ({ page = LayerPanelPage.SLIP }) else null,
-            onDelete = { onDeleteLayer(layer.id) },
-            isMuted = layer.muteVideoAudio,
-            onToggleMute = if (isVideo) ({ onUpdateLayer(layer.copy(muteVideoAudio = !layer.muteVideoAudio)) }) else null,
-            isLocked = layer.locked,
-            onToggleLock = { onUpdateLayer(layer.copy(locked = !layer.locked)) },
-            isVisible = layer.visible,
-            onToggleVisible = { onUpdateLayer(layer.copy(visible = !layer.visible)) },
-            onMoveUp = { onMoveLayerZOrder(layer.id, +1) },
-            onMoveDown = { onMoveLayerZOrder(layer.id, -1) },
-            trimSplitBadge = canSplit
-        )
-
+    val layerHeaderActions = remember(page, layer.locked, layer.visible, layer.muteVideoAudio, canReplace, isVideo, canSplit, isArabic, vmColors) {
         if (page == LayerPanelPage.TABS) {
-            VmInspectorTabBar(
-                selectedTab = activeTab,
-                onSelectTab = { activeTab = it },
-                visibleTabs = visibleTabs
+            buildList {
+                if (canReplace) {
+                    add(
+                        VmHeaderAction(
+                            id = "replace",
+                            icon = VmIcons.Swap,
+                            label = trSync(isArabic, "استبدال", "Replace"),
+                            enabled = !layer.locked,
+                            tag = "inspector_quick_replace",
+                            onClick = { onReplaceLayer(layer) }
+                        )
+                    )
+                }
+                add(
+                    VmHeaderAction(
+                        id = "trim",
+                        icon = VmIcons.Cut,
+                        label = trSync(isArabic, "قص", "Trim"),
+                        enabled = !layer.locked,
+                        badge = canSplit,
+                        tag = "inspector_quick_trim",
+                        onClick = { page = LayerPanelPage.TRIM_SPLIT }
+                    )
+                )
+                if (isVideo) {
+                    add(
+                        VmHeaderAction(
+                            id = "mute",
+                            icon = if (layer.muteVideoAudio) VmIcons.VolumeOff else VmIcons.VolumeOn,
+                            label = if (layer.muteVideoAudio) trSync(isArabic, "مكتوم", "Muted") else trSync(isArabic, "صوت", "Sound"),
+                            active = layer.muteVideoAudio,
+                            accent = if (layer.muteVideoAudio) DarkInspectorPalette.Danger else vmColors.accentTeal,
+                            tag = "inspector_state_mute",
+                            onClick = { onUpdateLayer(layer.copy(muteVideoAudio = !layer.muteVideoAudio)) }
+                        )
+                    )
+                }
+                add(
+                    VmHeaderAction(
+                        id = "lock",
+                        icon = if (layer.locked) VmIcons.Lock else VmIcons.Unlock,
+                        label = if (layer.locked) trSync(isArabic, "مقفل", "Locked") else trSync(isArabic, "قفل", "Lock"),
+                        active = layer.locked,
+                        accent = vmColors.accentAmber,
+                        tag = "inspector_state_lock",
+                        onClick = { onUpdateLayer(layer.copy(locked = !layer.locked)) }
+                    )
+                )
+                add(
+                    VmHeaderAction(
+                        id = "visible",
+                        icon = if (layer.visible) VmIcons.Visible else VmIcons.Hidden,
+                        label = if (layer.visible) trSync(isArabic, "إظهار", "Shown") else trSync(isArabic, "مخفي", "Hidden"),
+                        active = !layer.visible,
+                        accent = vmColors.accentPrimary,
+                        tag = "inspector_state_visibility",
+                        onClick = { onUpdateLayer(layer.copy(visible = !layer.visible)) }
+                    )
+                )
+            }
+        } else {
+            emptyList()
+        }
+    }
+
+    val layerPillItems = remember(layer.type, isArabic, vmColors) {
+        visibleTabs.map { tab ->
+            when (tab) {
+                EditorInspectorTab.TRANSFORM_MOTION -> VmCategoryPillItem(
+                    key = tab,
+                    label = when (layer.type) {
+                        LayerType.TEXT -> trSync(isArabic, "النص والحركة", "Text & Motion")
+                        LayerType.DRAWING -> trSync(isArabic, "الرسم والحركة", "Draw & Motion")
+                        else -> trSync(isArabic, "تحويل وحركة", "Motion")
+                    },
+                    icon = when (layer.type) {
+                        LayerType.TEXT -> VmIcons.Text
+                        LayerType.DRAWING -> VmIcons.Brush
+                        else -> VmIcons.Crop
+                    },
+                    accent = vmColors.accentPrimary,
+                    tag = "inspector_tab_transform_motion"
+                )
+                EditorInspectorTab.COLOR_FX -> VmCategoryPillItem(
+                    key = tab,
+                    label = trSync(isArabic, "المظهر والتأثيرات", "Look & FX"),
+                    icon = VmIcons.MagicFx,
+                    accent = vmColors.accentAmber,
+                    tag = "inspector_tab_color_fx"
+                )
+                EditorInspectorTab.AUDIO_AI -> VmCategoryPillItem(
+                    key = tab,
+                    label = trSync(isArabic, "الصوت", "Audio"),
+                    icon = VmIcons.AudioWave,
+                    accent = vmColors.accentTeal,
+                    tag = "inspector_tab_audio_ai"
+                )
+                EditorInspectorTab.MANAGE_FILE -> VmCategoryPillItem(
+                    key = tab,
+                    label = trSync(isArabic, "الطبقة", "Layer"),
+                    icon = VmIcons.Folder,
+                    accent = vmColors.accentTeal,
+                    tag = "inspector_tab_manage_file"
+                )
+            }
+        }
+    }
+
+    Surface(
+        modifier = modifier
+            .fillMaxSize()
+            .clipToBounds()
+            .testTag("layer_context_panel"),
+        shape = RoundedCornerShape(VmRadius.lg),
+        color = DarkInspectorPalette.Bg,
+        contentColor = DarkInspectorPalette.TextPrimary,
+        tonalElevation = 0.dp
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            VmUnifiedPanelHeader(
+                title = headerTitle,
+                subtitle = if (page == LayerPanelPage.TABS) {
+                    "${layer.type.localizedLabel(isArabic)} • ${formatDuration(layer.startMs)} → ${formatDuration(layer.endMs)}"
+                } else null,
+                accentDot = when (layer.type) {
+                    LayerType.TEXT -> vmColors.accentAmber
+                    LayerType.VIDEO -> vmColors.accentTeal
+                    LayerType.DRAWING -> vmColors.accentRose
+                    else -> vmColors.accentPrimary
+                },
+                onBack = { if (page == LayerPanelPage.TABS) onDone() else page = LayerPanelPage.TABS },
+                backTag = "layer_context_done_button",
+                actions = layerHeaderActions,
+                onDelete = if (page == LayerPanelPage.TABS) ({ onDeleteLayer(layer.id) }) else null,
+                deleteTag = "layer_action_delete"
             )
 
-            AnimatedContent(
-                targetState = activeTab,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                label = "layer_inspector_tab_content"
-            ) { tab ->
+            if (page == LayerPanelPage.TABS) {
+                VmCategoryPillStrip(
+                    items = layerPillItems,
+                    selectedKey = activeTab,
+                    onSelect = { activeTab = it }
+                )
+
+                AnimatedContent(
+                    targetState = activeTab,
+                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    label = "layer_inspector_tab_content"
+                ) { tab ->
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -271,467 +391,623 @@ fun EditorLayerContextPanel(
                     when (tab) {
                         EditorInspectorTab.TRANSFORM_MOTION -> {
                             if (isText) {
-                                DarkSectionHeader(tr("النص والخطوط", "Text & Fonts"))
-                                VmInspectorGridRow {
-                                    VmInspectorToolCard(
-                                        label = tr("تعديل النص", "Edit Text"),
-                                        subtitle = layer.name.take(18),
-                                        icon = VmIcons.Text,
-                                        accent = vmColors.accentAmber,
-                                        tag = "layer_row_properties",
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { page = LayerPanelPage.PROPERTIES }
-                                    )
-                                    VmInspectorToolCard(
-                                        label = tr("مكتبة الخطوط", "Font Library"),
-                                        icon = VmIcons.Font,
-                                        accent = vmColors.accentPrimary,
-                                        tag = "layer_row_fonts",
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { onOpenFontLibraryForLayer(layer) }
-                                    )
-                                }
-                                if (onOpenCaptions != null) {
-                                    VmInspectorGridRow {
+                                VmSectionCard(
+                                    title = tr("النص والخطوط", "Text & Fonts"),
+                                    icon = VmIcons.Text,
+                                    accent = vmColors.accentAmber
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                    ) {
+                                        VmInspectorToolCard(
+                                            label = tr("تعديل النص", "Edit Text"),
+                                            subtitle = layer.name.take(18),
+                                            icon = VmIcons.Text,
+                                            accent = vmColors.accentAmber,
+                                            tag = "layer_row_properties",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { page = LayerPanelPage.PROPERTIES }
+                                        )
+                                        VmInspectorToolCard(
+                                            label = tr("مكتبة الخطوط", "Font Library"),
+                                            icon = VmIcons.Font,
+                                            accent = vmColors.accentPrimary,
+                                            tag = "layer_row_fonts",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { onOpenFontLibraryForLayer(layer) }
+                                        )
+                                    }
+                                    if (onOpenCaptions != null) {
                                         VmInspectorToolCard(
                                             label = tr("الترجمة النصية (CC)", "Captions (CC)"),
                                             icon = VmIcons.Subtitles,
                                             accent = vmColors.accentTeal,
                                             tag = "layer_card_cc",
-                                            modifier = Modifier.weight(1f),
+                                            modifier = Modifier.fillMaxWidth(),
                                             onClick = { onOpenCaptions() }
                                         )
                                     }
                                 }
                             } else if (layer.type == LayerType.DRAWING) {
-                                DarkSectionHeader(tr("أدوات الرسم", "Drawing Tools"))
-                                VmInspectorGridRow {
-                                    VmInspectorToolCard(
-                                        label = tr("إعدادات الفرشاة", "Brush Settings"),
-                                        icon = VmIcons.Brush,
-                                        accent = vmColors.accentRose,
-                                        tag = "layer_row_properties",
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { page = LayerPanelPage.PROPERTIES }
-                                    )
-                                    VmInspectorToolCard(
-                                        label = if (drawingModeActive) tr("إيقاف الرسم", "Exit Draw") else tr("رسم مباشر", "Draw Mode"),
-                                        icon = VmIcons.Edit,
-                                        active = drawingModeActive,
-                                        accent = vmColors.accentTeal,
-                                        tag = "layer_toggle_draw",
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { onToggleDrawingMode(!drawingModeActive) }
-                                    )
+                                VmSectionCard(
+                                    title = tr("أدوات الرسم", "Drawing Tools"),
+                                    icon = VmIcons.Brush,
+                                    accent = vmColors.accentRose
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                    ) {
+                                        VmInspectorToolCard(
+                                            label = tr("إعدادات الفرشاة", "Brush Settings"),
+                                            icon = VmIcons.Brush,
+                                            accent = vmColors.accentRose,
+                                            tag = "layer_row_properties",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { page = LayerPanelPage.PROPERTIES }
+                                        )
+                                        VmInspectorToolCard(
+                                            label = if (drawingModeActive) tr("إيقاف الرسم", "Exit Draw") else tr("رسم مباشر", "Draw Mode"),
+                                            icon = VmIcons.Edit,
+                                            active = drawingModeActive,
+                                            accent = vmColors.accentTeal,
+                                            tag = "layer_toggle_draw",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { onToggleDrawingMode(!drawingModeActive) }
+                                        )
+                                    }
                                 }
                             }
 
-                            DarkSectionHeader(tr("الموضع والأبعاد", "Position & Transform"))
-                            VmInspectorGridRow {
-                                VmInspectorToolCard(
-                                    label = tr("تحول", "Transform"),
-                                    subtitle = "${(layer.scale * 100).toInt()}% • ${layer.rotation.toInt()}°",
-                                    icon = VmIcons.Drag,
-                                    tag = "layer_row_transform",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = LayerPanelPage.TRANSFORM }
-                                )
-                                VmInspectorToolCard(
-                                    label = tr("التوقيت والمدة", "Timing"),
-                                    subtitle = formatDuration((layer.endMs - layer.startMs).coerceAtLeast(0L)),
-                                    icon = VmIcons.History,
-                                    tag = "layer_row_properties_timing",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = LayerPanelPage.PROPERTIES }
-                                )
-                            }
-                            if (hasCrop) {
-                                VmInspectorGridRow {
+                            VmSectionCard(
+                                title = tr("الموضع والأبعاد", "Position & Transform"),
+                                icon = VmIcons.Drag,
+                                accent = vmColors.accentPrimary
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                ) {
                                     VmInspectorToolCard(
-                                        label = tr("اقتصاص وقناع", "Crop & Mask"),
-                                        icon = VmIcons.Crop,
-                                        active = layer.crop.isActive,
-                                        tag = "layer_tab_crop",
+                                        label = tr("تحول", "Transform"),
+                                        subtitle = "${(layer.scale * 100).toInt()}% • ${layer.rotation.toInt()}°",
+                                        icon = VmIcons.Drag,
+                                        tag = "layer_row_transform",
                                         modifier = Modifier.weight(1f),
-                                        onClick = { page = LayerPanelPage.CROP_MASK }
+                                        onClick = { page = LayerPanelPage.TRANSFORM }
                                     )
                                     VmInspectorToolCard(
-                                        label = tr("تقسيم الشاشة", "Split Screen"),
-                                        icon = VmIcons.AspectRatio,
-                                        tag = "layer_row_split_screen",
+                                        label = tr("التوقيت والمدة", "Timing"),
+                                        subtitle = formatDuration((layer.endMs - layer.startMs).coerceAtLeast(0L)),
+                                        icon = VmIcons.History,
+                                        tag = "layer_row_properties_timing",
                                         modifier = Modifier.weight(1f),
-                                        onClick = { page = LayerPanelPage.SPLIT_SCREEN }
+                                        onClick = { page = LayerPanelPage.PROPERTIES }
                                     )
                                 }
-                                VmInspectorGridRow {
-                                    VmInspectorToolCard(
-                                        label = tr("دبوس الزاوية", "Corner Pin"),
-                                        icon = VmIcons.FitScreen,
-                                        tag = "layer_row_corner_pin",
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { page = LayerPanelPage.CORNER_PIN }
-                                    )
-                                    VmInspectorToolCard(
-                                        label = tr("عكس (قلب)", "Flip / Mirror"),
-                                        icon = VmIcons.Flip,
-                                        active = layer.flipHorizontal,
-                                        tag = "layer_action_flip_h",
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { onUpdateLayer(layer.copy(flipHorizontal = !layer.flipHorizontal)) }
-                                    )
+                                if (hasCrop) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                    ) {
+                                        VmInspectorToolCard(
+                                            label = tr("اقتصاص وقناع", "Crop & Mask"),
+                                            icon = VmIcons.Crop,
+                                            active = layer.crop.isActive,
+                                            tag = "layer_tab_crop",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { page = LayerPanelPage.CROP_MASK }
+                                        )
+                                        VmInspectorToolCard(
+                                            label = tr("تقسيم الشاشة", "Split Screen"),
+                                            icon = VmIcons.AspectRatio,
+                                            tag = "layer_row_split_screen",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { page = LayerPanelPage.SPLIT_SCREEN }
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                    ) {
+                                        VmInspectorToolCard(
+                                            label = tr("دبوس الزاوية", "Corner Pin"),
+                                            icon = VmIcons.FitScreen,
+                                            tag = "layer_row_corner_pin",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { page = LayerPanelPage.CORNER_PIN }
+                                        )
+                                        VmInspectorToolCard(
+                                            label = tr("عكس (قلب)", "Flip / Mirror"),
+                                            icon = VmIcons.Flip,
+                                            active = layer.flipHorizontal,
+                                            tag = "layer_action_flip_h",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { onUpdateLayer(layer.copy(flipHorizontal = !layer.flipHorizontal)) }
+                                        )
+                                    }
+                                } else {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                    ) {
+                                        VmInspectorToolCard(
+                                            label = tr("عكس (قلب)", "Flip / Mirror"),
+                                            icon = VmIcons.Flip,
+                                            active = layer.flipHorizontal,
+                                            tag = "layer_action_flip_h",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { onUpdateLayer(layer.copy(flipHorizontal = !layer.flipHorizontal)) }
+                                        )
+                                        VmInspectorToolCard(
+                                            label = tr("تقسيم الشاشة", "Split Screen"),
+                                            icon = VmIcons.AspectRatio,
+                                            tag = "layer_row_split_screen",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { page = LayerPanelPage.SPLIT_SCREEN }
+                                        )
+                                    }
                                 }
-                            } else {
-                                VmInspectorGridRow {
-                                    VmInspectorToolCard(
-                                        label = tr("عكس (قلب)", "Flip / Mirror"),
-                                        icon = VmIcons.Flip,
-                                        active = layer.flipHorizontal,
-                                        tag = "layer_action_flip_h",
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { onUpdateLayer(layer.copy(flipHorizontal = !layer.flipHorizontal)) }
-                                    )
-                                    VmInspectorToolCard(
-                                        label = tr("تقسيم الشاشة", "Split Screen"),
-                                        icon = VmIcons.AspectRatio,
-                                        tag = "layer_row_split_screen",
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { page = LayerPanelPage.SPLIT_SCREEN }
-                                    )
-                                }
-                            }
-                            if (isVideo) {
-                                VmInspectorGridRow {
+                                if (isVideo) {
                                     VmInspectorToolCard(
                                         label = tr("سرعة التشغيل", "Speed"),
                                         subtitle = String.format(Locale.US, "%.2f×", layer.clipSpeed),
                                         icon = VmIcons.Speed,
                                         tag = "layer_row_speed",
-                                        modifier = Modifier.weight(1f),
+                                        modifier = Modifier.fillMaxWidth(),
                                         onClick = { page = LayerPanelPage.SPEED }
                                     )
                                 }
                             }
 
-                            DarkSectionHeader(tr("الحركة والإطارات المفتاحية", "Motion & Keyframes"))
-                            VmInspectorGridRow {
-                                VmInspectorToolCard(
-                                    label = tr("إطارات مفتاحية", "Keyframes"),
-                                    subtitle = if (layer.keyframes.isNotEmpty()) "${layer.keyframes.size}" else null,
-                                    icon = VmIcons.Sparkle,
-                                    active = layer.keyframes.isNotEmpty(),
-                                    accent = vmColors.accentTeal,
-                                    tag = "layer_tab_keyframes",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = LayerPanelPage.TRACKING }
-                                )
-                                VmInspectorToolCard(
-                                    label = tr("منحنى التنعيم", "Easing Curve"),
-                                    subtitle = layer.easing.name.replace('_', ' '),
-                                    icon = VmIcons.Curve,
-                                    active = layer.easing != AnimationEasing.LINEAR,
-                                    tag = "layer_row_curve",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = LayerPanelPage.CURVE }
-                                )
-                            }
-                            VmInspectorGridRow {
-                                VmInspectorToolCard(
-                                    label = tr("حركة داخلية", "In Anim"),
-                                    subtitle = if (layer.inAnimation != LayerInAnimation.NONE) layer.inAnimation.localizedLabel(isArabic) else null,
-                                    icon = VmIcons.ZoomIn,
-                                    active = layer.inAnimation != LayerInAnimation.NONE,
-                                    tag = "layer_row_in_anim",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = LayerPanelPage.IN_ANIM }
-                                )
-                                VmInspectorToolCard(
-                                    label = tr("حركة خارجية", "Out Anim"),
-                                    subtitle = if (layer.outAnimation != LayerOutAnimation.NONE) layer.outAnimation.localizedLabel(isArabic) else null,
-                                    icon = VmIcons.ZoomOut,
-                                    active = layer.outAnimation != LayerOutAnimation.NONE,
-                                    tag = "layer_row_out_anim",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = LayerPanelPage.OUT_ANIM }
-                                )
-                            }
-                            VmInspectorGridRow {
+                            VmSectionCard(
+                                title = tr("الحركة والإطارات المفتاحية", "Motion & Keyframes"),
+                                icon = VmIcons.Sparkle,
+                                accent = vmColors.accentTeal
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                ) {
+                                    VmInspectorToolCard(
+                                        label = tr("إطارات مفتاحية", "Keyframes"),
+                                        subtitle = if (layer.keyframes.isNotEmpty()) "${layer.keyframes.size}" else null,
+                                        icon = VmIcons.Sparkle,
+                                        active = layer.keyframes.isNotEmpty(),
+                                        accent = vmColors.accentTeal,
+                                        tag = "layer_tab_keyframes",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { page = LayerPanelPage.TRACKING }
+                                    )
+                                    VmInspectorToolCard(
+                                        label = tr("منحنى التنعيم", "Easing Curve"),
+                                        subtitle = layer.easing.name.replace('_', ' '),
+                                        icon = VmIcons.Curve,
+                                        active = layer.easing != AnimationEasing.LINEAR,
+                                        tag = "layer_row_curve",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { page = LayerPanelPage.CURVE }
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                ) {
+                                    VmInspectorToolCard(
+                                        label = tr("حركة داخلية", "In Anim"),
+                                        subtitle = if (layer.inAnimation != LayerInAnimation.NONE) layer.inAnimation.localizedLabel(isArabic) else null,
+                                        icon = VmIcons.ZoomIn,
+                                        active = layer.inAnimation != LayerInAnimation.NONE,
+                                        tag = "layer_row_in_anim",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { page = LayerPanelPage.IN_ANIM }
+                                    )
+                                    VmInspectorToolCard(
+                                        label = tr("حركة خارجية", "Out Anim"),
+                                        subtitle = if (layer.outAnimation != LayerOutAnimation.NONE) layer.outAnimation.localizedLabel(isArabic) else null,
+                                        icon = VmIcons.ZoomOut,
+                                        active = layer.outAnimation != LayerOutAnimation.NONE,
+                                        tag = "layer_row_out_anim",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { page = LayerPanelPage.OUT_ANIM }
+                                    )
+                                }
                                 VmInspectorToolCard(
                                     label = tr("تعبير مستمر", "Expression"),
                                     subtitle = if (layer.overallAnimation != LayerOverallAnimation.NONE) layer.overallAnimation.localizedLabel(isArabic) else null,
                                     icon = VmIcons.Bolt,
                                     active = layer.overallAnimation != LayerOverallAnimation.NONE,
                                     tag = "layer_row_expression",
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.fillMaxWidth(),
                                     onClick = { page = LayerPanelPage.EXPRESSION }
                                 )
                             }
                         }
 
                         EditorInspectorTab.COLOR_FX -> {
-                            VmInspectorGridRow {
-                                VmInspectorToolCard(
-                                    label = tr("تأثير (FX)", "FX Effect"),
-                                    subtitle = layer.style.visualEffect?.localizedLabel(isArabic),
-                                    icon = VmIcons.MagicFx,
-                                    active = layer.style.visualEffect != null,
-                                    tag = "layer_row_effects",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = LayerPanelPage.EFFECTS }
-                                )
-                                VmInspectorToolCard(
-                                    label = tr("فلتر", "Filter"),
-                                    icon = VmIcons.Palette,
-                                    tag = "layer_row_ai_style",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = LayerPanelPage.FILTER_STYLE }
-                                )
-                            }
-                            VmInspectorGridRow {
-                                VmInspectorToolCard(
-                                    label = tr("ضبط", "Adjust"),
-                                    icon = VmIcons.Sun,
-                                    tag = "layer_row_adjust",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = LayerPanelPage.ADJUST }
-                                )
-                                VmInspectorToolCard(
-                                    label = tr("ألفا (تعتيم)", "Alpha"),
-                                    subtitle = "${(layer.opacity * 100).toInt()}%",
-                                    icon = VmIcons.Blur,
-                                    tag = "layer_row_alpha",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = LayerPanelPage.ALPHA }
-                                )
-                            }
-                            VmInspectorGridRow {
+                            VmSectionCard(
+                                title = tr("المظهر والشفافية", "Appearance & Opacity"),
+                                icon = VmIcons.Palette,
+                                accent = vmColors.accentAmber
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                ) {
+                                    VmInspectorToolCard(
+                                        label = tr("تأثير (FX)", "FX Effect"),
+                                        subtitle = layer.style.visualEffect?.localizedLabel(isArabic),
+                                        icon = VmIcons.MagicFx,
+                                        active = layer.style.visualEffect != null,
+                                        tag = "layer_row_effects",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { page = LayerPanelPage.EFFECTS }
+                                    )
+                                    VmInspectorToolCard(
+                                        label = tr("فلتر", "Filter"),
+                                        icon = VmIcons.Palette,
+                                        tag = "layer_row_ai_style",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { page = LayerPanelPage.FILTER_STYLE }
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                ) {
+                                    VmInspectorToolCard(
+                                        label = tr("ضبط الألوان", "Adjust"),
+                                        icon = VmIcons.Sun,
+                                        tag = "layer_row_adjust",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { page = LayerPanelPage.ADJUST }
+                                    )
+                                    VmInspectorToolCard(
+                                        label = tr("ألفا (تعتيم)", "Alpha"),
+                                        subtitle = "${(layer.opacity * 100).toInt()}%",
+                                        icon = VmIcons.Blur,
+                                        tag = "layer_row_alpha",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { page = LayerPanelPage.ALPHA }
+                                    )
+                                }
                                 VmInspectorToolCard(
                                     label = tr("دمج / مازج", "Blend Mode"),
                                     subtitle = if (layer.blendMode != LayerBlendMode.NORMAL) layer.blendMode.localizedLabel(isArabic) else null,
                                     icon = VmIcons.Layers,
                                     active = layer.blendMode != LayerBlendMode.NORMAL,
                                     tag = "layer_row_blend",
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.fillMaxWidth(),
                                     onClick = { page = LayerPanelPage.BLEND }
                                 )
-                                VmInspectorToolCard(
-                                    label = tr("خط عريض", "Outline"),
-                                    icon = VmIcons.Line,
-                                    active = layer.style.borderEnabled,
-                                    tag = "layer_row_outline",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = LayerPanelPage.OUTLINE_SHADOW_GLOW }
-                                )
                             }
-                            VmInspectorGridRow {
-                                VmInspectorToolCard(
-                                    label = tr("ظل", "Shadow"),
-                                    icon = VmIcons.ThemeDark,
-                                    active = layer.style.shadowEnabled,
-                                    tag = "layer_row_shadow",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = LayerPanelPage.OUTLINE_SHADOW_GLOW }
-                                )
+
+                            VmSectionCard(
+                                title = tr("الحدود والظل والتوهج", "Outline, Shadow & Glow"),
+                                icon = VmIcons.Sparkle,
+                                accent = vmColors.accentPrimary
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                ) {
+                                    VmInspectorToolCard(
+                                        label = tr("خط عريض", "Outline"),
+                                        icon = VmIcons.Line,
+                                        active = layer.style.borderEnabled,
+                                        tag = "layer_row_outline",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { page = LayerPanelPage.OUTLINE_SHADOW_GLOW }
+                                    )
+                                    VmInspectorToolCard(
+                                        label = tr("ظل", "Shadow"),
+                                        icon = VmIcons.ThemeDark,
+                                        active = layer.style.shadowEnabled,
+                                        tag = "layer_row_shadow",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { page = LayerPanelPage.OUTLINE_SHADOW_GLOW }
+                                    )
+                                }
                                 VmInspectorToolCard(
                                     label = tr("توهج", "Glow"),
                                     icon = VmIcons.Sparkle,
                                     active = layer.style.glowEnabled,
                                     accent = vmColors.accentTeal,
                                     tag = "layer_row_glow",
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.fillMaxWidth(),
                                     onClick = { page = LayerPanelPage.OUTLINE_SHADOW_GLOW }
                                 )
                             }
+
                             if (isVideo) {
-                                DarkSectionHeader(tr("أدوات التحسين والصفاء", "Smart Visual Tools"))
-                                VmInspectorGridRow {
-                                    VmInspectorToolCard(
-                                        label = tr("مفتاح الصفاء", "Chroma Key"),
-                                        icon = VmIcons.Eyedropper,
-                                        active = layer.chromaKey.enabled,
-                                        accent = vmColors.accentTeal,
-                                        tag = "layer_row_chroma",
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { page = LayerPanelPage.CHROMA }
-                                    )
-                                    VmInspectorToolCard(
-                                        label = tr("المزيل السحري", "Magic Remover"),
-                                        icon = VmIcons.Sparkle,
-                                        active = layer.chromaKey.enabled,
-                                        accent = vmColors.accentTeal,
-                                        tag = "layer_switch_magic_remover",
-                                        modifier = Modifier.weight(1f),
-                                        onClick = {
-                                            onUpdateLayer(layer.copy(chromaKey = layer.chromaKey.copy(enabled = !layer.chromaKey.enabled)))
-                                        }
-                                    )
-                                }
-                                VmInspectorGridRow {
-                                    VmInspectorToolCard(
-                                        label = tr("نمط AI", "AI Style"),
-                                        icon = VmIcons.MagicFx,
-                                        accent = vmColors.accentTeal,
-                                        tag = "layer_card_ai_style",
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { page = LayerPanelPage.FILTER_STYLE }
-                                    )
-                                    VmInspectorToolCard(
-                                        label = tr("قرار سوبر", "Super Crisp"),
-                                        icon = VmIcons.Bolt,
-                                        active = layer.style.visualEffect == EditorEffect.OUTLINE,
-                                        accent = vmColors.accentAmber,
-                                        tag = "layer_card_super_crisp",
-                                        modifier = Modifier.weight(1f),
-                                        onClick = {
-                                            val next = layer.style.visualEffect != EditorEffect.OUTLINE
-                                            onUpdateLayer(
-                                                layer.copy(
-                                                    style = layer.style.copy(
-                                                        visualEffect = if (next) EditorEffect.OUTLINE else null,
-                                                        effectIntensity = if (next) 0.55f else layer.style.effectIntensity
+                                VmSectionCard(
+                                    title = tr("العزل والتحسين الذكي", "Keying & Crisp Tools"),
+                                    icon = VmIcons.Eyedropper,
+                                    accent = vmColors.accentTeal
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                    ) {
+                                        VmInspectorToolCard(
+                                            label = tr("مفتاح الصفاء", "Chroma Key"),
+                                            icon = VmIcons.Eyedropper,
+                                            active = layer.chromaKey.enabled,
+                                            accent = vmColors.accentTeal,
+                                            tag = "layer_row_chroma",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { page = LayerPanelPage.CHROMA }
+                                        )
+                                        VmInspectorToolCard(
+                                            label = tr("المزيل السحري", "Magic Remover"),
+                                            icon = VmIcons.Sparkle,
+                                            active = layer.chromaKey.enabled,
+                                            accent = vmColors.accentTeal,
+                                            tag = "layer_switch_magic_remover",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = {
+                                                onUpdateLayer(layer.copy(chromaKey = layer.chromaKey.copy(enabled = !layer.chromaKey.enabled)))
+                                            }
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                    ) {
+                                        VmInspectorToolCard(
+                                            label = tr("نمط فني", "Style Preset"),
+                                            icon = VmIcons.MagicFx,
+                                            accent = vmColors.accentTeal,
+                                            tag = "layer_card_ai_style",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { page = LayerPanelPage.FILTER_STYLE }
+                                        )
+                                        VmInspectorToolCard(
+                                            label = tr("توضيح الحواف", "Super Crisp"),
+                                            icon = VmIcons.Bolt,
+                                            active = layer.style.visualEffect == EditorEffect.OUTLINE,
+                                            accent = vmColors.accentAmber,
+                                            tag = "layer_card_super_crisp",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = {
+                                                val next = layer.style.visualEffect != EditorEffect.OUTLINE
+                                                onUpdateLayer(
+                                                    layer.copy(
+                                                        style = layer.style.copy(
+                                                            visualEffect = if (next) EditorEffect.OUTLINE else null,
+                                                            effectIntensity = if (next) 0.55f else layer.style.effectIntensity
+                                                        )
                                                     )
                                                 )
-                                            )
-                                        }
-                                    )
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
 
                         EditorInspectorTab.AUDIO_AI -> {
-                            VmInspectorGridRow {
-                                VmInspectorToolCard(
-                                    label = tr("الحجم", "Volume"),
-                                    icon = VmIcons.VolumeOn,
-                                    tag = "layer_card_volume",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = LayerPanelPage.MIXER }
-                                )
-                                VmInspectorToolCard(
-                                    label = "EQ",
-                                    icon = VmIcons.AudioWave,
-                                    tag = "layer_card_eq",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = LayerPanelPage.EQ }
-                                )
-                            }
-                            VmInspectorGridRow {
-                                VmInspectorToolCard(
-                                    label = tr("تردد", "Reverb"),
-                                    icon = VmIcons.Sparkle,
-                                    tag = "layer_card_reverb",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = LayerPanelPage.REVERB }
-                                )
-                                VmInspectorToolCard(
-                                    label = tr("مزيل الضوضاء", "Denoise"),
-                                    icon = VmIcons.VolumeOff,
-                                    active = draft.selectedClip?.audioSettings?.noiseReductionMode != NoiseReductionMode.OFF,
-                                    tag = "layer_card_denoise",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = LayerPanelPage.DENOISE }
-                                )
-                            }
-                            VmInspectorGridRow {
-                                VmInspectorToolCard(
-                                    label = tr("صوت AI", "Voice AI"),
-                                    icon = VmIcons.Mic,
-                                    accent = vmColors.accentTeal,
-                                    active = draft.selectedClip?.audioSettings?.autoVolume == true,
-                                    tag = "layer_card_voice_ai",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = LayerPanelPage.VOICE_AI }
-                                )
-                                VmInspectorToolCard(
-                                    label = tr("مغير الصوت", "Voice FX"),
-                                    icon = VmIcons.VoiceFx,
-                                    tag = "layer_card_voice_changer",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = LayerPanelPage.VOICE_CHANGER }
-                                )
-                            }
-                            VmInspectorGridRow {
-                                VmInspectorToolCard(
-                                    label = tr("التسميات (CC)", "Captions CC"),
-                                    icon = VmIcons.Subtitles,
-                                    enabled = onOpenCaptions != null,
-                                    accent = vmColors.accentAmber,
-                                    tag = "layer_card_cc",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { onOpenCaptions?.invoke() }
-                                )
-                                VmInspectorToolCard(
-                                    label = tr("فاصل الصوت", "Audio Split"),
-                                    icon = VmIcons.Split,
-                                    tag = "layer_card_audio_separator",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = LayerPanelPage.AUDIO_SEPARATOR }
-                                )
-                            }
-                            if (isVideo && onExtractAudioFromLayer != null) {
-                                VmInspectorGridRow {
+                            VmSectionCard(
+                                title = tr("صوت طبقة الفيديو", "Video Layer Audio"),
+                                icon = if (layer.muteVideoAudio) VmIcons.VolumeOff else VmIcons.VolumeOn,
+                                accent = if (layer.muteVideoAudio) DarkInspectorPalette.Danger else vmColors.accentTeal
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                ) {
                                     VmInspectorToolCard(
-                                        label = tr("استخراج الصوت كطبقة", "Extract Audio Layer"),
-                                        icon = VmIcons.AudioFile,
-                                        accent = vmColors.accentTeal,
-                                        tag = "layer_extract_audio",
+                                        label = if (layer.muteVideoAudio) tr("إلغاء كتم الطبقة", "Unmute Layer") else tr("كتم الطبقة فقط", "Mute Layer Only"),
+                                        subtitle = tr("لا يكتم الصوت المستخرج", "Keeps extracted audio"),
+                                        icon = if (layer.muteVideoAudio) VmIcons.VolumeOff else VmIcons.VolumeOn,
+                                        active = layer.muteVideoAudio,
+                                        accent = if (layer.muteVideoAudio) DarkInspectorPalette.Danger else vmColors.accentTeal,
+                                        tag = "layer_card_mute_video",
                                         modifier = Modifier.weight(1f),
-                                        onClick = { onExtractAudioFromLayer(layer) }
+                                        onClick = { onUpdateLayer(layer.copy(muteVideoAudio = !layer.muteVideoAudio)) }
+                                    )
+                                    if (isVideo && onExtractAudioFromLayer != null) {
+                                        VmInspectorToolCard(
+                                            label = tr("استخراج الصوت", "Extract Audio"),
+                                            subtitle = tr("كمسار مستقل", "Independent track"),
+                                            icon = VmIcons.AudioFile,
+                                            accent = vmColors.accentTeal,
+                                            tag = "layer_extract_audio",
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { onExtractAudioFromLayer(layer) }
+                                        )
+                                    }
+                                }
+                            }
+
+                            VmSectionCard(
+                                title = tr("المعالجة والمؤثرات الصوتية", "Audio Processing & FX"),
+                                icon = VmIcons.AudioWave,
+                                accent = vmColors.accentPrimary
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                ) {
+                                    VmInspectorToolCard(
+                                        label = tr("الحجم", "Volume"),
+                                        icon = VmIcons.VolumeOn,
+                                        tag = "layer_card_volume",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { page = LayerPanelPage.MIXER }
+                                    )
+                                    VmInspectorToolCard(
+                                        label = "EQ",
+                                        icon = VmIcons.AudioWave,
+                                        tag = "layer_card_eq",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { page = LayerPanelPage.EQ }
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                ) {
+                                    VmInspectorToolCard(
+                                        label = tr("تردد", "Reverb"),
+                                        icon = VmIcons.Sparkle,
+                                        tag = "layer_card_reverb",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { page = LayerPanelPage.REVERB }
+                                    )
+                                    VmInspectorToolCard(
+                                        label = tr("مزيل الضوضاء", "Denoise"),
+                                        icon = VmIcons.VolumeOff,
+                                        tag = "layer_card_denoise",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { page = LayerPanelPage.DENOISE }
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                ) {
+                                    VmInspectorToolCard(
+                                        label = tr("تحسين الصوت", "Voice Enhance"),
+                                        icon = VmIcons.Mic,
+                                        accent = vmColors.accentTeal,
+                                        tag = "layer_card_voice_ai",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { page = LayerPanelPage.VOICE_AI }
+                                    )
+                                    VmInspectorToolCard(
+                                        label = tr("مغير الصوت", "Voice FX"),
+                                        icon = VmIcons.VoiceFx,
+                                        tag = "layer_card_voice_changer",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { page = LayerPanelPage.VOICE_CHANGER }
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                ) {
+                                    VmInspectorToolCard(
+                                        label = tr("التسميات (CC)", "Captions CC"),
+                                        icon = VmIcons.Subtitles,
+                                        enabled = onOpenCaptions != null,
+                                        accent = vmColors.accentAmber,
+                                        tag = "layer_card_cc",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { onOpenCaptions?.invoke() }
+                                    )
+                                    VmInspectorToolCard(
+                                        label = tr("فاصل القنوات", "Channel Split"),
+                                        icon = VmIcons.Split,
+                                        tag = "layer_card_audio_separator",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { page = LayerPanelPage.AUDIO_SEPARATOR }
                                     )
                                 }
                             }
                         }
 
                         EditorInspectorTab.MANAGE_FILE -> {
-                            VmInspectorGridRow {
-                                VmInspectorToolCard(
-                                    label = tr("تبديل الترميز", "Switch Codec"),
-                                    subtitle = draft.exportCodec.name,
-                                    icon = VmIcons.Settings,
-                                    tag = "layer_card_codec",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = LayerPanelPage.CODEC }
-                                )
-                                VmInspectorToolCard(
-                                    label = tr("حفظ الطبقة", "Save Layer"),
-                                    icon = VmIcons.Save,
-                                    tag = "layer_card_save",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = {
-                                        if (onSaveLayerFrame != null) onSaveLayerFrame()
-                                        else onDuplicateLayer(layer)
-                                    }
-                                )
+                            VmSectionCard(
+                                title = tr("ترتيب وتوقيت الطبقة", "Layer Order & Timing"),
+                                icon = VmIcons.Layers,
+                                accent = vmColors.accentTeal
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                ) {
+                                    VmInspectorToolCard(
+                                        label = tr("للأمام", "Bring Up"),
+                                        icon = VmIcons.MoveUp,
+                                        tag = "inspector_state_up",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { onMoveLayerZOrder(layer.id, +1) }
+                                    )
+                                    VmInspectorToolCard(
+                                        label = tr("للخلف", "Send Down"),
+                                        icon = VmIcons.MoveDown,
+                                        tag = "inspector_state_down",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { onMoveLayerZOrder(layer.id, -1) }
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                ) {
+                                    VmInspectorToolCard(
+                                        label = if (layer.isPinned) tr("مثبّت ✓", "Pinned ✓") else tr("تثبيت", "Pin"),
+                                        icon = if (layer.isPinned) VmIcons.Lock else VmIcons.Unlock,
+                                        active = layer.isPinned,
+                                        tag = "layer_pin_switch",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            val next = !layer.isPinned
+                                            onUpdateLayer(layer.copy(isPinned = next, locked = next))
+                                        }
+                                    )
+                                    VmInspectorToolCard(
+                                        label = tr("انزلاق", "Slip"),
+                                        icon = VmIcons.Drag,
+                                        enabled = !layer.locked,
+                                        tag = "inspector_quick_slip",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { page = LayerPanelPage.SLIP }
+                                    )
+                                }
                             }
-                            VmInspectorGridRow {
-                                VmInspectorToolCard(
-                                    label = if (layer.isPinned) tr("مثبّت ✓", "Pinned ✓") else tr("تثبيت (Pin)", "Pin"),
-                                    icon = if (layer.isPinned) VmIcons.Lock else VmIcons.Unlock,
-                                    active = layer.isPinned,
-                                    tag = "layer_pin_switch",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = {
-                                        val next = !layer.isPinned
-                                        onUpdateLayer(layer.copy(isPinned = next, locked = next))
-                                    }
-                                )
-                                VmInspectorToolCard(
-                                    label = tr("معلومات", "Info"),
-                                    icon = VmIcons.Info,
-                                    tag = "layer_row_info",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { page = LayerPanelPage.INFO }
-                                )
+
+                            VmSectionCard(
+                                title = tr("ملف وإدارة", "File & Actions"),
+                                icon = VmIcons.Folder,
+                                accent = vmColors.accentPrimary
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                ) {
+                                    VmInspectorToolCard(
+                                        label = tr("تبديل الترميز", "Switch Codec"),
+                                        subtitle = draft.exportCodec.name,
+                                        icon = VmIcons.Settings,
+                                        tag = "layer_card_codec",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { page = LayerPanelPage.CODEC }
+                                    )
+                                    VmInspectorToolCard(
+                                        label = tr("حفظ الطبقة", "Save Layer"),
+                                        icon = VmIcons.Save,
+                                        tag = "layer_card_save",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            if (onSaveLayerFrame != null) onSaveLayerFrame()
+                                            else onDuplicateLayer(layer)
+                                        }
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(VmSpacing.xs)
+                                ) {
+                                    VmInspectorToolCard(
+                                        label = tr("تكرار الطبقة", "Duplicate"),
+                                        icon = VmIcons.Copy,
+                                        tag = "layer_action_duplicate",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { onDuplicateLayer(layer) }
+                                    )
+                                    VmInspectorToolCard(
+                                        label = tr("معلومات", "Info"),
+                                        icon = VmIcons.Info,
+                                        tag = "layer_row_info",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { page = LayerPanelPage.INFO }
+                                    )
+                                }
                             }
-                            VmInspectorGridRow {
-                                VmInspectorToolCard(
-                                    label = tr("تكرار الطبقة", "Duplicate Layer"),
-                                    icon = VmIcons.Copy,
-                                    tag = "layer_action_duplicate",
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { onDuplicateLayer(layer) }
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
+
                             DarkInspectorRow(
                                 label = tr("حذف الطبقة", "Delete Layer"),
                                 icon = VmIcons.Delete,
@@ -1186,5 +1462,6 @@ fun EditorLayerContextPanel(
                 }
             }
         }
+    }
     }
 }

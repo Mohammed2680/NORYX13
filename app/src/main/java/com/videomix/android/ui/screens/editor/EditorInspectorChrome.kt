@@ -5,6 +5,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -430,8 +432,342 @@ fun VmWorkspaceResizeHandle(
 }
 
 /**
- * Compact 2-column Bento action card used inside each of the 4 Inspector tabs
- * (completely replacing the old flat vertical KineMaster list).
+ * Inline compact icon action rendered inside [VmUnifiedPanelHeader].
+ */
+data class VmHeaderAction(
+    val id: String,
+    val icon: ImageVector,
+    val label: String,
+    val active: Boolean = false,
+    val danger: Boolean = false,
+    val enabled: Boolean = true,
+    val accent: Color? = null,
+    val badge: Boolean = false,
+    val tag: String = "",
+    val onClick: () -> Unit
+)
+
+/**
+ * Single sleek studio header replacing the old stacked Header + QuickBar + StateRow triple chrome.
+ * Reclaims ~90–125dp of vertical height in Landscape while keeping every primary action one tap away
+ * and maintaining full 48.dp accessible touch targets on every icon.
+ */
+@Composable
+fun VmUnifiedPanelHeader(
+    title: String,
+    onBack: () -> Unit,
+    backTag: String = "panel_back",
+    subtitle: String? = null,
+    accentDot: Color? = null,
+    actions: List<VmHeaderAction> = emptyList(),
+    onDelete: (() -> Unit)? = null,
+    deleteTag: String = "panel_delete",
+    modifier: Modifier = Modifier
+) {
+    val vmColors = VideoMixTheme.colors
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clickable(onClick = onBack)
+                    .testTag(backTag),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(VmRadius.sm))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = VmIcons.Back,
+                        contentDescription = tr("رجوع", "Back"),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 4.dp),
+                verticalArrangement = Arrangement.Center
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(accentDot ?: vmColors.accentTeal)
+                    )
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        fontSize = 9.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            actions.forEach { action ->
+                val resolvedAccent = action.accent ?: if (action.danger) DarkInspectorPalette.Danger else MaterialTheme.colorScheme.primary
+                val iconTint = when {
+                    !action.enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                    action.danger -> DarkInspectorPalette.Danger
+                    action.active -> resolvedAccent
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                val chipBg = when {
+                    !action.enabled -> Color.Transparent
+                    action.danger -> DarkInspectorPalette.DangerSoft
+                    action.active -> resolvedAccent.copy(alpha = 0.18f)
+                    else -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f)
+                }
+                Box(
+                    modifier = Modifier
+                        .size(width = 48.dp, height = 48.dp)
+                        .clickable(enabled = action.enabled, onClick = action.onClick)
+                        .then(if (action.tag.isNotBlank()) Modifier.testTag(action.tag) else Modifier),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(VmRadius.sm))
+                            .background(chipBg)
+                            .then(
+                                if (action.active && action.enabled) Modifier.border(
+                                    1.dp,
+                                    resolvedAccent.copy(alpha = 0.6f),
+                                    RoundedCornerShape(VmRadius.sm)
+                                ) else Modifier
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = action.icon,
+                            contentDescription = action.label,
+                            tint = iconTint,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        if (action.badge && action.enabled) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(4.dp)
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(vmColors.accentTeal)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (onDelete != null) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clickable(onClick = onDelete)
+                        .testTag(deleteTag),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(VmRadius.sm))
+                            .background(DarkInspectorPalette.DangerSoft)
+                            .border(
+                                1.dp,
+                                DarkInspectorPalette.Danger.copy(alpha = 0.55f),
+                                RoundedCornerShape(VmRadius.sm)
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = VmIcons.Delete,
+                            contentDescription = tr("حذف", "Delete"),
+                            tint = DarkInspectorPalette.Danger,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f))
+    }
+}
+
+/**
+ * Item model for [VmCategoryPillStrip].
+ */
+data class VmCategoryPillItem<T>(
+    val key: T,
+    val label: String,
+    val icon: ImageVector,
+    val accent: Color? = null,
+    val tag: String = ""
+)
+
+/**
+ * Compact horizontally scrollable pill navigation strip used across ALL redesigned VideoMix panels.
+ * Replaces bulky full-width multi-line tab boxes with airy single-row studio pills.
+ */
+@Composable
+fun <T> VmCategoryPillStrip(
+    items: List<VmCategoryPillItem<T>>,
+    selectedKey: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val vmColors = VideoMixTheme.colors
+    val scrollState = rememberScrollState()
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.65f))
+            .horizontalScroll(scrollState)
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        items.forEach { item ->
+            val selected = item.key == selectedKey
+            val accent = item.accent ?: vmColors.accentTeal
+            val fg = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant
+            val bg = if (selected) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainer
+            val border = if (selected) accent.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clickable { onSelect(item.key) }
+                    .then(if (item.tag.isNotBlank()) Modifier.testTag(item.tag) else Modifier),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(VmRadius.pill))
+                        .background(bg)
+                        .border(1.dp, border, RoundedCornerShape(VmRadius.pill))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = item.icon,
+                        contentDescription = null,
+                        tint = fg,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = item.label,
+                        fontSize = 11.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) MaterialTheme.colorScheme.onSurface else fg,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+}
+
+/**
+ * Clean Midnight-Slate studio section container grouping related controls with a clear heading
+ * and generous inner spacing — eliminating cramped nested boxes and visual clutter.
+ */
+@Composable
+fun VmSectionCard(
+    title: String,
+    icon: ImageVector? = null,
+    accent: Color = MaterialTheme.colorScheme.primary,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = VmSpacing.xs)
+            .clip(RoundedCornerShape(VmRadius.md))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f),
+                shape = RoundedCornerShape(VmRadius.md)
+            )
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (icon != null) {
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(accent.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                fontWeight = FontWeight.Bold,
+                color = accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            trailing?.invoke()
+        }
+        content()
+    }
+}
+
+/**
+ * Compact 2-column Bento action card used inside each of the redesigned Inspector sections.
  */
 @Composable
 fun VmInspectorGridRow(
@@ -459,12 +795,12 @@ fun VmInspectorToolCard(
     onClick: () -> Unit
 ) {
     val bg = when {
-        active && enabled -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+        active && enabled -> accent.copy(alpha = 0.16f)
         else -> MaterialTheme.colorScheme.surfaceContainer
     }
     val border = when {
         active && enabled -> accent.copy(alpha = 0.65f)
-        else -> MaterialTheme.colorScheme.outlineVariant
+        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
     }
     val iconColor = when {
         !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
@@ -473,7 +809,6 @@ fun VmInspectorToolCard(
     }
     val textColor = when {
         !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-        active -> MaterialTheme.colorScheme.onPrimaryContainer
         else -> MaterialTheme.colorScheme.onSurface
     }
 
@@ -483,18 +818,18 @@ fun VmInspectorToolCard(
             .clip(RoundedCornerShape(VmRadius.sm))
             .background(bg)
             .border(1.dp, border, RoundedCornerShape(VmRadius.sm))
-            .alpha(if (enabled) 1f else 0.55f)
+            .alpha(if (enabled) 1f else 0.52f)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 7.dp)
+            .padding(horizontal = 9.dp, vertical = 7.dp)
             .then(if (tag.isNotBlank()) Modifier.testTag(tag) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(28.dp)
+                .size(30.dp)
                 .clip(RoundedCornerShape(VmRadius.xs))
-                .background(if (active && enabled) accent.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceContainerHigh),
+                .background(if (active && enabled) accent.copy(alpha = 0.24f) else MaterialTheme.colorScheme.surfaceContainerHigh),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -507,7 +842,7 @@ fun VmInspectorToolCard(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
                 fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
                 color = textColor,
                 maxLines = 1,

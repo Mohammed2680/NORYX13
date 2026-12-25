@@ -74,6 +74,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -95,6 +96,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -171,7 +173,9 @@ import com.videomix.android.domain.CanvasRatio
 import com.videomix.android.domain.EditorOrientationMode
 import com.videomix.android.domain.EditorSelectionMode
 import com.videomix.android.domain.EditorSettings
+import com.videomix.android.domain.computeAudioTrackPlaybackState
 import com.videomix.android.domain.computePinchZoomAroundCentroid
+import com.videomix.android.domain.computeVideoClipPlayerVolume
 import com.videomix.android.domain.duplicateAudioTrackInDraft
 import com.videomix.android.domain.extractClipAudioAsLayer
 import com.videomix.android.domain.extractVideoLayerAudioAsLayer
@@ -179,6 +183,7 @@ import com.videomix.android.domain.removeAudioTrackFromDraft
 import com.videomix.android.domain.slipLayerSource
 import com.videomix.android.domain.slipLayerWindow
 import com.videomix.android.domain.splitLayerAtTime
+import kotlin.math.abs
 import com.videomix.android.ui.screens.editor.ChooseAudioOverlay
 import com.videomix.android.ui.screens.editor.EditorAddLayerSheet
 import com.videomix.android.ui.screens.editor.EditorAudioTrackDarkPanel
@@ -347,6 +352,11 @@ fun FullEditorScreen(
     var positionMs by rememberSaveable { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
 
+    // Independent live playback pool for extracted audio, music, and voiceover tracks.
+    // Completely decoupled from the main video clip's mute state and AudioProcessor.
+    val audioTrackPlayers = remember { mutableMapOf<String, ExoPlayer>() }
+    val audioTrackUris = remember { mutableMapOf<String, String>() }
+
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
@@ -364,6 +374,9 @@ fun FullEditorScreen(
         onDispose {
             player.removeListener(listener)
             player.release()
+            audioTrackPlayers.values.forEach { runCatching { it.release() } }
+            audioTrackPlayers.clear()
+            audioTrackUris.clear()
             voiceRecorder.cancel()
             enginePreviewFile?.let { runCatching { it.delete() } }
         }
@@ -375,7 +388,7 @@ fun FullEditorScreen(
             liveClipAudioProcessor.updatePlayerPositionMs(positionMs)
             val d = player.duration
             if (d > 0) durationMs = d
-            delay(120L)
+            delay(80L)
         }
     }
 
@@ -442,7 +455,10 @@ fun FullEditorScreen(
                 bypass = false
             )
             liveClipAudioProcessor.updatePlayerPositionMs(positionMs)
-            runCatching { player.playbackParameters = PlaybackParameters(effSpeed, effPitch) }
+            runCatching {
+                player.volume = computeVideoClipPlayerVolume(activeClip, enginePreviewActive = false)
+                player.playbackParameters = PlaybackParameters(effSpeed, effPitch)
+            }
         } else {
             // Bypass live DSP when playing a pre-rendered Transformer preview (prevents double-processing)
             liveClipAudioProcessor.updateConfig(
@@ -452,7 +468,10 @@ fun FullEditorScreen(
                 clipPlaybackSpeed = 1f,
                 bypass = true
             )
-            runCatching { player.playbackParameters = PlaybackParameters(1f, 1f) }
+            runCatching {
+                player.volume = computeVideoClipPlayerVolume(activeClip, enginePreviewActive)
+                player.playbackParameters = PlaybackParameters(1f, 1f)
+            }
         }
     }
 
@@ -496,8 +515,127 @@ fun FullEditorScreen(
         }
         acc
     }
-    val currentClipOffsetMs = (positionMs - (activeClip?.safeTrimStartMs ?: 0L)).coerceAtLeast(0L)
+    val currentClipSpeed = (activeClip?.safeSpeed ?: 1.0).coerceIn(0.25, 4.0)
+    val currentClipOffsetMs = ((positionMs - (activeClip?.safeTrimStartMs ?: 0L)).coerceAtLeast(0L) / currentClipSpeed).toLong()
     val currentTimelineMs = clipTimelineOffsetMs + currentClipOffsetMs
+
+    val activeAudioTracks = draft.effectiveAudioTracks
+    val latestAudioTracks by rememberUpdatedState(activeAudioTracks)
+    val latestClipTimelineOffsetMs by rememberUpdatedState(clipTimelineOffsetMs)
+    val latestClipTrimStartMs by rememberUpdatedState(activeClip?.safeTrimStartMs ?: 0L)
+    val latestClipSpeed by rememberUpdatedState(currentClipSpeed)
+    val latestHostIsPlaying by rememberUpdatedState(isPlaying)
+    val latestEnginePreviewActive by rememberUpdatedState(enginePreviewActive)
+
+    // Real-time independent sync of volume, mute, fade, speed, pitch, play/pause, and seek.
+    // NEVER reads activeClip.audioSettings.muted or any video layer mute flag.
+    val syncAudioTracksAt: (Long, Boolean) -> Unit = { globalMs, forceSeekWhenPaused ->
+        val tracks = latestAudioTracks
+        val playing = latestHostIsPlaying
+        val preview = latestEnginePreviewActive
+        tracks.forEach { track ->
+            val tp = audioTrackPlayers[track.id] ?: return@forEach
+            val state = computeAudioTrackPlaybackState(
+                track = track,
+                timelineMs = globalMs,
+                hostIsPlaying = playing,
+                enginePreviewActive = preview
+            )
+            runCatching {
+                if (abs(tp.volume - state.effectiveVolume) > 0.005f) {
+                    tp.volume = state.effectiveVolume
+                }
+                val curParams = tp.playbackParameters
+                if (abs(curParams.speed - state.playbackSpeed) > 0.01f ||
+                    abs(curParams.pitch - state.pitchFactor) > 0.01f
+                ) {
+                    tp.playbackParameters = PlaybackParameters(state.playbackSpeed, state.pitchFactor)
+                }
+                val endedAndShouldReplay = state.shouldPlay && tp.playbackState == Player.STATE_ENDED
+                val drift = abs(tp.currentPosition - state.targetSourceMs)
+                if (endedAndShouldReplay || drift > 220L || (forceSeekWhenPaused && !playing && drift > 60L)) {
+                    tp.seekTo(state.targetSourceMs)
+                }
+                if (state.shouldPlay) {
+                    if (!tp.isPlaying) tp.play()
+                } else {
+                    if (tp.isPlaying) tp.pause()
+                }
+            }
+        }
+    }
+
+    // Keep per-track ExoPlayer instances created/released in lockstep with draft.effectiveAudioTracks.
+    // handleAudioFocus = false ensures multiple audio tracks play simultaneously with video.
+    val trackIdentityKey = remember(activeAudioTracks) {
+        activeAudioTracks.map { it.id to it.uriString }
+    }
+    LaunchedEffect(trackIdentityKey) {
+        val activeIds = activeAudioTracks.map { it.id }.toSet()
+        val staleIds = audioTrackPlayers.keys.filter { it !in activeIds }
+        staleIds.forEach { staleId ->
+            audioTrackPlayers.remove(staleId)?.let { runCatching { it.release() } }
+            audioTrackUris.remove(staleId)
+        }
+        activeAudioTracks.forEach { track ->
+            val existingUri = audioTrackUris[track.id]
+            if (existingUri != track.uriString) {
+                audioTrackPlayers.remove(track.id)?.let { runCatching { it.release() } }
+                val parsedUri = if (track.uriString.startsWith("/")) {
+                    Uri.fromFile(File(track.uriString))
+                } else {
+                    Uri.parse(track.uriString)
+                }
+                val trackId = track.id
+                val trackPlayer = ExoPlayer.Builder(context)
+                    .setAudioAttributes(AudioAttributes.DEFAULT, false)
+                    .build()
+                    .apply {
+                        repeatMode = Player.REPEAT_MODE_OFF
+                        addListener(object : Player.Listener {
+                            override fun onPlaybackStateChanged(playbackState: Int) {
+                                if (playbackState == Player.STATE_READY) {
+                                    val livePos = player.currentPosition.coerceAtLeast(0L)
+                                    val liveGlobal = latestClipTimelineOffsetMs +
+                                        ((livePos - latestClipTrimStartMs).coerceAtLeast(0L) / latestClipSpeed).toLong()
+                                    syncAudioTracksAt(liveGlobal, true)
+                                }
+                            }
+
+                            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                                val trackLabel = latestAudioTracks.firstOrNull { it.id == trackId }?.name.orEmpty()
+                                android.util.Log.e("VideoMixAudio", "Track playback failed [$trackId:$trackLabel]", error)
+                                notify(
+                                    trSync(
+                                        isArabic,
+                                        "تعذر تشغيل المسار الصوتي: ${trackLabel.ifBlank { trackId }}",
+                                        "Unable to play audio track: ${trackLabel.ifBlank { trackId }}"
+                                    )
+                                )
+                            }
+                        })
+                        setMediaItem(MediaItem.fromUri(parsedUri))
+                        prepare()
+                    }
+                audioTrackPlayers[track.id] = trackPlayer
+                audioTrackUris[track.id] = track.uriString
+            }
+        }
+    }
+
+    LaunchedEffect(activeAudioTracks, isPlaying, enginePreviewActive, currentTimelineMs, trackIdentityKey) {
+        syncAudioTracksAt(currentTimelineMs, true)
+    }
+
+    LaunchedEffect(isPlaying, enginePreviewActive) {
+        while (isPlaying && !enginePreviewActive) {
+            val livePos = player.currentPosition.coerceAtLeast(0L)
+            val liveGlobalMs = latestClipTimelineOffsetMs +
+                ((livePos - latestClipTrimStartMs).coerceAtLeast(0L) / latestClipSpeed).toLong()
+            syncAudioTracksAt(liveGlobalMs, false)
+            delay(80L)
+        }
+    }
 
     val seekToTimelineMs: (Long) -> Unit = { targetGlobalMs ->
         val safeGlobal = targetGlobalMs.coerceIn(0L, draft.outputDurationMs.coerceAtLeast(0L))
@@ -529,6 +667,7 @@ fun FullEditorScreen(
             positionMs = rawPos
             liveClipAudioProcessor.updatePlayerPositionMs(rawPos)
             runCatching { player.seekTo(rawPos) }
+            syncAudioTracksAt(safeGlobal, true)
         }
     }
 
@@ -539,6 +678,8 @@ fun FullEditorScreen(
             positionMs = target
             liveClipAudioProcessor.updatePlayerPositionMs(target)
             runCatching { player.seekTo(target) }
+            val nextGlobal = clipTimelineOffsetMs + (offsetMs / clip.safeSpeed.coerceIn(0.25, 4.0)).toLong()
+            syncAudioTracksAt(nextGlobal, true)
         }
     }
 
